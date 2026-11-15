@@ -97,7 +97,7 @@ async function main() {
     }
   }
 
-  console.log("\nRestoring pg_cron jobs…");
+  console.log("\nRestoring pg_cron jobs (Amazon skipped, eased schedules)…");
   const cron = spawnSync("node", ["scripts/supabase/restore-pg-cron-jobs.mjs"], {
     cwd: ROOT,
     encoding: "utf8",
@@ -105,7 +105,10 @@ async function main() {
   });
   console.log(cron.stdout?.trim() || cron.stderr?.trim() || "Cron restore finished.");
 
+  // Prefer recover-after-pool-exhaustion.mjs after a Dashboard restart — it also
+  // unschedules the Phase 10AA */15 snapshot in favor of */30.
   console.log("\nDone. Hard-refresh inventory page. Phase 10AA snapshot architecture is the permanent fix — do not re-apply phase 10Z.");
+  console.log("Tip: node scripts/supabase/recover-after-pool-exhaustion.mjs is the preferred post-restart path.");
 }
 
 main().catch((err) => {

@@ -196,11 +196,15 @@ Already implemented in repo:
 1. **Supabase Dashboard** → Settings → Infrastructure / Database → **Restart database**  
    Wait until status is **Healthy** (1–3 min).
 
-2. **Automated recovery** (waits for REST, applies emergency SQL + 10AA + 10AB + crons):
+2. **Automated recovery** (waits for REST, unschedules crons, applies emergency SQL + 10AA + eased essential crons, **no Amazon**):
 
    ```bash
+   node scripts/supabase/recover-after-pool-exhaustion.mjs
+   # or:
    node scripts/supabase/wait-and-recover-db.mjs
    ```
+
+   Prefer `recover-after-pool-exhaustion.mjs` after a Dashboard **Restart project** — it eases chatty cron schedules and skips Amazon while SP-API is paused.
 
 3. **Manual fallback** if CLI times out:
    - Paste `scripts/supabase/emergency-recover-db.sql` into **SQL Editor** → Run  
