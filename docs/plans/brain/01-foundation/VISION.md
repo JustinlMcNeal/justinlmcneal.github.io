@@ -27,7 +27,7 @@ A **hub + spoke** system operated as **KK Crew**, with **Smojo** as CEO:
 - Social/Higgsfield spend before gates
 - A replacement for admin inventory as SOT
 - Extra KK-site daily digests (Pulse = eBay/Brain only for now)
-- Empty daily emails — fire **only when actionable**, anytime trigger (not morning-only)
+- Empty daily emails — fire **only when actionable**, anytime trigger (not morning-only). Timezone for copy / “morning” framing: **US Eastern (America/New_York)**
 
 ## Autonomy ladder
 

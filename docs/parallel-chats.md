@@ -12,10 +12,13 @@ How many implementation chats may run at once, and when. Plans index: [`plans/RE
 
 ```text
 OK:   Chat B = phase X     Chat C = phase Y     Chat D = phase Z
-      (all Allowed under Parallel + files)
+      (all Allowed under Parallel + files) — prefer this wave when PHASES allows
 NOT:  Four implementation chats while three are still active
-NOT:  One chat doing two phases “because they’re small”
+NOT:  One chat / one webhook job doing two+ phases “because they’re small”
+NOT:  Serializing a parallel-safe wave into one job just to “keep it simple”
 ```
+
+**Owner preference:** When `PHASES.md` marks phases parallel-safe (same letter, Depends met, different primary files), **dispatch them together as separate chats/jobs** (up to 3). One phase per chat still holds — parallelism is across chats, not inside one.
 
 ## Parallel column (source of truth)
 
@@ -44,7 +47,7 @@ If file ownership is unclear before starting another chat: do not start it — r
 
 ## Before opening a second or third chat
 
-1. Prefer finishing one then starting the next unless true parallel work is intended.
+1. If a parallel-safe set is ready (same letter / Suggested parallel set in PHASES), **open those chats together** (or dispatch separate jobs) — don’t wait for one to finish unless usage or files force serial.
 2. Pick Not-started phases whose **Depends** are met.
 3. Confirm **Parallel** letters allow the set (same group, or explicitly cross-group-safe).
 4. Confirm **primary files** do not overlap.
@@ -52,4 +55,4 @@ If file ownership is unclear before starting another chat: do not start it — r
 
 ## After a phase Done
 
-Stop that chat. Do not auto-start the next phase. Owner pastes the next prompt (or says `Do KK <domain>/<kebab> phase N`).
+Stop that chat. Do not chain the next phase **inside the same chat/job**. Owner / Auto may immediately dispatch the next wave’s prompts as **new** chats (still max 3, Parallel rules apply).

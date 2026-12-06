@@ -136,7 +136,7 @@
 |---|---|---|
 | Q1 | ~~Revenue vs profit gates~~ | **Resolved 2026-12-05 — combined profit** |
 | Q2 | ~~Soft min profit~~ | **Resolved — ~$2 with bundle/compete context** |
-| Q3 | ~~Autonomy caps~~ | **Parked 2026-12-05 — none required; optional seatbelts later (AUTONOMY.md)** |
+| Q3 | ~~Autonomy caps~~ | **Parked (owner OK 2026-12-05) — none required now; optional seatbelts later (AUTONOMY.md)** |
 | Q4 | ~~Dashboard v1~~ | **Resolved — email first; Admin page later** |
 | Q5 | ~~Packing CTA offer~~ | **Resolved — MARKETING-CONTEXT**; `direct15` code-wired; **live DB row unknown — ask owner** |
 | Q6 | ~~Pulse folder~~ | **Resolved — `brain/02-ebay-pulse`** |
@@ -147,7 +147,7 @@
 | Q11 | ~~Hard days-of-cover~~ | **Resolved — per-SKU formula from stock + recent sales** |
 | Q12 | ~~Cash vs kg~~ | **Resolved — $500 soft cap + scale to recent profit; 8.5 kg hard** |
 | Q13 | ~~Orders profit for gates~~ | **Resolved — profit as-is OK** (see PROFIT-SOT.md) |
-| Q14 | ~~KK storefront niche~~ | **Parked 2026-12-05 — site pod later** (may niche; not Pulse-blocking) |
+| Q14 | ~~KK storefront niche~~ | **Parked (owner OK 2026-12-05) — site pod later** (may niche; not Pulse-blocking) |
 | Q15 | ~~Volume weight trust~~ | **Resolved — usually trustworthy** |
 | Q16 | ~~Lookback~~ | **Resolved — 30d primary / 90d secondary** |
 | Q17 | ~~Profit→parcel spend~~ | **Resolved — ~50% of last 30d profit + $500 soft + 8.5 kg** |
@@ -168,7 +168,7 @@
 | Q32 | ~~v1 notify~~ | **Resolved — email until Brain page; then PWA** |
 | Q33 | ~~Learning design~~ | **Resolved 2026-12-05 — one lever at a time; windows by change type (locks + AUTONOMY)** |
 | Q34 | ~~Buyer-reply notify~~ | **Resolved — notify to approve** |
-| Q35 | ~~Expenses / mileage~~ | **Parked 2026-12-05 — separate expenses plan**; FUTURE notes; not Pulse-blocking |
+| Q35 | ~~Expenses / mileage~~ | **Parked (owner OK 2026-12-05) — separate expenses plan**; FUTURE notes; not Pulse-blocking |
 | Q36 | ~~Other bans~~ | **Resolved — none beyond current do-not-list for now** |
 | Q37 | ~~New bundle push~~ | **Resolved — may push eBay when math clears** (respect do-not-list) |
 | Q38 | ~~Higgsfield gate~~ | **Resolved — wait for ~$200/mo profit** |
@@ -190,7 +190,7 @@
 | Q54 | ~~TikTok~~ | **Resolved — ignore until after eBay+Amazon** |
 | Q55 | ~~Policy sniff~~ | **Resolved — when ToS-relevant; not every tweak** |
 | Q56 | ~~Customer PII for drafts~~ | **Resolved 2026-12-05 — full order details OK when needed** (matches lock) |
-| Q57 | ~~Research scrape~~ | **Parked 2026-12-05 — prefer low-ban-risk; scrape policy TBD before default use** |
+| Q57 | ~~Research scrape~~ | **Parked (owner OK 2026-12-05) — prefer low-ban-risk; scrape policy TBD before default use** |
 | Q58 | ~~Fire sale~~ | **Resolved — alone if it makes money sense** |
 | Q59 | ~~Smojo role~~ | **Resolved — CEO bot over all departments** |
 | Q60 | ~~Storage~~ | **Resolved — no hard max if data backs it** |

@@ -1,0 +1,60 @@
+---
+description: KK plans — one-and-done authoring, one phase per chat, parallel rules (max 3)
+globs:
+  - docs/plans/**
+alwaysApply: true
+---
+
+# Plans and phases
+
+## Layout
+
+- Top index: `docs/plans/README.md`
+- Roadmap: `docs/plans/roadmap.md` (cross-domain priority order)
+- Domains: `docs/plans/<domain>/` (e.g. `ebay/`, `amazon/`, `web/`, `inventory/`, `ops/`) with a domain `README.md` index when that domain has plans
+- Plan folders: `docs/plans/<domain>/<NN-kebab>/` or `docs/plans/<domain>/<NNa-kebab>/` (side plan); each has `README.md` + `PHASES.md` + `PROMPTS.md`
+- `_template/` is not a plan — copy it into a domain folder for new plans
+- Chat slug: kebab part without the number — “Do KK \<domain\>/\<kebab\> phase N” (example: folder `ebay/01-bundles/` → `Do KK ebay/bundles phase 1`)
+- **Authoring bar (required):** `docs/plan-authoring.md` — one-and-done, no phase max
+- Roadmap row = big product/ops milestone; a plan’s PHASES row = one work unit inside that folder
+
+## Creating or rebuilding a plan (do this without being asked)
+
+When the owner adds a plan, opens a stub plan, or says a plan is next/ready:
+
+1. **Expand first** to the one-and-done bar in `docs/plan-authoring.md` (waves, Parallel/solo, prove/docs/freeze/close as needed).
+2. Write full `PROMPTS.md` (one block per phase) in the same planning pass.
+3. Update `roadmap.md`, top `docs/plans/README.md`, and the domain `README.md` (**Status** columns included).
+4. **Do not** leave a thin 5–6 phase stub for the owner to “tell you to expand.”
+5. **Do not** start implementation until PHASES meets that bar (unless the owner explicitly spikes a single named phase).
+
+## Index status
+
+Every plan row in the top index and domain index has a **Status** column. Values: `Not started` · `Active` · `Paused` · `Done (YYYY-MM-DD)`.
+
+**Done** means every PHASES row is Done — not “mostly done.”
+
+| Event | Required update |
+|---|---|
+| New plan row added | Status = `Not started` (or `Active` if work starts in the same pass) |
+| First implementation starts | Flip top index + domain index + plan README to `Active` if still Not started |
+| **Close / last phase** Exit true | Set plan README Status **and** top + domain index Status to `Done (YYYY-MM-DD)`. Close-phase PROMPTS must require all three. |
+| Planning adds new PHASES to a Done plan | Same planning pass: flip indexes + plan README back to `Active`. Do not leave Done while open work exists. |
+| Roadmap row exists | Keep `roadmap.md` in sync when marking Done / reopening Active |
+
+Prefer the rule over relying only on prompt text — prompts drift; this table does not.
+
+## Chat discipline
+
+- **Planning chat:** author/expand PHASES + PROMPTS (+ README locks); never implement feature / Edge / migration / marketplace-apply code — `docs/planning-sop.md`
+- **Implementation chat:** one phase only — “Do KK \<domain\>/\<kebab\> phase N” (never multi-phase in one chat/job)
+- **Parallel:** max **three** chats; when PHASES allows a wave, **prefer dispatching that wave together as separate chats**; Depends met; no shared-file edits; `solo` alone — `docs/parallel-chats.md`
+- Mark Done only when **Exit** is true; then stop — no chaining unless owner asks
+- Do not reopen Locked decisions; if Exit is fuzzy, stop and fix PHASES in planning
+
+## Exceptions (intentional)
+
+- **Side plans:** owner-named folders may run beside the Active roadmap row
+- **Small follow-ups:** `docs/todo.md` / `docs/todoPersonal.md` — no new plan folder required
+- Historical Done plans need not gain PHASES/PROMPTS retroactively
+- Ops narratives (e.g. `docs/ops/ebay-growth-plan.md`) stay as context; active execution lives under `docs/plans/<domain>/`
