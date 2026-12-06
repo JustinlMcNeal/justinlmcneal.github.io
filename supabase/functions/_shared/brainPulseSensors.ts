@@ -4,6 +4,8 @@
  * - products: code, name, ebay_status, ebay_do_not_list, ebay_offer_id, ebay_listing_id,
  *   primary_image_url, catalog_image_url, ebay_ad_rate_pct
  * - product_variants(product_id, stock, is_active); product_gallery_images(product_id, url, is_active)
+ * - v_inventory_channel_sync_candidates(variant_id, product_id, internal_sku, available_qty_nonneg,
+ *   ebay_current_qty, ebay_listing_status, ebay_sync_action) — stock + ads sensors (safe-acts phase 9)
  * - v_ebay_product_recent_sales(product_code, sold_at, kk_order_id, quantity)
  * - v_ebay_order_profit(kk_order_id, ebay_net_profit_cents, finance_status)
  */
@@ -24,7 +26,76 @@ function skipDoNotList(row: { ebay_do_not_list?: boolean | null }): boolean {
   return row?.ebay_do_not_list === true;
 }
 
-/** Phase 6 — admin vs eBay cache traps (propose sync). */
+type ChannelRow = {
+  variant_id: string;
+  product_id: string;
+  internal_sku: string | null;
+  available_qty_nonneg: number | null;
+  ebay_current_qty: number | null;
+  ebay_listing_status: string | null;
+  ebay_sync_action: string | null;
+};
+
+type ChannelProduct = {
+  id: string;
+  code: string;
+  name: string | null;
+  ebay_do_not_list: boolean | null;
+  ebay_ad_rate_pct: number | string | null;
+};
+
+const LOWER_ACTIONS = new Set(["update_qty", "variation_update_qty"]);
+
+function isActiveListing(r: ChannelRow): boolean {
+  return String(r.ebay_listing_status || "").toLowerCase() === "active";
+}
+
+function qtyOrNull(v: unknown): number | null {
+  if (v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Active-listing channel rows (sellable qty from v_inventory_channel_sync_candidates) plus their
+ * products. Do-not-list is read per product and fails closed: a lookup error throws, and any
+ * product whose flag is not exactly `false` (true, null, missing) is dropped.
+ */
+async function loadActiveChannelRows(
+  client: Sb,
+  tag: string,
+): Promise<{ rows: ChannelRow[]; products: Map<string, ChannelProduct> }> {
+  const { data, error } = await client
+    .from("v_inventory_channel_sync_candidates")
+    .select(
+      "variant_id, product_id, internal_sku, available_qty_nonneg, ebay_current_qty, ebay_listing_status, ebay_sync_action",
+    )
+    .limit(5000);
+  if (error) throw new Error(`${tag}:channel_rows:${error.message}`);
+  const active = ((data || []) as ChannelRow[]).filter(isActiveListing);
+
+  const productIds = [...new Set(active.map((r) => String(r.product_id)))];
+  const products = new Map<string, ChannelProduct>();
+  if (productIds.length) {
+    const { data: pData, error: pErr } = await client
+      .from("products")
+      .select("id, code, name, ebay_do_not_list, ebay_ad_rate_pct")
+      .in("id", productIds);
+    if (pErr) throw new Error(`${tag}:do_not_list_lookup:${pErr.message}`);
+    for (const p of (pData || []) as ChannelProduct[]) {
+      if (p.ebay_do_not_list !== false) continue; // fail closed
+      if (!p.code) continue;
+      products.set(String(p.id), p);
+    }
+  }
+  return { rows: active.filter((r) => products.has(String(r.product_id))), products };
+}
+
+/**
+ * Phase 6 (rewritten in safe-acts phase 9) — admin sellable qty vs eBay qty (propose lower-only).
+ * Reads v_inventory_channel_sync_candidates (available_qty_nonneg = GREATEST(get_channel_sync_available_qty, 0),
+ * so virtual 2-packs and reservations are handled) instead of raw product_variants.stock / products.ebay_status.
+ */
 export async function sensorStockSync(client: Sb): Promise<PulseItem[]> {
   const { data, error } = await client
     .from("products")
@@ -52,31 +123,62 @@ export async function sensorStockSync(client: Sb): Promise<PulseItem[]> {
     }
   }
 
-  const { data: withStock, error: stockErr } = await client
-    .from("products")
-    .select("code, name, ebay_status, ebay_do_not_list, product_variants(stock, is_active)")
-    .eq("ebay_status", "active")
-    .eq("ebay_do_not_list", false)
-    .limit(200);
-  if (stockErr) throw new Error(`stock_oos_sensor:${stockErr.message}`);
+  const { rows, products } = await loadActiveChannelRows(client, "stock_oos_sensor");
 
-  for (const p of withStock || []) {
-    if (skipDoNotList(p)) continue;
-    const variants = Array.isArray(p.product_variants) ? p.product_variants : [];
-    const active = variants.filter((v: { is_active?: boolean }) => v.is_active !== false);
-    const stockSum = active.reduce((n: number, v: { stock?: number }) => n + (Number(v.stock) || 0), 0);
-    if (active.length && stockSum <= 0) {
-      items.push({
-        id: `stock-oos-live-${p.code}`,
-        theme: "stock_sync",
-        severity: "action",
-        sku: p.code,
-        title: "Admin stock 0 while eBay still active",
-        detail: `${p.name || p.code}: variant stock sums to 0 — risk of oversell / stale eBay qty.`,
-        propose: `Propose qty sync / OOS end-or-hide for ${p.code} (propose-only; no blind overwrite).`,
-        proposeOnly: true,
-      });
+  type Gap = { sku: string; sellable: number; ebay: number };
+  const lowerByProduct = new Map<string, Gap[]>();
+  const raises: Array<Gap & { code: string }> = [];
+  for (const r of rows) {
+    const ebay = qtyOrNull(r.ebay_current_qty);
+    const sellable = qtyOrNull(r.available_qty_nonneg);
+    if (ebay == null || sellable == null) continue; // unknown qty → never flag
+    const p = products.get(String(r.product_id));
+    if (!p) continue;
+    const sku = r.internal_sku || String(r.variant_id);
+    if (sellable < ebay) {
+      if (!LOWER_ACTIONS.has(String(r.ebay_sync_action || ""))) continue;
+      const list = lowerByProduct.get(p.code) || [];
+      list.push({ sku, sellable, ebay });
+      lowerByProduct.set(p.code, list);
+    } else if (sellable > ebay) {
+      raises.push({ code: p.code, sku, sellable, ebay });
     }
+  }
+
+  const codes = [...lowerByProduct.keys()].sort();
+  for (const code of codes) {
+    const gaps = lowerByProduct.get(code) || [];
+    const pid = [...products.values()].find((p) => p.code === code);
+    const allRowsForProduct = rows.filter((r) => products.get(String(r.product_id))?.code === code);
+    const allZero = allRowsForProduct.every((r) => (qtyOrNull(r.available_qty_nonneg) ?? 0) <= 0);
+    const perSku = gaps.map((g) => `${g.sku}: sellable ${g.sellable} vs eBay ${g.ebay}`).join("; ");
+    const name = pid?.name || code;
+    items.push({
+      id: allZero ? `stock-oos-live-${code}` : `stock-over-live-${code}`,
+      theme: "stock_sync",
+      severity: "action",
+      sku: code,
+      title: allZero ? "Sellable 0 while eBay listing still shows qty" : "eBay qty above sellable qty",
+      detail: `${name} — ${perSku}. Oversell risk.`,
+      propose: `Lower eBay qty to sellable for ${code} (lower-only, confirm from the bell; never raise).`,
+      proposeOnly: true,
+    });
+  }
+
+  if (raises.length) {
+    const list = raises
+      .sort((a, b) => a.code.localeCompare(b.code) || a.sku.localeCompare(b.sku))
+      .map((g) => `${g.sku}: sellable ${g.sellable} vs eBay ${g.ebay}`)
+      .join("; ");
+    items.push({
+      id: "stock-raise-summary",
+      theme: "stock_sync",
+      severity: "info",
+      title: `eBay qty below sellable on ${raises.length} SKU(s)`,
+      detail: list,
+      propose: "Raising eBay qty is propose-only (restock sync from inventory); no safe act.",
+      proposeOnly: true,
+    });
   }
 
   return items;
@@ -200,45 +302,50 @@ export async function sensorListingHealth(client: Sb): Promise<PulseItem[]> {
   return items;
 }
 
-/** Phase 9 — ads vs stock. */
+/** Phase 9 — ads vs stock (sellable qty from v_inventory_channel_sync_candidates, active listings only). */
 export async function sensorAds(client: Sb): Promise<PulseItem[]> {
-  const { data, error } = await client
-    .from("products")
-    .select("code, name, ebay_status, ebay_do_not_list, ebay_ad_rate_pct, product_variants(stock, is_active)")
-    .eq("ebay_status", "active")
-    .eq("ebay_do_not_list", false)
-    .limit(200);
-  if (error) throw new Error(`ads_sensor:${error.message}`);
+  const { rows, products } = await loadActiveChannelRows(client, "ads_sensor");
+
+  const sellableByProduct = new Map<string, { sellable: number; unknown: boolean }>();
+  for (const r of rows) {
+    const pid = String(r.product_id);
+    const cur = sellableByProduct.get(pid) || { sellable: 0, unknown: false };
+    const q = qtyOrNull(r.available_qty_nonneg);
+    if (q == null) cur.unknown = true;
+    else cur.sellable += q;
+    sellableByProduct.set(pid, cur);
+  }
 
   const items: PulseItem[] = [];
-  for (const p of data || []) {
-    if (skipDoNotList(p)) continue;
+  const pids = [...sellableByProduct.keys()].sort((a, b) =>
+    (products.get(a)?.code || "").localeCompare(products.get(b)?.code || "")
+  );
+  for (const pid of pids) {
+    const p = products.get(pid);
+    const s = sellableByProduct.get(pid);
+    if (!p || !s) continue;
     const rate = p.ebay_ad_rate_pct != null ? Number(p.ebay_ad_rate_pct) : null;
-    const variants = Array.isArray(p.product_variants) ? p.product_variants : [];
-    const stockSum = variants
-      .filter((v: { is_active?: boolean }) => v.is_active !== false)
-      .reduce((n: number, v: { stock?: number }) => n + (Number(v.stock) || 0), 0);
 
-    if (rate != null && rate > 0 && stockSum <= 0) {
+    if (rate != null && rate > 0 && !s.unknown && s.sellable <= 0) {
       items.push({
         id: `ads-oos-${p.code}`,
         theme: "ads",
         severity: "action",
         sku: p.code,
-        title: "Promoted while admin stock is 0",
-        detail: `Ad rate ${rate}% with no stock — likely waste.`,
+        title: "Promoted while sellable qty is 0",
+        detail: `Ad rate ${rate}% on an active listing with 0 sellable — likely waste.`,
         propose: `Propose set ad rate to 0% for ${p.code} until restocked (propose-only; never negative-profit sales).`,
         proposeOnly: true,
       });
     }
-    if ((rate == null || rate === 0) && stockSum >= 20) {
+    if ((rate == null || rate === 0) && s.sellable >= 20) {
       items.push({
         id: `ads-zero-${p.code}`,
         theme: "ads",
         severity: "info",
         sku: p.code,
         title: "In-stock with 0% ads",
-        detail: `Stock ~${stockSum}, not promoted.`,
+        detail: `Sellable ~${s.sellable}, not promoted.`,
         propose: "Consider a small test rate if contribution stays at or above the soft bar after ads (propose-only).",
         proposeOnly: true,
       });

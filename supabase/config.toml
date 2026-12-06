@@ -420,3 +420,8 @@ entrypoint = "./functions/cta-label-redirect/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/brain-ebay-pulse/index.ts"
+
+[functions.brain-safe-act]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/brain-safe-act/index.ts"
