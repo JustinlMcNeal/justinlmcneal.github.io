@@ -178,10 +178,34 @@ These override the first-draft wording above where they differ. Each is recorded
 | Backorder wording (17) | **Locked 2026-12-06: 4-6 weeks** (under-promise; ~7 days door time plus a consolidated parcel). | Plan 17 now changes the storefront copy from 3-4 to 4-6 weeks (phase 8, live on push in phase 9). |
 | Close timing (20, 24) | The 30-day evidence window cannot be rushed. | The sign-off phases are gated so auto-chain does not stall on day 1. |
 
-## Phase counts (for planning effort)
+## Extension plans 25-40 (added 2026-12-06)
 
-05: 11, 06: 13, 07: 12, 08: 10, 09: 13, 10: 14, 11: 13, 12: 13, 13: 10, 14: 13, 15: 12, 16: 13, 17: 12, 18: 9, 19: 13, 20: 13, 21: 14, 22: 12, 23: 11, 24: 11. Total 252 phases across 20 plans.
+| # | What it adds | Why it is here |
+|---|---|---|
+| 25 profit-sot-audit | Reconciles the Orders-page profit, drift check, gate tracker feed | Every gate, score and floor trusts that number |
+| 26 analytics-views | One cheap SQL layer behind sensors, scores and the Brain page | Efficiency: fewer duplicate queries |
+| 27 policy-guard | Policy packs as data, runs before every write | The #1 fear is a ban |
+| 28 listing-creation-pipeline | List-everywhere drafts from an admin product | "Default list everywhere" in CHANNELS |
+| 29 image-pipeline | Improved photos with before/after approval and undo | Vendor baseline to better photos; manual upload first, $0 |
+| 30 restock-raise-acts | Confirmed raise of eBay qty after parcels arrive; relist is propose-only | Plan 04 only lowers |
+| 31 parcel-automation | Tracking you type, late flags, receiving checklist, Baestao decision (parked) | Closes the restock loop |
+| 32 seasonal-engine | Season calendar, themed parcel share (default 25%), seasonal proposals | Beanies, holidays, gift tilt |
+| 33 market-intel | Comps and demand from approved sources only; Apify actors not accepted by default | Research without ban risk |
+| 34 cta-ab-rotation | 28-day packing-insert and QR offer tests in `brain_cta_tests` | Marketing measured, not guessed |
+| 35 reviews-and-ugc | Review timing, sentiment into scores, quality pings | Social proof and supplier quality |
+| 36 books-and-tax | Mileage prompts, tax export, true P&L labelled not-the-gate | Brain reads the books; Plaid stays off |
+| 37 cashflow-forecast | Runway, parcel affordability, "can we afford it" | Spend caps need a forecast |
+| 38 crew-bots-and-mobile | Real departments, phone-first approvals, away mode | You run this from your phone |
+| 39 brain-evals | Golden cases, decision-quality score, pre-flight for new act types | Safe expansion of autonomy |
+| 40 brain-end-game | Final reconciliation, 30-day window, written sign-off "Brain complete" | The real finish line |
 
+**Build order (profit first):** 05, 06, 09, then 25 (trust the number), 13 and 07 in parallel, 26, 10, 27, 14/15/16 (one at a time), 30, 17, 18, 11, 12, 31, 32, 34, 35, 33, 28, 29, 36, 37, 38, 39, 19, 20. Pods 21-23 wait on money. 24 then 40 last.
+
+**Gate cells are floors, not ceilings.** The authors tightened several: apply, deploy, cron, live smoke and any push to main are gated in every plan, even where the plan map says "none" (13, 32, 36, 37).
+
+## Phase counts
+
+05: 11, 06: 13, 07: 12, 08: 10, 09: 13, 10: 14, 11: 13, 12: 13, 13: 10, 14: 13, 15: 12, 16: 13, 17: 12, 18: 9, 19: 13, 20: 13, 21: 14, 22: 12, 23: 11, 24: 11, 25: 16, 26: 16, 27: 16, 28: 16, 29: 16, 30: 16, 31: 16, 32: 16, 33: 14, 34: 14, 35: 15, 36: 15, 37: 15, 38: 15, 39: 14, 40: 14. **Total 486 phases across 36 plans.**
 ## How to start the next plan
 
 1. Finish 04 (phase 7 smoke) and 03 (first 7 AM run).
