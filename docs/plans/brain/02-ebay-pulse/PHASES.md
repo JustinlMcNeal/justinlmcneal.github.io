@@ -72,7 +72,7 @@
 
 | # | Phase | Status | Depends | Parallel | Do | Exit | Do not |
 |---|---|---|---|---|---|---|---|
-| 18 | Freeze + index close | Pending — stays Active until `RESEND_API_KEY` is set and one live email send is verified | 14,15,17 | solo | All prior Done or Parked; Status Done on plan + indexes + roadmap | Done (date) everywhere | Leave Active |
+| 18 | Freeze + index close | Parked — email delivery waits for web-app notifications (owner decision 2026-12-05) | 14,15,17 | solo | All prior Done or Parked; Status Done on plan + indexes + roadmap | Done (date) everywhere | Leave Active |
 
 ---
 

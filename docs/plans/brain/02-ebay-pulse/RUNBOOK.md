@@ -1,6 +1,8 @@
 # eBay Pulse v1 — runbook
 
-## Current status (2026-12-05): DEPLOYED, preview verified, email not configured
+## Current status (2026-12-05): PARKED for email, waiting on web-app notifications
+
+Owner decision 2026-12-05: no Resend setup and no email sends. Pulse delivery moves to the web-app notification system when it exists. The function stays deployed; **do not send email** until Justin reopens this.
 
 `brain-ebay-pulse` is deployed to project `yxdzvzscufkvewecvagq` (`verify_jwt=false`). The project was at its 100-function cap, so Justin approved retiring `sync-pinterest-boards` (deleted via CLI) to free a slot. Unauthenticated POST returns `401 unauthorized`, which confirms the auth gate.
 
