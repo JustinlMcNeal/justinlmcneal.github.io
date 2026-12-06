@@ -4,7 +4,7 @@
 
 `brain-ebay-pulse` is deployed to project `yxdzvzscufkvewecvagq` (`verify_jwt=false`). The project was at its 100-function cap, so Justin approved retiring `sync-pinterest-boards` (deleted via CLI) to free a slot. Unauthenticated POST returns `401 unauthorized`, which confirms the auth gate.
 
-Admin preview ran: `actionable: true`, 31 items (see `EVIDENCE.md`). `email_configured` is `false`: `RESEND_API_KEY` is not set on the project. Set it (plus a verified sending domain, optional `BRAIN_PULSE_EMAIL_FROM`) before any send. No send until Justin approves.
+Admin preview ran: `actionable: true`, 31 items (see `EVIDENCE.md`). `email_configured` is `false`: `RESEND_API_KEY` is not set on the project. Set it before any send. No domain needed for now: the default sender is `onboarding@resend.dev`, which only delivers to the email the Resend account was created with (use `mcneal.justin99@gmail.com`). No send until Justin approves.
 
 Until deployed, only the SQL smoke in [`EVIDENCE.md`](EVIDENCE.md) has run.
 

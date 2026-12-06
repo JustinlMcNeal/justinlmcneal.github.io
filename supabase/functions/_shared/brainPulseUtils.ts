@@ -37,7 +37,8 @@ export function buildPulsePackage(items: PulseItem[], now = new Date()): PulsePa
     generatedAtIso: now.toISOString(),
     timezone: "America/New_York",
     items: cleaned,
-    actionable: cleaned.length > 0,
+    // Info-only items (e.g. "CTR not wired") never justify an email on their own.
+    actionable: cleaned.some((i) => i.severity !== "info"),
   };
 }
 
@@ -124,7 +125,8 @@ export async function sendPulseEmail(subject: string, text: string, html: string
   const from = Deno.env.get("BRAIN_PULSE_EMAIL_FROM")?.trim() ||
     Deno.env.get("RETURNS_RESTOCK_DIGEST_EMAIL_FROM")?.trim() ||
     Deno.env.get("AMAZON_VERIFY_ALERT_EMAIL_FROM")?.trim() ||
-    "Karry Kraze Admin <noreply@karrykraze.com>";
+    // No verified domain yet: Resend's shared sender only delivers to the Resend account owner's email.
+    "KK Brain <onboarding@resend.dev>";
 
   const resp = await fetch("https://api.resend.com/emails", {
     method: "POST",

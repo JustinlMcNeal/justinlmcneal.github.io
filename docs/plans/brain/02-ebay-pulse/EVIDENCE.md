@@ -28,5 +28,6 @@ The first pass queried `orders` / `order_items` / `v_order_summary_plus.channel`
 ## Not yet verified / open
 
 - **Live email send: not run, and currently cannot work.** `RESEND_API_KEY` is **not set** on the project (project secrets checked 2026-12-05: only `CRON_SECRET`, `EBAY_RUNAME`, `TWILIO_FROM_NUMBER` among the relevant names). An earlier note here claimed other digests already use it; that was unverified and wrong. Needs a Resend API key and a verified sending domain, set as a function secret.
-- **Email noise:** 20 of 31 items are revive candidates. Consider capping revive at ~5 per email before the first real send.
+- **Email noise: fixed (redeployed 2026-12-05).** Revive is capped at 5 per email plus one info line ("N more revive candidates not listed"). Re-run the preview to confirm the new item count (expected ~12). Also fixed a gate bug: `actionable` counted info items, and the CTR note is always present, so the gate could never say "nothing to do". It now requires at least one warn/action item.
+- **Email path (no domain):** default sender is Resend's shared `KK Brain <onboarding@resend.dev>`, which only delivers to the email the Resend account was created with. Sign up with `mcneal.justin99@gmail.com`. Revisit when the web-app notification system replaces email.
 - **Cron schedule:** none created. Pulse runs only on manual preview/send.

@@ -306,6 +306,8 @@ export async function sensorSoftProfit(client: Sb): Promise<PulseItem[]> {
   }];
 }
 
+const REVIVE_EMAIL_CAP = 5;
+
 /** Phase 11 — revive / propose-end candidates (active on eBay, no recent sales). */
 export async function sensorRevive(client: Sb): Promise<PulseItem[]> {
   const { data: active, error } = await client
@@ -340,7 +342,19 @@ export async function sensorRevive(client: Sb): Promise<PulseItem[]> {
       proposeOnly: true,
     });
   }
-  return items.slice(0, 20);
+  const shown = items.slice(0, REVIVE_EMAIL_CAP);
+  if (items.length > REVIVE_EMAIL_CAP) {
+    shown.push({
+      id: "revive-more",
+      theme: "revive",
+      severity: "info",
+      title: `${items.length - REVIVE_EMAIL_CAP} more revive candidates not listed`,
+      detail: `${items.length} active eBay listings had no sale in 30d; showing the first ${REVIVE_EMAIL_CAP} to keep the email short.`,
+      propose: "Work the revive checklist in batches; ask Smojo for the full list.",
+      proposeOnly: true,
+    });
+  }
+  return shown;
 }
 
 /** Phase 12 — velocity spikes (last 7d vs prior 23d of a 30d window). */
