@@ -1,7 +1,6 @@
 // brain-ebay-pulse — KK Brain eBay Pulse v1 (sense → propose email; actionable gate).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
-import { requireCronSecret } from "../_shared/amazonSyncCronUtils.ts";
 import { runAllSensors } from "../_shared/brainPulseSensors.ts";
 import {
   buildPulsePackage,
@@ -16,6 +15,14 @@ import {
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
 type Mode = "preview" | "send";
+
+/** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
+function requireCronSecret(req: Request): boolean {
+  const secret = Deno.env.get("CRON_SECRET");
+  if (!secret) return false;
+  if (req.headers.get("x-cron-secret") === secret) return true;
+  return (req.headers.get("authorization") || "") === `Bearer ${secret}`;
+}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {

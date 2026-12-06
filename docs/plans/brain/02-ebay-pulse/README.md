@@ -4,7 +4,7 @@
 
 **Done when:** Pulse can detect the v1 theme set, email Justin with propose-first packages, honor do-not-list / soft profit / revive-before-end, and a short ops runbook exists. Live price/end `--apply` stays propose-only unless a later phase + owner trust unlocks it.
 
-**Status:** Done (2026-12-05)
+**Status:** Active — blocked on edge function deploy (function-count limit). Code and SQL smoke are done; see [`RUNBOOK.md`](RUNBOOK.md).
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · scope [`../01-foundation/PULSE-V1-SCOPE.md`](../01-foundation/PULSE-V1-SCOPE.md) · handoff [`../01-foundation/HANDOFF.md`](../01-foundation/HANDOFF.md) · bridge [`../01b-dispatch-bridge/`](../01b-dispatch-bridge/) · roadmap [`../../roadmap.md`](../../roadmap.md)
 

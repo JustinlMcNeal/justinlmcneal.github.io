@@ -1,4 +1,12 @@
-/** eBay Pulse sensors — propose-first; honor ebay_do_not_list. */
+/** eBay Pulse sensors — propose-first; honor ebay_do_not_list.
+ *
+ * Verified against live schema (yxdzvzscufkvewecvagq, 2026-12-05):
+ * - products: code, name, ebay_status, ebay_do_not_list, ebay_offer_id, ebay_listing_id,
+ *   primary_image_url, catalog_image_url, ebay_ad_rate_pct
+ * - product_variants(product_id, stock, is_active); product_gallery_images(product_id, url, is_active)
+ * - v_ebay_product_recent_sales(product_code, sold_at, kk_order_id, quantity)
+ * - v_ebay_order_profit(kk_order_id, ebay_net_profit_cents, finance_status)
+ */
 import type { PulseItem } from "./brainPulseUtils.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -6,7 +14,13 @@ type Sb = any;
 
 const SOFT_PROFIT_CENTS = 200; // ~$2 soft bar (context applied in copy)
 
-function skipDoNotList(row: { ebay_do_not_list?: boolean | null; code?: string }): boolean {
+function daysAgoIso(days: number): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString();
+}
+
+function skipDoNotList(row: { ebay_do_not_list?: boolean | null }): boolean {
   return row?.ebay_do_not_list === true;
 }
 
@@ -30,7 +44,7 @@ export async function sensorStockSync(client: Sb): Promise<PulseItem[]> {
         theme: "stock_sync",
         severity: "warn",
         sku: p.code,
-        title: `Active eBay product missing offer/listing ids`,
+        title: "Active eBay product missing offer/listing ids",
         detail: `${p.name || p.code} is ebay_status=active but offer/listing ids look empty — qty sync may be blind.`,
         propose: `Review listing link for ${p.code}; re-sync inventory cache / re-attach offer before trusting qty.`,
         proposeOnly: true,
@@ -38,16 +52,15 @@ export async function sensorStockSync(client: Sb): Promise<PulseItem[]> {
     }
   }
 
-  // Cache-missing style: products active on eBay with zero variant stock (OOS trap)
-  const { data: oos, error: oosErr } = await client
+  const { data: withStock, error: stockErr } = await client
     .from("products")
     .select("code, name, ebay_status, ebay_do_not_list, product_variants(stock, is_active)")
     .eq("ebay_status", "active")
     .eq("ebay_do_not_list", false)
     .limit(200);
-  if (oosErr) throw new Error(`stock_oos_sensor:${oosErr.message}`);
+  if (stockErr) throw new Error(`stock_oos_sensor:${stockErr.message}`);
 
-  for (const p of oos || []) {
+  for (const p of withStock || []) {
     if (skipDoNotList(p)) continue;
     const variants = Array.isArray(p.product_variants) ? p.product_variants : [];
     const active = variants.filter((v: { is_active?: boolean }) => v.is_active !== false);
@@ -58,7 +71,7 @@ export async function sensorStockSync(client: Sb): Promise<PulseItem[]> {
         theme: "stock_sync",
         severity: "action",
         sku: p.code,
-        title: `Admin stock 0 while eBay still active`,
+        title: "Admin stock 0 while eBay still active",
         detail: `${p.name || p.code}: variant stock sums to 0 — risk of oversell / stale eBay qty.`,
         propose: `Propose qty sync / OOS end-or-hide for ${p.code} (propose-only; no blind overwrite).`,
         proposeOnly: true,
@@ -69,47 +82,52 @@ export async function sensorStockSync(client: Sb): Promise<PulseItem[]> {
   return items;
 }
 
-/** Phase 7 — multi-buy / bundle rate sketch from recent eBay orders. */
+/** Phase 7 — multi-buy rate from eBay recent sales (grouped by order). */
 export async function sensorMultiBuy(client: Sb): Promise<PulseItem[]> {
-  const since = new Date();
-  since.setUTCDate(since.getUTCDate() - 30);
   const { data, error } = await client
-    .from("orders")
-    .select("id, channel, created_at, order_items(quantity, product_code)")
-    .gte("created_at", since.toISOString())
-    .ilike("channel", "%ebay%")
-    .limit(500);
+    .from("v_ebay_product_recent_sales")
+    .select("kk_order_id, product_code, quantity, sold_at")
+    .gte("sold_at", daysAgoIso(30))
+    .limit(2000);
   if (error) {
-    // Soft-fail if schema differs
     return [{
       id: "multi-buy-gap",
       theme: "multi_buy",
       severity: "info",
-      title: "Multi-buy sensor needs order_items shape check",
+      title: "Multi-buy sensor read failed",
       detail: error.message,
-      propose: "Confirm orders/order_items columns; then report 2-pack rate vs ebay/01-bundles math.",
+      propose: "Fix v_ebay_product_recent_sales access; then report 2-pack rate vs ebay/01-bundles math.",
       proposeOnly: true,
     }];
   }
 
-  let orders = 0;
-  let multi = 0;
-  for (const o of data || []) {
-    orders += 1;
-    const items = Array.isArray(o.order_items) ? o.order_items : [];
-    const units = items.reduce((n: number, it: { quantity?: number }) => n + (Number(it.quantity) || 0), 0);
-    if (units >= 2 || items.length >= 2) multi += 1;
+  const byOrder = new Map<string, { units: number; codes: Set<string> }>();
+  for (const row of data || []) {
+    const id = String(row.kk_order_id || "");
+    if (!id) continue;
+    const entry = byOrder.get(id) || { units: 0, codes: new Set<string>() };
+    entry.units += Number(row.quantity) || 0;
+    if (row.product_code) entry.codes.add(String(row.product_code));
+    byOrder.set(id, entry);
   }
+
+  const orders = byOrder.size;
   if (!orders) return [];
 
+  let multi = 0;
+  for (const e of byOrder.values()) {
+    if (e.units >= 2 || e.codes.size >= 2) multi += 1;
+  }
   const rate = multi / orders;
+  const pct = (rate * 100).toFixed(0);
+
   if (rate < 0.25) {
     return [{
       id: "multi-buy-low",
       theme: "multi_buy",
       severity: "warn",
-      title: `Multi-buy rate low last 30d (${(rate * 100).toFixed(0)}%)`,
-      detail: `${multi}/${orders} eBay orders looked multi-unit/multi-line.`,
+      title: `Multi-buy rate low last 30d (${pct}%)`,
+      detail: `${multi}/${orders} eBay orders were multi-unit or multi-product.`,
       propose: "Review 2-pack / volume promo paths from ebay/01-bundles; propose bundles where math clears (skip do-not-list).",
       proposeOnly: true,
     }];
@@ -118,14 +136,14 @@ export async function sensorMultiBuy(client: Sb): Promise<PulseItem[]> {
     id: "multi-buy-ok",
     theme: "multi_buy",
     severity: "info",
-    title: `Multi-buy rate OK last 30d (${(rate * 100).toFixed(0)}%)`,
-    detail: `${multi}/${orders} eBay orders multi-unit/multi-line.`,
+    title: `Multi-buy rate OK last 30d (${pct}%)`,
+    detail: `${multi}/${orders} eBay orders multi-unit or multi-product.`,
     propose: "No change required unless a hero SKU is single-only — check bundles plan for upside.",
     proposeOnly: true,
   }];
 }
 
-/** Phase 8 — listing health gaps (images/title); CTR may be unavailable. */
+/** Phase 8 — listing health gaps (images/title); CTR not stored first-party. */
 export async function sensorListingHealth(client: Sb): Promise<PulseItem[]> {
   const { data, error } = await client
     .from("products")
@@ -151,7 +169,7 @@ export async function sensorListingHealth(client: Sb): Promise<PulseItem[]> {
         sku: p.code,
         title: "Active listing missing images",
         detail: `${p.name || p.code} has no primary/catalog/gallery image.`,
-        propose: `One lever: add vendor baseline image (then AI improve later). Do not also change title/price this window.`,
+        propose: "One lever: add vendor baseline image (then AI improve later). Do not also change title/price this window.",
         proposeOnly: true,
       });
     }
@@ -174,7 +192,7 @@ export async function sensorListingHealth(client: Sb): Promise<PulseItem[]> {
     theme: "listing_health",
     severity: "info",
     title: "CTR/impressions not wired in-repo yet",
-    detail: "No first-party CTR table found — sensor cannot rank traffic gaps until Analytics import exists.",
+    detail: "No first-party CTR table found — sensor cannot rank traffic gaps until an Analytics import exists.",
     propose: "Park CTR ranking; use image/title gaps above. Optional later: eBay Analytics API.",
     proposeOnly: true,
   });
@@ -213,50 +231,65 @@ export async function sensorAds(client: Sb): Promise<PulseItem[]> {
         proposeOnly: true,
       });
     }
-    if ((rate == null || rate === 0) && stockSum > 5) {
-      // informational opportunity — keep light to avoid spam; only sample heroes
-      if (stockSum >= 20) {
-        items.push({
-          id: `ads-zero-${p.code}`,
-          theme: "ads",
-          severity: "info",
-          sku: p.code,
-          title: "In-stock with 0% ads",
-          detail: `Stock ~${stockSum}, not promoted.`,
-          propose: `Consider a small test rate if contribution stays ≥ soft bar after ads (propose-only).`,
-          proposeOnly: true,
-        });
-      }
+    if ((rate == null || rate === 0) && stockSum >= 20) {
+      items.push({
+        id: `ads-zero-${p.code}`,
+        theme: "ads",
+        severity: "info",
+        sku: p.code,
+        title: "In-stock with 0% ads",
+        detail: `Stock ~${stockSum}, not promoted.`,
+        propose: "Consider a small test rate if contribution stays at or above the soft bar after ads (propose-only).",
+        proposeOnly: true,
+      });
     }
   }
   return items.slice(0, 25);
 }
 
-/** Phase 10 — soft profit flags from recent order contribution. */
+/** Phase 10 — soft profit flags from eBay order profit (recent orders). */
 export async function sensorSoftProfit(client: Sb): Promise<PulseItem[]> {
-  const since = new Date();
-  since.setUTCDate(since.getUTCDate() - 14);
+  const { data: recent, error: recentErr } = await client
+    .from("v_ebay_product_recent_sales")
+    .select("kk_order_id")
+    .gte("sold_at", daysAgoIso(14))
+    .limit(1000);
+  if (recentErr) {
+    return [{
+      id: "soft-profit-gap",
+      theme: "soft_profit",
+      severity: "info",
+      title: "Soft-profit sensor read failed",
+      detail: recentErr.message,
+      propose: "Fix v_ebay_product_recent_sales access; then flag eBay sales under ~$2 with bundle context.",
+      proposeOnly: true,
+    }];
+  }
+
+  const orderIds = [...new Set((recent || []).map((r: { kk_order_id?: string }) => String(r.kk_order_id || "")).filter(Boolean))];
+  if (!orderIds.length) return [];
+
   const { data, error } = await client
-    .from("v_order_summary_plus")
-    .select("order_id, channel, profit_cents, created_at")
-    .gte("created_at", since.toISOString())
-    .limit(300);
+    .from("v_ebay_order_profit")
+    .select("kk_order_id, ebay_net_profit_cents, finance_status")
+    .in("kk_order_id", orderIds)
+    .limit(1000);
   if (error) {
     return [{
       id: "soft-profit-gap",
       theme: "soft_profit",
       severity: "info",
-      title: "Soft-profit view unavailable",
+      title: "Soft-profit view read failed",
       detail: error.message,
-      propose: "Confirm v_order_summary_plus; flag sales under ~$2 with bundle context when readable.",
+      propose: "Fix v_ebay_order_profit access; then flag eBay sales under ~$2 with bundle context.",
       proposeOnly: true,
     }];
   }
 
-  const low = (data || []).filter((r: { profit_cents?: number; channel?: string }) => {
-    const ch = String(r.channel || "").toLowerCase();
-    if (!ch.includes("ebay")) return false;
-    const p = r.profit_cents;
+  // Skip rows still waiting on eBay finance sync — profit is estimated/null there.
+  const low = (data || []).filter((r: { ebay_net_profit_cents?: number | null; finance_status?: string | null }) => {
+    if (String(r.finance_status || "").toLowerCase() !== "complete") return false;
+    const p = r.ebay_net_profit_cents;
     return p != null && Number(p) < SOFT_PROFIT_CENTS && Number(p) > -50000;
   });
 
@@ -266,76 +299,66 @@ export async function sensorSoftProfit(client: Sb): Promise<PulseItem[]> {
     id: "soft-profit-batch",
     theme: "soft_profit",
     severity: "warn",
-    title: `${low.length} eBay orders under ~$2 contribution (14d)`,
-    detail: "Soft bar is contextual — check whether multi-buy/2-pack path would clear healthy profit before killing price.",
-    propose: "Review lowest contribution SKUs; propose price/ads/bundle lever one-at-a-time (propose-only).",
+    title: `${low.length} eBay order(s) under ~$2 net profit (14d, finance complete)`,
+    detail: "Soft bar is contextual — check whether a multi-buy/2-pack path would clear healthy profit before killing price.",
+    propose: "Review lowest-profit SKUs; propose one lever at a time (price/ads/bundle), propose-only.",
     proposeOnly: true,
   }];
 }
 
-/** Phase 11 — revive / propose-end candidates (velocity dead + active). */
+/** Phase 11 — revive / propose-end candidates (active on eBay, no recent sales). */
 export async function sensorRevive(client: Sb): Promise<PulseItem[]> {
-  const since = new Date();
-  since.setUTCDate(since.getUTCDate() - 30);
-
   const { data: active, error } = await client
     .from("products")
-    .select("code, name, ebay_status, ebay_do_not_list, ebay_listing_id")
+    .select("code, name, ebay_status, ebay_do_not_list")
     .eq("ebay_status", "active")
     .eq("ebay_do_not_list", false)
     .limit(200);
   if (error) throw new Error(`revive_sensor:${error.message}`);
 
-  const { data: soldRows } = await client
-    .from("order_items")
-    .select("product_code, created_at, orders!inner(channel, created_at)")
-    .gte("created_at", since.toISOString())
-    .limit(1000);
+  const { data: sales, error: salesErr } = await client
+    .from("v_ebay_product_recent_sales")
+    .select("product_code")
+    .gte("sold_at", daysAgoIso(30))
+    .limit(2000);
+  if (salesErr) throw new Error(`revive_sales:${salesErr.message}`);
 
-  const sold = new Set<string>();
-  for (const row of soldRows || []) {
-    if (row.product_code) sold.add(String(row.product_code));
-  }
+  const sold = new Set<string>((sales || []).map((r: { product_code?: string }) => String(r.product_code || "")));
 
   const items: PulseItem[] = [];
   for (const p of active || []) {
     if (skipDoNotList(p)) continue;
-    if (sold.has(p.code)) continue;
+    if (sold.has(String(p.code))) continue;
     items.push({
       id: `revive-${p.code}`,
       theme: "revive",
       severity: "warn",
       sku: p.code,
-      title: "No sales in 30d (active eBay)",
+      title: "No eBay sales in 30d (active)",
       detail: `${p.name || p.code} — start revive checklist before propose-end. Use 90d secondary for seasonal.`,
-      propose: `Open revive checklist for ${p.code} (price→bundle→images→title→ads…). Propose-end only after logged results — never auto-end.`,
+      propose: `Open revive checklist for ${p.code} (price, bundle, images, title, ads). Propose-end only after logged results — never auto-end.`,
       proposeOnly: true,
     });
   }
   return items.slice(0, 20);
 }
 
-/** Phase 12 — velocity spikes (simple 7d vs prior 23d units). */
+/** Phase 12 — velocity spikes (last 7d vs prior 23d of a 30d window). */
 export async function sensorVelocity(client: Sb): Promise<PulseItem[]> {
-  const now = new Date();
-  const d7 = new Date(now);
-  d7.setUTCDate(d7.getUTCDate() - 7);
-  const d30 = new Date(now);
-  d30.setUTCDate(d30.getUTCDate() - 30);
-
+  const d7ms = new Date(daysAgoIso(7)).getTime();
   const { data, error } = await client
-    .from("order_items")
-    .select("product_code, quantity, created_at")
-    .gte("created_at", d30.toISOString())
+    .from("v_ebay_product_recent_sales")
+    .select("product_code, quantity, sold_at")
+    .gte("sold_at", daysAgoIso(30))
     .limit(2000);
   if (error) {
     return [{
       id: "velocity-gap",
       theme: "velocity",
       severity: "info",
-      title: "Velocity sensor order_items read failed",
+      title: "Velocity sensor read failed",
       detail: error.message,
-      propose: "Fix order_items access; then email early on sell-through spikes.",
+      propose: "Fix v_ebay_product_recent_sales access; then email early on sell-through spikes.",
       proposeOnly: true,
     }];
   }
@@ -346,24 +369,23 @@ export async function sensorVelocity(client: Sb): Promise<PulseItem[]> {
     const code = String(row.product_code || "");
     if (!code) continue;
     const q = Number(row.quantity) || 0;
-    const t = new Date(row.created_at).getTime();
-    if (t >= d7.getTime()) recent.set(code, (recent.get(code) || 0) + q);
+    if (new Date(row.sold_at).getTime() >= d7ms) recent.set(code, (recent.get(code) || 0) + q);
     else prior.set(code, (prior.get(code) || 0) + q);
   }
 
   const items: PulseItem[] = [];
   for (const [code, r] of recent.entries()) {
     const p = prior.get(code) || 0;
-    const priorDaily = p / 23;
-    if (r >= 3 && r > Math.max(2, priorDaily * 7 * 2)) {
+    const priorWeeklyRate = (p / 23) * 7;
+    if (r >= 3 && r > Math.max(2, priorWeeklyRate * 2)) {
       items.push({
         id: `vel-${code}`,
         theme: "velocity",
         severity: "action",
         sku: code,
         title: "Sell-through spike (7d)",
-        detail: `~${r} units in 7d vs ~${p} in prior 23d of the 30d window.`,
-        propose: `Email early restock attention for ${code} even if formula isn’t “order now”.`,
+        detail: `${r} units in the last 7d vs ${p} in the prior 23d of the 30d window.`,
+        propose: `Email early restock attention for ${code} even if the formula is not yet at "order now".`,
         proposeOnly: true,
       });
     }

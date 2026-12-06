@@ -1,5 +1,14 @@
 # eBay Pulse v1 — runbook
 
+## Current status (2026-12-05): BLOCKED on deploy
+
+`brain-ebay-pulse` is written and reads the correct live views, but **not deployed**. The Supabase project returned `Max number of functions reached for project`. Options (owner decision — do not upgrade the plan or change the spend cap without approval):
+
+1. Upgrade Supabase plan / raise function limit, then deploy.
+2. Retire an unused edge function to free a slot, then deploy.
+
+Until deployed, only the SQL smoke in [`EVIDENCE.md`](EVIDENCE.md) has run.
+
 ## What it does
 
 Runs sensors (stock, multi-buy, listing health, ads, soft profit, revive, velocity), builds one propose-first package, emails Justin **only if actionable**.
