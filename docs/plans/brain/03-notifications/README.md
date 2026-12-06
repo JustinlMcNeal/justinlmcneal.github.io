@@ -11,15 +11,16 @@ Why: eBay Pulse email delivery is parked (owner decision 2026-12-05). Notificati
 | Surface | **Admin site bell/badge**: shown when Justin opens admin. No browser push or phone app in v1. |
 | Sources | **eBay Pulse items only** for v1. Not returns digest or Amazon alerts yet. |
 | Cadence | **Once a day** at a set time (Eastern), like the old email plan. |
+| Daily time | **7:00 AM ET** (items are ready by then). |
+| Empty day | **Nothing shown**: no badge, no all-clear line. |
+| Build | **Scheduled job each morning**, stored, then shown in the bell. Not built on open. |
+| Clear | An item leaves the bell **when dismissed or acted on**. No auto-clear. |
 
 ## Open questions (not answered yet)
 
-1. Daily send time (Eastern)?
-2. Should an empty day show nothing, or a "nothing to do" line?
-3. Keep items until acted on, or auto-clear after N days?
-4. Who sees them: Justin only, or future admins too?
-5. Where does the data live: a new table for notification items, or reuse Pulse output stored per run?
-6. Does Pulse run on a schedule (pg_cron), or does the admin bell trigger a fresh preview?
+1. Who sees them: Justin only, or future admins too?
+2. Where does the data live: a new table for notification items, or reuse Pulse output stored per run?
+3. Which job runs the 7:00 AM build: pg_cron or an external trigger?
 
 ## Constraints (from the brain plan)
 
