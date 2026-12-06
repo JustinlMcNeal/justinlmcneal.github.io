@@ -9,6 +9,10 @@ Auto-chain: `scripts/kk-crew-dispatch/next.ps1` sends each eligible phase as its
 
 Live steps (owner-authorized 2026-12-05 for this plan only): Auto (Cursor) applies migrations, deploys the edge function, and schedules the cron on project `yxdzvzscufkvewecvagq`. Workers write code and SQL files; they do not apply or deploy. Still off limits: email, eBay/marketplace writes, spend.
 
+- `brain-ebay-pulse` with `mode:"store"` **deployed 2026-12-05** (`--no-verify-jwt`, cron-secret or admin auth).
+- pg_cron job `brain-notifications-build-7am-et` **scheduled live 2026-12-05** (jobid 109, `0 11,12 * * *` with a 7 AM America/New_York guard; secret substituted at apply time from local `.env`, not in git).
+- **Verified live (2026-12-05, ~10:50 PM ET):** one `dry_run` call using the job's own server-side secret returned HTTP 200, `existing_check: ok`, 16 rows for `2026-12-05`, `already_stored: []`. Nothing written. First real run: 7:00 AM ET 2026-12-06.
+- Known behavior: dedupe is per day (`<date>:<item id>`), so a dismissed item that is still true tomorrow comes back as a new row. Revisit if it gets noisy.
 - Migration `20261116_brain_notifications.sql` **applied live 2026-12-05** (table, RLS on, 3 policies, `authenticated` SELECT/UPDATE only, no anon/public grants).
 
 Why: eBay Pulse email delivery is parked (owner decision 2026-12-05). Notifications replace email as the way Brain items reach Justin.
