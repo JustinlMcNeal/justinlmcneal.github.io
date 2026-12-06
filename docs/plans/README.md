@@ -1,4 +1,4 @@
-# Plans
+﻿# Plans
 
 Where we plan cross-project work for KK. Feature/ops detail can still live under `docs/pages/`, `docs/ops/`, and `docs/ebayAPI/`; small follow-ups still go in [`../todo.md`](../todo.md) / [`../todoPersonal.md`](../todoPersonal.md).
 
@@ -12,6 +12,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/01b-dispatch-bridge/`](brain/01b-dispatch-bridge/) | Done (2026-12-05) | Cursor ↔ Smojo (KK Crew) webhook dispatch · [`SETUP.md`](brain/01b-dispatch-bridge/SETUP.md) |
 | [`brain/02-ebay-pulse/`](brain/02-ebay-pulse/) | Parked (email) | eBay/Brain Pulse v1 — [`RUNBOOK.md`](brain/02-ebay-pulse/RUNBOOK.md) · `brain-ebay-pulse` deployed; preview verified; delivery waits for web-app notifications |
 | [`brain/03-notifications/`](brain/03-notifications/) | Active | Web-app notifications (admin bell) · [`EVIDENCE.md`](brain/03-notifications/EVIDENCE.md) · live except first 7 AM ET cron run + bell check |
+| [`brain/04-safe-acts/`](brain/04-safe-acts/) | Active | One-click, lower-only eBay qty fixes from the admin bell, with audit + undo + 10/day cap · phases 6-7 gated for owner |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 
