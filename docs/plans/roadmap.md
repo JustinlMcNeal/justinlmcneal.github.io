@@ -7,11 +7,11 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 1 | ebay | [`01-bundles`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2; lift multi-item share / profit per sale |
 | 2 | brain | [`01-foundation`](brain/01-foundation/) | Done (2026-12-05) | KK Brain vision/locks/architecture/SKU score/marketing context → Pulse handoff (docs only) |
 | 2b | brain | [`01b-dispatch-bridge`](brain/01b-dispatch-bridge/) | Done (2026-12-05) | Cursor ↔ Smojo webhook bridge so Auto can dispatch KK Crew |
-| 3 | brain | [`02-ebay-pulse`](brain/02-ebay-pulse/) | Active (blocked on deploy) | eBay/Brain Pulse v1 — code + SQL smoke done; `brain-ebay-pulse` not deployed (function-count limit) |
+| 3 | brain | [`02-ebay-pulse`](brain/02-ebay-pulse/) | Parked (email) | eBay/Brain Pulse v1 — deployed; admin preview verified; email delivery waits for web-app notifications (owner decision 2026-12-05) |
 
 ## Active now
 
-- brain: [`02-ebay-pulse`](brain/02-ebay-pulse/) — blocked on deploy (owner: free a function slot or upgrade plan)
+- none. brain: [`02-ebay-pulse`](brain/02-ebay-pulse/) is parked until web-app notifications exist.
 
 ## Later (not folders yet)
 
