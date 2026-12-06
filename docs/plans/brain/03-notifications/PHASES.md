@@ -16,7 +16,7 @@
 | 2 | Table + RLS migration | Done (2026-12-05) | 1 | D | Add `brain_notifications` (dedupe key, `theme`, `sku`, `payload` jsonb, `created_for_date`, `dismissed_at`, `acted_at`); RLS admin-only; migration file in repo, applied only after owner OK | Migration file exists; applied to live only after Justin approves | Apply to live without approval |
 | 3 | Daily build function | Done (2026-12-05) | 2 | F | Extend `brain-ebay-pulse` (or add `brain-notify-build`) to write today's items with dedupe; skip do-not-list; cap revive at 5 + "more" line; empty day writes nothing | Dry-run returns rows that would be written; no duplicates on re-run | Send email; write to eBay |
 | 4 | pg_cron schedule at 7:00 AM ET | Done (2026-12-05) | 3 | solo | Schedule with `x-cron-secret`; record the cron job SQL in repo; verify one run | Schedule SQL in repo and documented; Auto applies it live and logs one successful run in README | Schedule before the function is deployed |
-| 5 | Admin bell UI | Not started | 2 | U | Badge + list in admin header; dismiss and "act" buttons (act = open the item's page, no writes) | Bell shows today's items; dismiss persists | Auto-send to buyers; eBay writes |
+| 5 | Admin bell UI | Done (2026-12-05) | 2 | U | Badge + list in admin header; dismiss and "act" buttons (act = open the item's page, no writes) | Bell shows today's items; dismiss persists | Auto-send to buyers; eBay writes |
 | 6 | Close | Not started | 3,4,5 | solo | Status Done on plan + roadmap + brain index; evidence in `EVIDENCE.md` | All phases Done; `EVIDENCE.md` filled | Leave Active |
 
 ## Suggested waves

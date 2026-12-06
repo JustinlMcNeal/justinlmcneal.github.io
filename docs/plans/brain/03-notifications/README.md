@@ -1,6 +1,6 @@
 # KK Brain — web-app notifications
 
-**Status:** Active. Phases 1-4 Done (2026-12-05). Migration applied live; function code written (deploy is Auto-run); cron SQL + schedule script in repo, not scheduled (Auto applies after deploy and logs one run under Phase 4). Next: phase 5 (bell UI).
+**Status:** Active. Phases 1-5 Done (2026-12-05). Migration applied live; function code written (deploy is Auto-run); cron SQL + schedule script in repo, not scheduled (Auto applies after deploy and logs one run under Phase 4). Next: phase 6 (close).
 
 **Auto-chain:** on
 **Gated phases:** none
@@ -107,3 +107,14 @@ SQL and script are in the repo. **Not scheduled yet.** Auto applies it live afte
 ### Phase 4 live verification
 
 _Pending: Auto fills this in after deploy + schedule + one run._
+
+## Phase 5: admin bell UI (2026-12-05)
+
+Code only. Not committed, not pushed, nothing deployed, no eBay calls, nothing sent.
+
+- **Markup** (`page_inserts/admin-nav.html`): bell button `#adminBellBtn` with badge `#adminBellBadge` in the desktop links, just before the divider ahead of Logout. On mobile, `#adminBellBtnMobile` / `#adminBellBadgeMobile` sit next to the hamburger in a small `md:hidden` wrapper, so the badge shows without opening the menu. One shared dropdown `#adminBellPanel` (absolute under the sticky nav, hidden by default) holds `#adminBellList`. Tailwind utilities only.
+- **Wiring** (`js/shared/adminNav.js`): `wireBell()` runs in `initAdminNav()` right after `wireLogout()`. It selects today's rows (`created_for_date` = today in America/New_York, `dismissed_at` and `acted_at` null, max 50) via `getSupabaseClient()`. Badge is hidden at 0 (shows `9+` above 9). Text is HTML-escaped.
+- **Dismiss** sets `dismissed_at`. **Act** sets `acted_at`, then opens the item's admin page: `payload.url` if it's a same-site path, otherwise by theme (stock_sync → Inventory, eBay themes → eBay Listings, support → Orders, else Admin home). No other writes.
+- **Fails quietly:** if there's no client, the table is missing, RLS denies, or the user isn't signed in, the bell hides itself and logs at debug level only.
+- **lineItemsOrders:** it measures `#kkAdminNavMount` height for the sticky toolbar. The panel is absolutely positioned and hidden, and the desktop bell is 28px tall (shorter than the 36px mobile toggle row), so nav height is unchanged. Nothing else references the nav's internals.
+- **Checks:** `node --check js/shared/adminNav.js` passes; markup IDs are unique and tags balance. Not tested in a browser against live data yet. Owner check: open any admin page signed in as admin. With no rows today, the bell shows with no badge; after the 7:00 AM ET build writes rows, the badge counts them and Dismiss/Act remove them on reload.

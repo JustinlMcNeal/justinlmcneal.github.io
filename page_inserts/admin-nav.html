@@ -32,16 +32,37 @@
       <a href="/pages/admin/ebay-listings.html" class="text-xs text-white/60 hover:text-white transition-colors font-medium">eBay</a>
       <a href="/pages/admin/amazon.html" class="text-xs text-white/60 hover:text-white transition-colors font-medium">Amazon</a>
       <a href="/pages/admin/parcelImports.html" class="text-xs text-white/60 hover:text-white transition-colors font-medium">Parcels</a>
+      <!-- Brain notifications bell (brain/03-notifications phase 5) -->
+      <button type="button" id="adminBellBtn" data-kk-bell class="relative w-7 h-7 flex items-center justify-center text-white/60 hover:text-white transition-colors" aria-label="Brain notifications" aria-expanded="false" aria-controls="adminBellPanel">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2c0 .5-.2 1-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+        <span id="adminBellBadge" class="hidden absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold leading-4 text-center">0</span>
+      </button>
       <span class="text-white/20">|</span>
       <button id="btnAdminLogout" class="text-xs text-white/60 hover:text-white transition-colors font-medium">Logout</button>
     </div>
 
-    <!-- Right: Mobile Menu Toggle -->
+    <!-- Right: Mobile bell + menu toggle -->
+    <div class="md:hidden flex items-center gap-2">
+      <button type="button" id="adminBellBtnMobile" data-kk-bell class="relative w-9 h-9 flex items-center justify-center rounded border border-white/30 hover:border-white/60 text-white/80 hover:text-white transition-colors" aria-label="Brain notifications" aria-expanded="false" aria-controls="adminBellPanel">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2c0 .5-.2 1-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+        <span id="adminBellBadgeMobile" class="hidden absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold leading-4 text-center">0</span>
+      </button>
     <button id="adminMenuToggle" class="md:hidden w-9 h-9 flex items-center justify-center rounded border border-white/30 hover:border-white/60 transition-colors">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/>
       </svg>
     </button>
+    </div>
+  </div>
+
+  <!-- Brain notifications panel (filled by wireBell in js/shared/adminNav.js) -->
+  <div id="adminBellPanel" class="hidden absolute right-2 sm:right-4 top-full mt-1 w-[calc(100vw-1rem)] max-w-sm max-h-[70vh] overflow-y-auto bg-white text-black border border-black/20 shadow-xl rounded z-50" role="dialog" aria-label="Brain notifications">
+    <div class="flex items-center justify-between px-3 py-2 border-b border-black/10">
+      <span class="text-xs font-bold uppercase tracking-wide">Today's Brain items</span>
+      <button type="button" id="adminBellClose" class="text-xs text-black/50 hover:text-black" aria-label="Close">&times;</button>
+    </div>
+    <ul id="adminBellList" class="divide-y divide-black/10"></ul>
+    <p id="adminBellEmpty" class="hidden px-3 py-4 text-xs text-black/50">Nothing for today.</p>
   </div>
 
   <!-- Mobile Dropdown Menu -->
