@@ -52,7 +52,7 @@ Optimize for **profit after fees, ads, shipping, landed CPI** — not vanity rev
 | Gate | ~Monthly profit | Unlocks |
 |---|---:|---|
 | Cover AI | **$100** | Sustain Grok; Brain Pulse ongoing |
-| Amazon | **$150** | Revisit SP-API (~$25); Amazon pod |
+| Amazon | **$150** | Revisit SP-API (~$40/mo, owner 2026-12-06); Amazon pod |
 | Creative | **$200** | Higgsfield-class (or better); Social pod creative |
 
 Smojo may **suggest** raising gates when crushed; owner decides. Usage: Super ~$100 weekly pool — at ~70% pause **heavy** only (USAGE.md).

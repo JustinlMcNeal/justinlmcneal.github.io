@@ -32,7 +32,23 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`21-amazon-pod/`](21-amazon-pod/) | Not started | Amazon on the Brain — gated at ~$150/mo profit |
 | [`22-social-creative-pod/`](22-social-creative-pod/) | Not started | Creative + social to site — gated at ~$200/mo profit |
 | [`23-tiktok-shop/`](23-tiktok-shop/) | Not started | TikTok Shop after Amazon is stable |
-| [`24-brain-complete/`](24-brain-complete/) | Not started | **Brain complete** — full end game accepted |
+| [`24-brain-complete/`](24-brain-complete/) | Not started | **Brain 2.0** — all channels accepted (not the final close) |
+| [`25-profit-sot-audit/`](25-profit-sot-audit/) | Not started | Audit the Orders-page profit number, drift check, gate tracker feed |
+| [`26-analytics-views/`](26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
+| [`27-policy-guard/`](27-policy-guard/) | Not started | Policy packs as data; policy_warning runs before every write |
+| [`28-listing-creation-pipeline/`](28-listing-creation-pipeline/) | Not started | List-everywhere drafts from an admin product |
+| [`29-image-pipeline/`](29-image-pipeline/) | Not started | Improved photos with before/after approval and undo (creative decision) |
+| [`30-restock-raise-acts/`](30-restock-raise-acts/) | Not started | Confirmed raise of eBay qty after parcels arrive |
+| [`31-parcel-automation/`](31-parcel-automation/) | Not started | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
+| [`32-seasonal-engine/`](32-seasonal-engine/) | Not started | Season calendar, themed parcels, seasonal tilt |
+| [`33-market-intel/`](33-market-intel/) | Not started | Approved-source comps and demand signals (ban-risk safe) |
+| [`34-cta-ab-rotation/`](34-cta-ab-rotation/) | Not started | Packing-insert and 15% QR offer experiments |
+| [`35-reviews-and-ugc/`](35-reviews-and-ugc/) | Not started | Review timing, sentiment into scores, quality pings |
+| [`36-books-and-tax/`](36-books-and-tax/) | Not started | Mileage prompts, tax export, true P&L (read-only) |
+| [`37-cashflow-forecast/`](37-cashflow-forecast/) | Not started | Cash runway and "can we afford it" answers |
+| [`38-crew-bots-and-mobile/`](38-crew-bots-and-mobile/) | Not started | Real KK Crew departments, phone-first approvals, away mode |
+| [`39-brain-evals/`](39-brain-evals/) | Not started | Golden cases, decision-quality score, pre-flight for new acts |
+| [`40-brain-end-game/`](40-brain-end-game/) | Not started | **Brain complete**: the whole end game accepted |
 
 **Status** values: `Not started` · `Active` · `Paused` · `Done (YYYY-MM-DD)`. Keep in sync with the top index and each plan README — [`.cursor/rules/plans.mdc`](../../../.cursor/rules/plans.mdc).
 

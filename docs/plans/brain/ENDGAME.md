@@ -18,7 +18,7 @@ The Brain is done when all of this is true and proven on live data:
 | **Reaches Justin** | Admin Brain page + push + in-app chat. Smojo is the face. Email is a fallback only. |
 | **Governs itself** | Usage governor (light vs heavy), health monitor, security audit, restore drill. |
 
-**Brain 1.0** = eBay + KK site complete (plans 05-20). **Brain complete** = Amazon, social/creative, TikTok added behind their fiscal gates (plans 21-24).
+**Brain 1.0** = eBay + KK site complete (plans 05-20). **Brain 2.0** = Amazon, social/creative, TikTok added behind their fiscal gates (plans 21-24, "all channels accepted"). **Brain complete** = plans 25-39 (profit audit, efficiency, policy guard, listing creation, images, restock raise, parcel automation, seasonal, market intel, CTA tests, reviews, books and tax, cash flow, crew bots and mobile, evals) all accepted, then plan 40 signs off the whole end game.
 
 **Success metric (owner):** profit up, or plans that clearly lead to profit, or visible growth. Fiscal gates (combined monthly profit, Orders page): **$100** cover AI, **$150** Amazon, **$200** creative. Soft bar ~$2 profit / sale with context.
 
@@ -58,7 +58,23 @@ Never auto, at any level: end listings, supplier switches, spend, gate raises, a
 | 21 | [`amazon-pod`](21-amazon-pod/) | Channel | 20 + $150 gate | spend + marketplace | Amazon on the same Brain |
 | 22 | [`social-creative-pod`](22-social-creative-pod/) | Channel | 17, 20 + $200 gate | spend | creative + social to site |
 | 23 | [`tiktok-shop`](23-tiktok-shop/) | Channel | 21 stable | owner go | TikTok Shop on the same Brain |
-| 24 | [`brain-complete`](24-brain-complete/) | Close | 20-23 | owner sign-off | full end game accepted |
+| 24 | [`brain-complete`](24-brain-complete/) | Close | 20-23 | owner sign-off | **Brain 2.0**: all channels accepted (folder name kept; not the final close) |
+| 25 | [`profit-sot-audit`](25-profit-sot-audit/) | Trust | 05 | apply + deploy | audited profit number, drift check, gate tracker feed |
+| 26 | [`analytics-views`](26-analytics-views/) | Efficiency | 05, 06 | apply | one cheap data layer for sensors, scores and the page |
+| 27 | [`policy-guard`](27-policy-guard/) | Govern | 05, 09 | apply + deploy | policy packs as data, policy_warning, runs before every write |
+| 28 | [`listing-creation-pipeline`](28-listing-creation-pipeline/) | Operate | 14, 15, 27 | marketplace writes | list-everywhere drafts from an admin product |
+| 29 | [`image-pipeline`](29-image-pipeline/) | Act | 14, 07 | spend + marketplace writes | improved photos with before/after approval and undo |
+| 30 | [`restock-raise-acts`](30-restock-raise-acts/) | Act | 04, 09, 13 | marketplace writes | confirmed raise of eBay qty after parcels arrive |
+| 31 | [`parcel-automation`](31-parcel-automation/) | Operate | 13 | owner go | inbound tracking, door-time estimates, receiving, Baestao decision |
+| 32 | [`seasonal-engine`](32-seasonal-engine/) | Operate | 13, 14, 15 | none or deploy | season calendar, themed parcels, seasonal tilt |
+| 33 | [`market-intel`](33-market-intel/) | Sense | 07 | risk accept | approved-source comps and demand signals |
+| 34 | [`cta-ab-rotation`](34-cta-ab-rotation/) | Grow | 17, 07 | deploy | packing-insert and QR offer experiments |
+| 35 | [`reviews-and-ugc`](35-reviews-and-ugc/) | Grow | 06, 17 | deploy | review timing, sentiment into scores, quality pings |
+| 36 | [`books-and-tax`](36-books-and-tax/) | Operate | 25 | none | mileage prompts, tax export, true P&L (read-only) |
+| 37 | [`cashflow-forecast`](37-cashflow-forecast/) | Operate | 25, 13, 36 | none | cash runway and "can we afford it" answers |
+| 38 | [`crew-bots-and-mobile`](38-crew-bots-and-mobile/) | Operator | 10, 11, 18 | deploy | real KK Crew departments, phone-first approvals, away mode |
+| 39 | [`brain-evals`](39-brain-evals/) | Govern | 05, 07, 09 | apply | golden cases, decision-quality score, pre-flight for new acts |
+| 40 | [`brain-end-game`](40-brain-end-game/) | Close | 20, 24, 25-39 | owner sign-off | **Brain complete**: the whole end game accepted |
 
 Existing: 01 foundation (Done), 01b dispatch bridge (Done), 02 ebay-pulse (Parked: email), 03 notifications (Active: first 7 AM run + bell check), 04 safe-acts (Active: phase 7 live smoke).
 
@@ -121,13 +137,13 @@ Safe to run side by side (different files, different tables): 08 with 09; 13 wit
 
 **20 brain-1-0-close.** End-to-end audit against the "100% done" table, 30-day steady-state evidence (zero unaudited writes, kill-switch drill, restore drill), runbook, handoff, retire or close parked pieces, owner sign-off.
 
-**21 amazon-pod** (gate $150). Decide SP-API (~$25/mo) re-enable, Amazon policy pack, listings and qty sync parity, Pulse for Amazon, cross-learning with eBay, SKU-unique experiments. Reuses existing `amazon-*` functions.
+**21 amazon-pod** (gate $150). Decide SP-API (~$40/mo, owner 2026-12-06) re-enable, Amazon policy pack, listings and qty sync parity, Pulse for Amazon, cross-learning with eBay, SKU-unique experiments. Reuses existing `amazon-*` functions.
 
 **22 social-creative-pod** (gate $200). Pick the creative tool (Higgsfield-class or better), UGC review video, posting via existing social functions, attention to site, time-boxed campaigns, separate budget.
 
 **23 tiktok-shop** (after Amazon is stable, owner go). Policy pack, listing sync, list-everywhere defaults.
 
-**24 brain-complete.** Final end-game audit across all pods, handoff, retire parked items, owner sign-off.
+**24 brain-complete (Brain 2.0).** Audit across all pods (Amazon, social, TikTok), handoff, retire parked items, owner sign-off that all channels are accepted. Not the final close: plan 40 is.
 
 ## Owner decisions still open (each plan asks at its start, with a default)
 
@@ -135,7 +151,7 @@ Safe to run side by side (different files, different tables): 08 with 09; 13 wit
 |---|---|---|
 | 09 | How is weekly usage entered (manual number vs estimate)? | Manual number on the Brain page |
 | 11 | Keep email as fallback or retire it? | Retire email after push proves out |
-| 12 | Can eBay messages be sent through the API for your account? | Draft + copy-to-clipboard until proven |
+| 12 | Can eBay messages be sent through the API for your account? | Owner will add the messaging scope himself later (2026-12-06). Draft + copy-to-clipboard until then. |
 | 14 | Which image tool for "vendor baseline to improved"? | Defer images until creative decision |
 | 16 | What is the trust milestone for bounded auto-price? | First 20 confirmed price acts with no revert |
 | 19 | Allow Baestao MCP? | Parked until 13 is live |
@@ -158,8 +174,8 @@ These override the first-draft wording above where they differ. Each is recorded
 | Listing images (14) | Image changes need a creative decision. | v1 is titles, descriptions and specifics only. Image gaps are proposals. |
 | Ads at 0% (16) | The ads path clamps bids at 2%. | 0% means removing the listing ad, not a 0% bid. |
 | Bundles (15) | A newly created bundle has no automatic undo (undo would mean ending it). | Smoke uses a buy-2 percent change, which does have undo. |
-| Amazon price (21) | ENDGAME said ~$25/mo; `docs/ops/amazon-sp-api-pause.md` says ~$40/mo. | Nothing is paid until Seller Central confirms the live price. |
-| Backorder wording (17) | Storefront copy says 3-4 weeks; the lock is 4-6 weeks. | Copy change is out of scope for 17; flagged. |
+| Amazon price (21) | **Resolved 2026-12-06:** owner says the real price is probably ~$40/mo. | Plan with $40. Still confirm in Seller Central before paying. |
+| Backorder wording (17) | **Locked 2026-12-06: 4-6 weeks** (under-promise; ~7 days door time plus a consolidated parcel). | Plan 17 now changes the storefront copy from 3-4 to 4-6 weeks (phase 8, live on push in phase 9). |
 | Close timing (20, 24) | The 30-day evidence window cannot be rushed. | The sign-off phases are gated so auto-chain does not stall on day 1. |
 
 ## Phase counts (for planning effort)

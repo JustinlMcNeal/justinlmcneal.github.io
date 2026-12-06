@@ -84,6 +84,7 @@ Read on 2026-12-05, not a substitute for phase 1:
 
 - No messaging client under `supabase/functions`.
 - Scopes in code do not include a messaging scope.
+- **Owner (2026-12-06): Justin will add the eBay messaging scope himself later.** Until he says it is added, phase 6 stays unrun and the plan stays on draft + copy-to-clipboard. Do not add scopes from this plan.
 - `ebay-webhook` topic sets are orders, cancels, and refunds.
 - `docs/ebayAPI/ebayAPI_001.md` treats `AskSellerQuestion` as not built.
 - Buyer email is not on the Fulfillment order payload this repo stores.

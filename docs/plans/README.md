@@ -32,7 +32,23 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/21-amazon-pod/`](brain/21-amazon-pod/) | Not started | Amazon pod, gated ~$150/mo profit |
 | [`brain/22-social-creative-pod/`](brain/22-social-creative-pod/) | Not started | Creative + social, gated ~$200/mo profit |
 | [`brain/23-tiktok-shop/`](brain/23-tiktok-shop/) | Not started | TikTok Shop after Amazon is stable |
-| [`brain/24-brain-complete/`](brain/24-brain-complete/) | Not started | Brain complete: full end game |
+| [`brain/24-brain-complete/`](brain/24-brain-complete/) | Not started | Brain 2.0: all channels accepted |
+| [`brain/25-profit-sot-audit/`](brain/25-profit-sot-audit/) | Not started | Audit the Orders-page profit number, drift check, gate tracker feed |
+| [`brain/26-analytics-views/`](brain/26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
+| [`brain/27-policy-guard/`](brain/27-policy-guard/) | Not started | Policy packs as data; policy_warning runs before every write |
+| [`brain/28-listing-creation-pipeline/`](brain/28-listing-creation-pipeline/) | Not started | List-everywhere drafts from an admin product |
+| [`brain/29-image-pipeline/`](brain/29-image-pipeline/) | Not started | Improved photos with before/after approval and undo (creative decision) |
+| [`brain/30-restock-raise-acts/`](brain/30-restock-raise-acts/) | Not started | Confirmed raise of eBay qty after parcels arrive |
+| [`brain/31-parcel-automation/`](brain/31-parcel-automation/) | Not started | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
+| [`brain/32-seasonal-engine/`](brain/32-seasonal-engine/) | Not started | Season calendar, themed parcels, seasonal tilt |
+| [`brain/33-market-intel/`](brain/33-market-intel/) | Not started | Approved-source comps and demand signals (ban-risk safe) |
+| [`brain/34-cta-ab-rotation/`](brain/34-cta-ab-rotation/) | Not started | Packing-insert and 15% QR offer experiments |
+| [`brain/35-reviews-and-ugc/`](brain/35-reviews-and-ugc/) | Not started | Review timing, sentiment into scores, quality pings |
+| [`brain/36-books-and-tax/`](brain/36-books-and-tax/) | Not started | Mileage prompts, tax export, true P&L (read-only) |
+| [`brain/37-cashflow-forecast/`](brain/37-cashflow-forecast/) | Not started | Cash runway and "can we afford it" answers |
+| [`brain/38-crew-bots-and-mobile/`](brain/38-crew-bots-and-mobile/) | Not started | Real KK Crew departments, phone-first approvals, away mode |
+| [`brain/39-brain-evals/`](brain/39-brain-evals/) | Not started | Golden cases, decision-quality score, pre-flight for new acts |
+| [`brain/40-brain-end-game/`](brain/40-brain-end-game/) | Not started | Brain complete: the whole end game accepted |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 

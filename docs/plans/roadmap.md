@@ -29,12 +29,28 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 22 | brain | [`21-amazon-pod`](brain/21-amazon-pod/) | Not started | Amazon pod, gated ~$150/mo profit |
 | 23 | brain | [`22-social-creative-pod`](brain/22-social-creative-pod/) | Not started | Creative + social, gated ~$200/mo profit |
 | 24 | brain | [`23-tiktok-shop`](brain/23-tiktok-shop/) | Not started | TikTok Shop after Amazon is stable |
-| 25 | brain | [`24-brain-complete`](brain/24-brain-complete/) | Not started | **Brain complete** — full end game |
+| 25 | brain | [`24-brain-complete`](brain/24-brain-complete/) | Not started | **Brain 2.0** — all channels accepted |
+| 26 | brain | [`25-profit-sot-audit`](brain/25-profit-sot-audit/) | Not started | Audit the Orders-page profit number, drift check, gate tracker feed |
+| 27 | brain | [`26-analytics-views`](brain/26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
+| 28 | brain | [`27-policy-guard`](brain/27-policy-guard/) | Not started | Policy packs as data; policy_warning runs before every write |
+| 29 | brain | [`28-listing-creation-pipeline`](brain/28-listing-creation-pipeline/) | Not started | List-everywhere drafts from an admin product |
+| 30 | brain | [`29-image-pipeline`](brain/29-image-pipeline/) | Not started | Improved photos with before/after approval and undo (creative decision) |
+| 31 | brain | [`30-restock-raise-acts`](brain/30-restock-raise-acts/) | Not started | Confirmed raise of eBay qty after parcels arrive |
+| 32 | brain | [`31-parcel-automation`](brain/31-parcel-automation/) | Not started | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
+| 33 | brain | [`32-seasonal-engine`](brain/32-seasonal-engine/) | Not started | Season calendar, themed parcels, seasonal tilt |
+| 34 | brain | [`33-market-intel`](brain/33-market-intel/) | Not started | Approved-source comps and demand signals (ban-risk safe) |
+| 35 | brain | [`34-cta-ab-rotation`](brain/34-cta-ab-rotation/) | Not started | Packing-insert and 15% QR offer experiments |
+| 36 | brain | [`35-reviews-and-ugc`](brain/35-reviews-and-ugc/) | Not started | Review timing, sentiment into scores, quality pings |
+| 37 | brain | [`36-books-and-tax`](brain/36-books-and-tax/) | Not started | Mileage prompts, tax export, true P&L (read-only) |
+| 38 | brain | [`37-cashflow-forecast`](brain/37-cashflow-forecast/) | Not started | Cash runway and "can we afford it" answers |
+| 39 | brain | [`38-crew-bots-and-mobile`](brain/38-crew-bots-and-mobile/) | Not started | Real KK Crew departments, phone-first approvals, away mode |
+| 40 | brain | [`39-brain-evals`](brain/39-brain-evals/) | Not started | Golden cases, decision-quality score, pre-flight for new acts |
+| 41 | brain | [`40-brain-end-game`](brain/40-brain-end-game/) | Not started | **Brain complete**: the whole end game accepted |
 
 ## Active now
 
 - brain: [`03-notifications`](brain/03-notifications/) — Active; open owner steps in [`EVIDENCE.md`](brain/03-notifications/EVIDENCE.md). [`02-ebay-pulse`](brain/02-ebay-pulse/) stays parked (email).
-- brain: [`04-safe-acts`](brain/04-safe-acts/) — Active; live, waiting on the phase 7 smoke. Full start-to-finish map for the rest of the Brain: [rain/ENDGAME.md](brain/ENDGAME.md) (plans 05-24, all Not started).
+- brain: [`04-safe-acts`](brain/04-safe-acts/) — Active; live, waiting on the phase 7 smoke. Full start-to-finish map for the rest of the Brain: [rain/ENDGAME.md](brain/ENDGAME.md) (plans 05-40, all Not started).
 
 ## Later (not folders yet)
 

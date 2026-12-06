@@ -1,4 +1,4 @@
-# Brain complete — prompts
+# Brain 2.0 (all channels accepted) — prompts
 
 **Every** PHASES row has a block. Chat slug: `Do KK brain/brain-complete phase N`.
 
@@ -13,7 +13,7 @@ Do KK brain/brain-complete phase 1. SOLO.
 
 Read: this README + PHASES phase 1; docs/plans/brain/ENDGAME.md (100% done table and plan map); READMEs for plans 20, 21, 22, 23, and 02-ebay-pulse; docs/plans/brain/README.md; docs/plans/roadmap.md.
 
-Do: List each pod status in this README. Promote this plan, the brain index, the top index, and the roadmap row to Active only when plan 20 is Done and each of 21, 22, and 23 is Done or contains the words skipped by owner. Otherwise leave Not started and name the gap. Do not write Brain complete.
+Do: List each pod status in this README. Promote this plan, the brain index, the top index, and the roadmap row to Active only when plan 20 is Done and each of 21, 22, and 23 is Done or contains the words skipped by owner. Otherwise leave Not started and name the gap. Do not write Brain 2.0 (all channels accepted).
 
 Exit when: the status list and pass or fail are in the README; phase 1 Done.
 Do not: edit pod function code; mark a pod Done from here.
@@ -141,9 +141,9 @@ Do KK brain/brain-complete phase 11. SOLO.
 
 Read: README (owner accept must be present) + PHASES + ACCEPTANCE.md + EVIDENCE.md; docs/plans/README.md; docs/plans/brain/README.md; docs/plans/roadmap.md.
 
-Do: Confirm phases 1-10 are Done and no pod among 21, 22, 23 is still Not started (Done or skipped by owner). Set Status Done (date) and the words Brain complete on this README, docs/plans/brain/README.md, docs/plans/README.md, and the roadmap row.
+Do: Confirm phases 1-10 are Done and no pod among 21, 22, 23 is still Not started (Done or skipped by owner). Set Status Done (date) and the words Brain 2.0 (all channels accepted) on this README, docs/plans/brain/README.md, docs/plans/README.md, and the roadmap row.
 
-Exit when: those four say Done (date) and Brain complete; phase 11 Done.
+Exit when: those four say Done (date) and Brain 2.0 (all channels accepted); phase 11 Done.
 Do not: mark complete while a pod is Not started; add another channel in this chat.
 Stop.
 ```

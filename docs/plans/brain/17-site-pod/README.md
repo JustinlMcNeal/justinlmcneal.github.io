@@ -31,6 +31,7 @@ The site is the highest-margin channel and the place backorder is allowed. eBay 
 | Profit | Orders-page profit is the only profit figure. Site slice = `v_order_summary_plus.profit_cents` where `stripe_checkout_session_id` does not start with `ebay_api_` or `amazon_` (same split as `js/admin/lineItemsOrders/api.js`). `analytics_daily` channel `website` is units and revenue context, not a second profit SOT. |
 | Pod shape | Policy pack plus actuators. Do not clone a site department (ORG). |
 | Backorder | Intentional hack-order is site only (CHANNELS). Ordinary OOS still uses plan 04 lower-only qty. |
+| Backorder wait | **Locked 4-6 weeks (owner, 2026-12-06).** Under-promise: ~7 days door time plus a consolidated parcel. Storefront copy moves from 3-4 to 4-6 weeks in phase 8 and goes live in phase 9. |
 | Do-not-list | Never acted onto eBay. Site sale of those SKUs is allowed (coins already sell on the site). |
 | Fire sale | Propose, then Justin confirms. Site `promotions` row only. Soft bar ~$2 profit per sale after the discount, with bundle context. |
 | CTA | 15% via `direct15` (marketplace) and review unlock (KK orders). Rotation is copy and packing-insert notes, propose-only. |
@@ -42,7 +43,7 @@ The site is the highest-margin channel and the place backorder is allowed. eBay 
 
 - Confirmed surfaces to read, not rewrite: `share-coupon` and `coupon-upgrade` (`promotions`), `send-review-request` and `submit-review` (`reviews`, `review_requests`), `create-cta-label-link`, `cta-label-redirect`, `track-cta-label-print` (`cta_label_links`, `cta_label_scans`, `cta_label_prints`), `create-checkout-session`, `stripe-webhook` (source channel `kk`), `analytics-aggregate` (`analytics_daily`).
 - No `site_only_backorder` column exists in repo migrations today. Phase 4 adds it. Do not invent a second flag name.
-- Storefront copy in `js/shared/kkAvailableStock.js` says 3–4 weeks (`KK_BACKORDER_WEEKS`). CHANNELS locks the policy at 4–6 weeks. See open questions.
+- Storefront copy in `js/shared/kkAvailableStock.js` says 3–4 weeks (`KK_BACKORDER_WEEKS`). CHANNELS and the owner lock the policy at 4–6 weeks, so phase 8 changes the copy.
 - `promotions` (migration `20251221_create_promotions.sql`): `type` percentage, `scope_type` product, `scope_data` uuid array, `usage_count`. Later RLS hardening is in `20261104_security_phase4_policy_function_storage_hardening.sql`. The act uses the service role.
 - Guard refuses relist and qty raises. It may still allow a lower toward 0 so plan 04 can zero an accidental live listing. It never ends a listing.
 - `brain.html` does not exist yet. Plan 10 creates it. The Site panel phase waits until that file exists.
@@ -52,7 +53,6 @@ The site is the highest-margin channel and the place backorder is allowed. eBay 
 
 | Question | Default if you shrug |
 |---|---|
-| Change storefront backorder copy from the live 3–4 weeks to the locked 4–6 weeks? | Leave customer copy as it is. Brain policy stays site-only either way. |
 | Fire-sale depth and length? | 20% off, 14 days, only when the site soft bar still clears. |
 | Which SKUs are hack-order? | None until you flag them. Zero stock alone does not set `site_only_backorder`. |
 

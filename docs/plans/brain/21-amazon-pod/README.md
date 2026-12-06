@@ -55,7 +55,7 @@ Amazon code is already in the repo and the Professional subscription is paused. 
 | Question | Default if the owner shrugs |
 |---|---|
 | Profit or revenue for the gate? | Combined monthly profit, Orders page (ENDGAME). |
-| What does Professional cost, ~$25 (ENDGAME) or ~$40 (pause doc)? | Do not pay either figure. Confirm the live Seller Central price in the gated phase before spend. |
+| What does Professional cost? | **Planning figure is ~$40/mo (owner, 2026-12-06).** Still confirm the live Seller Central price in the gated phase before any spend. |
 | May adult-coin SKUs (KK-0025, KK-0034, KK-0034B, KK-0054) go to Amazon? | No. Exclude every `ebay_do_not_list` SKU until a written per-SKU allow. |
 | Re-enable the day the profit gate prints green? | No. Phase 11 still waits for an explicit go. |
 
@@ -82,4 +82,4 @@ NOT: solo beside anything; a fourth chat
 
 ## ENDGAME notes
 
-ENDGAME prices SP-API at ~$25/mo. `docs/ops/amazon-sp-api-pause.md` prices Professional at ~$40/mo. Both stand until Seller Central says otherwise. The $150 profit gate is unchanged.
+Owner (2026-12-06): the real Amazon cost is probably ~$40/mo (Professional, per `docs/ops/amazon-sp-api-pause.md`), so plan with $40, not the earlier ~$25. Confirm in Seller Central before paying. The $150 profit gate is unchanged; with ~$40 of tooling the gate leaves less margin, which phase 2 should state.

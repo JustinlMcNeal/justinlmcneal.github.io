@@ -14,7 +14,7 @@
 | Gate | ~Monthly combined profit | Unlocks | Do not before |
 |---|---:|---|---|
 | **Grok / Brain** | **~$100** | Sustain Super/Grok; ongoing Pulse | Running Brain on hope alone without a path to cover |
-| **Amazon API** | **~$150** | Revisit SP-API (~$25/mo class); Amazon pod beyond stub | Paying Amazon API while under gate ([`../../../ops/amazon-sp-api-pause.md`](../../../ops/amazon-sp-api-pause.md)) |
+| **Amazon API** | **~$150** | Revisit SP-API (~$40/mo, owner 2026-12-06; was ~$25); Amazon pod beyond stub | Paying Amazon API while under gate ([`../../../ops/amazon-sp-api-pause.md`](../../../ops/amazon-sp-api-pause.md)) |
 | **Creative** | **~$200** | Higgsfield-class (or better) product-review / UGC video; Social creative restart | Restarting dried social image pool / Higgsfield spend |
 
 Smojo may **suggest** raising these when crushed; **owner decides**.

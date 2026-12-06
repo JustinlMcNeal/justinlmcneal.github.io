@@ -2,7 +2,7 @@
 
 **Goal:** Accept the full end game: Brain 1.0 (plan 20) plus Amazon, social/creative, and TikTok, or a written owner skip for any pod that will not ship.
 
-**Done when:** Every capability in ENDGAME's "100% done" table is evidenced or explicitly skipped by the owner; a steady-state window shows zero unaudited marketplace writes; kill-switch and restore drills have been re-run with every live pod; parked plan 02 and orphaned jobs are retired or listed as kept; the owner has signed; this README, both indexes, and the roadmap say Brain complete.
+**Done when:** Every capability in ENDGAME's "100% done" table is evidenced or explicitly skipped by the owner; a steady-state window shows zero unaudited marketplace writes; kill-switch and restore drills have been re-run with every live pod; parked plan 02 and orphaned jobs are retired or listed as kept; the owner has signed; this README, both indexes, and the roadmap say Brain 2.0 (all channels accepted).
 
 **Status:** Not started
 
@@ -15,7 +15,7 @@ Phase 4 is time-gated (the evidence window). It is still a worker phase: it stay
 
 ## Why
 
-Plans 21-23 can finish on different days, and the owner can skip one. "Brain complete" is the single acceptance that those results still match the end game, including seatbelts, not a second build of the pods.
+Plans 21-23 can finish on different days, and the owner can skip one. "Brain 2.0 (all channels accepted)" is the single acceptance that those results still match the end game, including seatbelts, not a second build of the pods.
 
 ## Not this plan
 
@@ -43,13 +43,13 @@ Plans 21-23 can finish on different days, and the owner can skip one. "Brain com
 - Do not print secrets while listing functions or cron names.
 - Retire in phase 8 only names that phase 7 listed and the owner confirmed. The 2026-12-05 deletions (run-migration, run-migration-inventory, db-check) are already done; do not hunt them.
 - Function-folder count is evidence, not a new build.
-- Close is the only phase that writes "Brain complete" into the indexes.
+- Close is the only phase that writes "Brain 2.0 (all channels accepted)" into the indexes.
 
 ## Open owner questions
 
 | Question | Default if the owner shrugs |
 |---|---|
-| May a skipped pod still count as Brain complete? | Yes, when the skip is written on that pod's README. Silence is not a skip. |
+| May a skipped pod still count as Brain 2.0 (all channels accepted)? | Yes, when the skip is written on that pod's README. Silence is not a skip. |
 | Shorter than 30 days of steady state? | No. Keep 30 days from the last shipped smoke. |
 | Who signs? | Justin, in phase 10, in writing on this README. |
 
@@ -71,8 +71,8 @@ NOT: solo beside anything
 2. Phase 1 promotes only when 20 is Done and 21, 22, and 23 are each Done or skipped by owner.
 3. One PROMPTS block per chat. Phase 4 does not mark itself Done before its date.
 4. Phases 5, 6, 8, and 10 wait for Auto and the owner.
-5. Close sets Brain complete on this README, `docs/plans/brain/README.md`, `docs/plans/README.md`, and the roadmap.
+5. Close sets Brain 2.0 (all channels accepted) on this README, `docs/plans/brain/README.md`, `docs/plans/README.md`, and the roadmap.
 
 ## ENDGAME notes
 
-ENDGAME says Brain complete depends on 20-23 and that a skipped pod is recorded, not left open. It also says close updates `brain/README.md` and the roadmap. This plan does that in phase 11, after sign-off. Plan 20 remains the Brain 1.0 acceptance; this plan does not reopen it.
+ENDGAME says Brain 2.0 (all channels accepted) depends on 20-23 and that a skipped pod is recorded, not left open. It also says close updates `brain/README.md` and the roadmap. This plan does that in phase 11, after sign-off. Plan 20 remains the Brain 1.0 acceptance; this plan does not reopen it.

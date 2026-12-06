@@ -29,7 +29,7 @@ Do KK brain/amazon-pod phase 2.
 
 Read: README findings + PHASES phase 2; docs/ops/amazon-sp-api-pause.md including the helper scripts.
 
-Do: Write docs/plans/brain/21-amazon-pod/DECISION.md. Re-enable steps are only the pause-doc checklist. Quote ~$25 from ENDGAME and ~$40 from the pause doc and leave the live price to phase 11. Re-count function folders. Propose retire candidates in a list. State that phases 4-10 add no new function directory.
+Do: Write docs/plans/brain/21-amazon-pod/DECISION.md. Re-enable steps are only the pause-doc checklist. Use ~$40/mo as the planning figure (owner 2026-12-06, matches the pause doc) and leave the live price confirmation to phase 11. Re-count function folders. Propose retire candidates in a list. State that phases 4-10 add no new function directory.
 
 Exit when: DECISION.md exists with the checklist and the retire list; phase 2 Done.
 Do not: spend; set secrets; delete or deploy a function; call Amazon.

@@ -23,7 +23,7 @@ Phase 6 did not re-query live (no Supabase access in this run); the items above 
 
 ## Still open (owner / Auto)
 
-- [ ] **First real cron run.** After 7:00 AM ET 2026-12-06, run the checks in README "How to verify one run" (steps 2-5) and log date, status code and written count under "Phase 4 live verification". Today that section still says pending.
+- [x] **First real cron run (verified by Auto, 2026-12-06 ~8:55 AM ET).** `cron.job_run_details` for `brain-notifications-build-7am-et`: last run 2026-12-06 12:00:00 UTC, status `succeeded`. `brain_notifications` holds 12 rows keyed `2026-12-06:*` (Pulse rows from the 2026-12-05 manual store are dated 2026-12-05). Remaining: confirm the HTTP response count against the README "How to verify one run" steps if wanted.
 - [ ] **Bell check in a browser.** Open any admin page signed in as admin: badge shows today's count, Dismiss and Act remove items and stay removed after reload. Not tested in a browser yet.
 - [ ] **Push.** Commits are on local main; push when ready (owner call).
 
