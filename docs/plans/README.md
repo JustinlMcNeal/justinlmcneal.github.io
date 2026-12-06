@@ -11,7 +11,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/01-foundation/`](brain/01-foundation/) | Done (2026-12-05) | Vision, locks, architecture, SKU score/revive, marketing context, Pulse handoff — **docs only** · [`HANDOFF.md`](brain/01-foundation/HANDOFF.md) |
 | [`brain/01b-dispatch-bridge/`](brain/01b-dispatch-bridge/) | Done (2026-12-05) | Cursor ↔ Smojo (KK Crew) webhook dispatch · [`SETUP.md`](brain/01b-dispatch-bridge/SETUP.md) |
 | [`brain/02-ebay-pulse/`](brain/02-ebay-pulse/) | Parked (email) | eBay/Brain Pulse v1 — [`RUNBOOK.md`](brain/02-ebay-pulse/RUNBOOK.md) · `brain-ebay-pulse` deployed; preview verified; delivery waits for web-app notifications |
-| [`brain/03-notifications/`](brain/03-notifications/) | Active | Web-app notifications (admin bell) · [`EVIDENCE.md`](brain/03-notifications/EVIDENCE.md) · live except first 7 AM ET cron run + bell check |
+| [`brain/03-notifications/`](brain/03-notifications/) | Done (2026-12-06) | Web-app notifications (admin bell) · [`EVIDENCE.md`](brain/03-notifications/EVIDENCE.md) · 7 AM ET cron + signed-in bell check verified |
 | [`brain/04-safe-acts/`](brain/04-safe-acts/) | Active | One-click, lower-only eBay qty fixes from the admin bell, with audit + undo + 10/day cap · phases 6-7 gated for owner |
 | [`brain/05-decision-log/`](brain/05-decision-log/) | Not started | One decision log for every proposal, act and experiment |
 | [`brain/06-sku-score/`](brain/06-sku-score/) | Not started | Overall + per-platform SKU scores |

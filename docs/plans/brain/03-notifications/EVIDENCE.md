@@ -1,6 +1,6 @@
 # KK Brain notifications — evidence
 
-Phase 6 close check, 2026-12-05 (~10:50 PM ET). Docs only: nothing applied, deployed, scheduled, sent, or written to eBay in this phase.
+Phase 6 close, 2026-12-06 (~10:00 AM ET). Docs only in this close: nothing applied, deployed, scheduled, sent, pushed, or written to eBay.
 
 ## Phases 1-5
 
@@ -12,21 +12,42 @@ Phase 6 close check, 2026-12-05 (~10:50 PM ET). Docs only: nothing applied, depl
 | 4 | 7:00 AM ET pg_cron | Done | `scripts/supabase/brain-notifications-cron.sql` + `schedule-brain-notifications-cron.mjs` (commits `7ef3899`, `f85a267`) |
 | 5 | Admin bell UI | Done | `page_inserts/admin-nav.html` + `wireBell()` in `js/shared/adminNav.js` (commit `3f2089c`) |
 
-## What exists live (as recorded in README by Auto, 2026-12-05)
+## What exists live
 
 - Migration `20261116_brain_notifications.sql` **applied** (table, RLS on, 3 policies, `authenticated` SELECT/UPDATE only, no anon/public grants).
 - `brain-ebay-pulse` with `mode:"store"` **deployed** (`--no-verify-jwt`, cron-secret or admin auth).
 - pg_cron job `brain-notifications-build-7am-et` **scheduled** (jobid 109, `0 11,12 * * *` with 7 AM America/New_York guard; secret not in git).
-- **Live dry-run verified:** HTTP 200, `existing_check: ok`, 16 rows for `2026-12-05`, `already_stored: []`. Nothing written.
+- **Live dry-run (2026-12-05, ~10:50 PM ET):** HTTP 200, `existing_check: ok`, 16 rows for `2026-12-05`, `already_stored: []`. Nothing written.
+- **First real cron run verified 2026-12-06** (see below).
+- **Signed-in bell check confirmed by Justin 2026-12-06** (see below).
 
-Phase 6 did not re-query live (no Supabase access in this run); the items above are taken from the README log.
+## First real 7:00 AM ET cron run (2026-12-06)
 
-## Still open (owner / Auto)
+Read-only check of live project `yxdzvzscufkvewecvagq` (America/New_York). Job is active as jobid 109, schedule `0 11,12 * * *`, command shape still calls `brain-ebay-pulse` with `mode:"store"`.
 
-- [x] **First real cron run (verified by Auto, 2026-12-06 ~8:55 AM ET).** `cron.job_run_details` for `brain-notifications-build-7am-et`: last run 2026-12-06 12:00:00 UTC, status `succeeded`. `brain_notifications` holds 12 rows keyed `2026-12-06:*` (Pulse rows from the 2026-12-05 manual store are dated 2026-12-05). Remaining: confirm the HTTP response count against the README "How to verify one run" steps if wanted.
-- [ ] **Bell check in a browser.** Open any admin page signed in as admin: badge shows today's count, Dismiss and Act remove items and stay removed after reload. Not tested in a browser yet.
-- [ ] **Push.** Commits are on local main; push when ready (owner call).
+`cron.job_run_details` for job 109:
+
+- 6:00:00 AM ET (11:00:00.266–11:00:00.331 UTC): status `succeeded`, return `0 rows` — EST hour-guard no-op (~65 ms).
+- 7:00:00 AM ET (12:00:00.299–12:00:00.376 UTC): status `succeeded`, return `1 row` — the `net.http_post` was issued (~76 ms).
+
+`net._http_response` id 72268: HTTP 200, not timed out. Body: `{"ok":true,"mode":"store","dry_run":false,"created_for_date":"2026-12-06","row_count":12,"written":12,"skipped_existing":0}`. This was the only store-mode pg_net response since 2026-12-05.
+
+`brain_notifications`: 12 rows for `2026-12-06`, all created together at 7:00:09 AM ET (12:00:09.412 UTC). All 12 were still open (no dismiss/act) at the morning check. 12 earlier rows dated `2026-12-05` remain from a manual store at 11:13:48 PM ET on 2026-12-05; the bell queries today's Eastern date only, so those should not show on 2026-12-06.
+
+Today's 12 rows:
+
+- action / `stock_sync` (eBay qty above sellable): KK-0002 (Mini Tote; two variants 0 vs 1), KK-0006 (Celestial Round Bag; 0 vs 1), KK-0010 (Vintage Celtic Chain Bracelet; 0 vs 1), KK-0059 (Yogurt Cup Charm Keychain; 3 vs 4). These four match the expected stock-over-live set. Earlier false positives (KK-0012, KK-0035, KK-0059B, KK-0016B, KK-0017B as stock-over) did not recur.
+- warn / `revive` (no 30d sales): KK-0001, KK-0022, KK-0032, KK-0039, KK-0059B, plus info `revive-more` (23 candidates, first 5 shown — the planned cap exception).
+- warn: `multi-buy-low` (0/7 orders), `soft-profit-batch` (3 orders under ~$2 net in 14d).
+
+## Bell check (owner)
+
+Justin confirmed 2026-12-06 at 10:00 AM ET, signed in as admin in Microsoft Edge: the badge showed today's items, Dismiss and Act worked, and the clicks persisted on reload. His words: "Everything worked and seems good."
+
+## Push
+
+Owner authorized the docs-only commit and push 2026-12-06 (~10:08 AM ET). This close does not apply migrations, deploy functions, or write to eBay.
 
 ## Close rule
 
-Plan stays **Active** until both boxes above are checked. Then set phase 6 Done and Status `Done (date)` on the plan README, [`../README.md`](../README.md), [`../../README.md`](../../README.md) and [`../../roadmap.md`](../../roadmap.md).
+Both close boxes (first real cron run + signed-in bell check) are done. Phase 6 is Done (2026-12-06). Status is `Done (2026-12-06)` on this plan README, [`../README.md`](../README.md), [`../../README.md`](../../README.md) and [`../../roadmap.md`](../../roadmap.md).

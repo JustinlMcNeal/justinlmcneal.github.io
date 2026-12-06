@@ -1,6 +1,6 @@
 # KK Brain — web-app notifications
 
-**Status:** Active. Phases 1-5 Done (2026-12-05). Phase 6 (close) ran 2026-12-05 and left the plan Active: migration applied, function deployed, cron scheduled and a live dry-run verified, but the first real 7:00 AM ET cron run (2026-12-06) and a signed-in bell check are not verified yet. Open owner steps and evidence: [`EVIDENCE.md`](EVIDENCE.md).
+**Status:** Done (2026-12-06). Phases 1-6 Done. First 7:00 AM ET cron run verified and Justin confirmed the signed-in admin bell check (Microsoft Edge). Evidence: [`EVIDENCE.md`](EVIDENCE.md). Owner authorized the docs-only commit and push 2026-12-06 (~10:08 AM ET).
 
 **Auto-chain:** on
 **Gated phases:** none
@@ -11,7 +11,8 @@ Live steps (owner-authorized 2026-12-05 for this plan only): Auto (Cursor) appli
 
 - `brain-ebay-pulse` with `mode:"store"` **deployed 2026-12-05** (`--no-verify-jwt`, cron-secret or admin auth).
 - pg_cron job `brain-notifications-build-7am-et` **scheduled live 2026-12-05** (jobid 109, `0 11,12 * * *` with a 7 AM America/New_York guard; secret substituted at apply time from local `.env`, not in git).
-- **Verified live (2026-12-05, ~10:50 PM ET):** one `dry_run` call using the job's own server-side secret returned HTTP 200, `existing_check: ok`, 16 rows for `2026-12-05`, `already_stored: []`. Nothing written. First real run: 7:00 AM ET 2026-12-06.
+- **Verified live (2026-12-05, ~10:50 PM ET):** one `dry_run` call using the job's own server-side secret returned HTTP 200, `existing_check: ok`, 16 rows for `2026-12-05`, `already_stored: []`. Nothing written.
+- **First real 7:00 AM ET run verified (2026-12-06):** job 109 `succeeded` at 7:00:00 AM ET; HTTP 200 wrote 12 rows for `2026-12-06`. Justin confirmed the signed-in bell check at 10:00 AM ET. Details in [`EVIDENCE.md`](EVIDENCE.md) and under Phase 4 live verification below.
 - Known behavior: dedupe is per day (`<date>:<item id>`), so a dismissed item that is still true tomorrow comes back as a new row. Revisit if it gets noisy.
 - Migration `20261116_brain_notifications.sql` **applied live 2026-12-05** (table, RLS on, 3 policies, `authenticated` SELECT/UPDATE only, no anon/public grants).
 
@@ -106,7 +107,13 @@ SQL and script are in the repo. **Not scheduled yet.** Auto applies it live afte
 
 ### Phase 4 live verification
 
-_Pending: Auto fills this in after deploy + schedule + one run._
+First real run, 2026-12-06 (America/New_York), read-only check of live project `yxdzvzscufkvewecvagq`:
+
+- Job 109 `brain-notifications-build-7am-et` active, schedule `0 11,12 * * *`.
+- 6:00:00 AM ET (11:00 UTC): `succeeded`, return `0 rows` (EST hour-guard no-op).
+- 7:00:00 AM ET (12:00 UTC): `succeeded`, return `1 row`.
+- HTTP 200 (`net._http_response` id 72268): `mode:"store"`, `dry_run:false`, `created_for_date:"2026-12-06"`, `row_count` 12, `written` 12, `skipped_existing` 0.
+- 12 `brain_notifications` rows created 7:00:09 AM ET for 2026-12-06. Full SKU/kind list and the signed-in bell confirmation are in [`EVIDENCE.md`](EVIDENCE.md).
 
 ## Phase 5: admin bell UI (2026-12-05)
 
@@ -117,4 +124,4 @@ Code only. Committed as `3f2089c` on local main (not pushed at time of phase 6).
 - **Dismiss** sets `dismissed_at`. **Act** sets `acted_at`, then opens the item's admin page: `payload.url` if it's a same-site path, otherwise by theme (stock_sync → Inventory, eBay themes → eBay Listings, support → Orders, else Admin home). No other writes.
 - **Fails quietly:** if there's no client, the table is missing, RLS denies, or the user isn't signed in, the bell hides itself and logs at debug level only.
 - **lineItemsOrders:** it measures `#kkAdminNavMount` height for the sticky toolbar. The panel is absolutely positioned and hidden, and the desktop bell is 28px tall (shorter than the 36px mobile toggle row), so nav height is unchanged. Nothing else references the nav's internals.
-- **Checks:** `node --check js/shared/adminNav.js` passes; markup IDs are unique and tags balance. Not tested in a browser against live data yet. Owner check: open any admin page signed in as admin. With no rows today, the bell shows with no badge; after the 7:00 AM ET build writes rows, the badge counts them and Dismiss/Act remove them on reload.
+- **Checks:** `node --check js/shared/adminNav.js` passes; markup IDs are unique and tags balance. **Live bell check (Justin, 2026-12-06, 10:00 AM ET, Microsoft Edge, signed in as admin):** badge showed today's items; Dismiss and Act worked; clicks persisted on reload.

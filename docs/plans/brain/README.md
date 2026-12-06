@@ -11,7 +11,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`01-foundation/`](01-foundation/) | Done (2026-12-05) | Vision, locks, architecture, scoring/revive, marketing context, Pulse handoff — **docs only** · [`HANDOFF.md`](01-foundation/HANDOFF.md) |
 | [`01b-dispatch-bridge/`](01b-dispatch-bridge/) | Done (2026-12-05) | Cursor ↔ **Smojo** webhook bridge (KK Crew) · [`SETUP.md`](01b-dispatch-bridge/SETUP.md) · [`SMOKE.md`](01b-dispatch-bridge/SMOKE.md) |
 | [`02-ebay-pulse/`](02-ebay-pulse/) | Parked (email) | eBay/Brain Pulse v1 — [`RUNBOOK.md`](02-ebay-pulse/RUNBOOK.md) · `brain-ebay-pulse` deployed; preview verified; delivery waits for web-app notifications |
-| [`03-notifications/`](03-notifications/) | Active | Web-app notifications (admin bell) for Pulse items · [`EVIDENCE.md`](03-notifications/EVIDENCE.md) · live except first 7 AM ET cron run + bell check |
+| [`03-notifications/`](03-notifications/) | Done (2026-12-06) | Web-app notifications (admin bell) for Pulse items · [`EVIDENCE.md`](03-notifications/EVIDENCE.md) · 7 AM ET cron + signed-in bell check verified |
 | [`04-safe-acts/`](04-safe-acts/) | Active | Safe acts from the bell: lower-only eBay qty sync with Confirm, audit log, Undo, 10/day cap · phases 6-7 gated for owner |
 | [`05-decision-log/`](05-decision-log/) | Not started | One decision log for every proposal, act and experiment |
 | [`06-sku-score/`](06-sku-score/) | Not started | Overall + per-platform SKU scores, nightly |

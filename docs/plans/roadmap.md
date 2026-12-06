@@ -8,7 +8,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 2 | brain | [`01-foundation`](brain/01-foundation/) | Done (2026-12-05) | KK Brain vision/locks/architecture/SKU score/marketing context → Pulse handoff (docs only) |
 | 2b | brain | [`01b-dispatch-bridge`](brain/01b-dispatch-bridge/) | Done (2026-12-05) | Cursor ↔ Smojo webhook bridge so Auto can dispatch KK Crew |
 | 3 | brain | [`02-ebay-pulse`](brain/02-ebay-pulse/) | Parked (email) | eBay/Brain Pulse v1 — deployed; admin preview verified; email delivery waits for web-app notifications (owner decision 2026-12-05) |
-| 4 | brain | [`03-notifications`](brain/03-notifications/) | Active | Admin bell for daily Pulse items (replaces parked email). Phases 1-5 Done; close waits on first 7 AM ET cron run (2026-12-06) + signed-in bell check |
+| 4 | brain | [`03-notifications`](brain/03-notifications/) | Done (2026-12-06) | Admin bell for daily Pulse items (replaces parked email). First 7 AM ET cron run and signed-in bell check verified 2026-12-06 |
 | 5 | brain | [`04-safe-acts`](brain/04-safe-acts/) | Active | Approve lower-only eBay qty fixes from the bell (audit + undo + cap). Phases 1-6 and 9 Done; live in prod; waiting on Justin to run the phase 7 live smoke (KK-0010), then close |
 | 6 | brain | [`05-decision-log`](brain/05-decision-log/) | Not started | One decision log for every proposal, act and experiment |
 | 7 | brain | [`06-sku-score`](brain/06-sku-score/) | Not started | Overall + per-platform SKU scores |
@@ -49,7 +49,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 
 ## Active now
 
-- brain: [`03-notifications`](brain/03-notifications/) — Active; open owner steps in [`EVIDENCE.md`](brain/03-notifications/EVIDENCE.md). [`02-ebay-pulse`](brain/02-ebay-pulse/) stays parked (email).
+- brain: [`03-notifications`](brain/03-notifications/) — Done (2026-12-06); evidence in [`EVIDENCE.md`](brain/03-notifications/EVIDENCE.md). [`02-ebay-pulse`](brain/02-ebay-pulse/) stays parked (email).
 - brain: [`04-safe-acts`](brain/04-safe-acts/) — Active; live, waiting on the phase 7 smoke. Full start-to-finish map for the rest of the Brain: [rain/ENDGAME.md](brain/ENDGAME.md) (plans 05-40, all Not started).
 
 ## Later (not folders yet)
