@@ -50,7 +50,7 @@ Prefer the rule over relying only on prompt text — prompts drift; this table d
 - **Implementation chat:** one phase only — “Do KK \<domain\>/\<kebab\> phase N” (never multi-phase in one chat/job)
 - **Parallel:** max **three** chats; when PHASES allows a wave, **prefer dispatching that wave together as separate chats**; Depends met; no shared-file edits; `solo` alone — `docs/parallel-chats.md`
 - Mark Done only when **Exit** is true; then stop — never chain inside one chat/job
-- **Auto-chain (opt-in per plan):** plan README has `**Auto-chain:** on` and `**Gated phases:** <numbers or none>`. `scripts/kk-crew-dispatch/next.ps1 -Send` then dispatches each eligible phase (Not started, Depends Done, not gated) as its **own** Smojo job. Gated phases (live DB apply, deploy, cron/schedule, spend, marketplace writes) wait for the owner. Default for new plans is off. See `scripts/kk-crew-dispatch/README.md`.
+- **Auto-chain (opt-in per plan):** plan README has `**Auto-chain:** on` and `**Gated phases:** <numbers or none>`. `scripts/kk-crew-dispatch/next.ps1 -Send` then dispatches each eligible phase (Not started, Depends Done, not gated) as its **own** Smojo job. Each phase's PROMPTS block ends with a Chain step: after marking Done, the worker runs `next.ps1 -Send` to start the next phase as a new job (skipped over ~70% weekly usage). Gated phases (live DB apply, deploy, cron/schedule, spend, marketplace writes) wait for the owner. Default for new plans is off. See `scripts/kk-crew-dispatch/README.md`.
 - Do not reopen Locked decisions; if Exit is fuzzy, stop and fix PHASES in planning
 
 ## Exceptions (intentional)

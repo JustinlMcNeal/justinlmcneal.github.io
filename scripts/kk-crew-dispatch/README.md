@@ -15,6 +15,8 @@ See [`docs/plans/brain/01b-dispatch-bridge/SETUP.md`](../../docs/plans/brain/01b
 
 Dispatches the next eligible phase(s) of every plan whose README has `**Auto-chain:** on`. Each phase is its own job; Smojo still does one phase and stops.
 
+**Worker-driven:** the last step of each phase's PROMPTS block (and the job context `next.ps1` sends) tells Smojo to mark the row Done, then run `next.ps1 -Send`, which starts the next phase as a NEW job. No scheduled task or background process. If a job fails before that step, the chain stops; run `.\next.ps1 -Send` by hand to resume. Smojo skips the step if weekly usage is over ~70%.
+
 ```powershell
 .\next.ps1          # dry run: prints what it would dispatch
 .\next.ps1 -Send    # posts the jobs and records them locally

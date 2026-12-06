@@ -75,7 +75,7 @@ foreach ($domainDir in Get-ChildItem $PlansRoot -Directory) {
 
     foreach ($p in $wave) {
       $task = "Do KK $slug phase $($p.N)"
-      $ctx = "Auto-chained by next.ps1. Follow docs/plans/$key/PROMPTS.md phase $($p.N) block and PHASES.md Exit/Do not. One phase only, then stop; do not start another phase. Mark the PHASES row Done only when Exit is true. Do not apply migrations, deploy, schedule crons, send email, push to main, or write to marketplaces unless the PROMPTS block says so."
+      $ctx = "Auto-chained by next.ps1. Follow docs/plans/$key/PROMPTS.md phase $($p.N) block and PHASES.md Exit/Do not. One phase only; do not do another phase yourself. Mark the PHASES row Done only when Exit is true. Then run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%); that starts the next phase as a NEW job. Then stop. Do not apply migrations, deploy, schedule crons, send email, push to main, or write to marketplaces unless the PROMPTS block says so."
       if (-not $Send) { Write-Host "[$slug] DRY RUN would dispatch: $task"; continue }
       $out = & (Join-Path $PSScriptRoot "send.ps1") -Task $task -Context $ctx 2>&1 | Out-String
       Write-Host $out.Trim()
