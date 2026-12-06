@@ -8,8 +8,9 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`../plan-authoring.md`](../plan-authoring.md) | — | **Required** one-and-done bar for every new/rebuilt plan (no phase max). |
 | [`_template/`](_template/) | — | **Not a plan** — copy into a domain folder to start a new numbered plan (then expand). |
 | [`brain/`](brain/) | — | Cross-channel KK Brain (automation foundation, pods, fiscal gates) |
-| [`brain/01-foundation/`](brain/01-foundation/) | Active | Vision, locks, architecture, SKU score/revive, marketing context, Pulse handoff — **docs only** · [`PHASES.md`](brain/01-foundation/PHASES.md) · [`PROMPTS.md`](brain/01-foundation/PROMPTS.md) |
+| [`brain/01-foundation/`](brain/01-foundation/) | Done (2026-12-05) | Vision, locks, architecture, SKU score/revive, marketing context, Pulse handoff — **docs only** · [`HANDOFF.md`](brain/01-foundation/HANDOFF.md) |
 | [`brain/01b-dispatch-bridge/`](brain/01b-dispatch-bridge/) | Done (2026-12-05) | Cursor ↔ Smojo (KK Crew) webhook dispatch · [`SETUP.md`](brain/01b-dispatch-bridge/SETUP.md) |
+| [`brain/02-ebay-pulse/`](brain/02-ebay-pulse/) | Not started | eBay/Brain Pulse v1 — expand PHASES before implement · [`PULSE-V1-SCOPE.md`](brain/01-foundation/PULSE-V1-SCOPE.md) |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 

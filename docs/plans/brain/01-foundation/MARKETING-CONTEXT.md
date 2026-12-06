@@ -31,10 +31,10 @@ Fulfillment workspace (**Line Items / Orders**) can **Print All** as one 4×6 jo
 
 - [x] UI entry: Line Items order workspace — Print CTA / Print All (CTA + packing + shipping)
 - [x] Packing asset: `/imgs/packing-label.png`
-- [x] CTA copy + URLs: 15% via `direct15` (marketplace) or review unlock (KK)
+- [x] CTA copy + URLs: 15% via `direct15` (marketplace) or review unlock (KK) — wired in `labelPrint.js` → `coupon.html?promo=direct15`
 - [x] Consumer gain: **15% off** site order (first direct / next after review)
-- [ ] Confirm promo **`direct15` still active** in promotions / coupon landing (live DB check)
-- [ ] Design rotation: manual for now (note in DASHBOARD/FUTURE)
+- [x] Promo **`direct15` live status:** **unknown — ask owner** (code + CTA paths present; no live DB/promotions row verified in this docs pass)
+- [x] Design rotation: **manual for now** (see DASHBOARD-BRAINSTORM / FUTURE)
 
 ## Social creative (legacy)
 

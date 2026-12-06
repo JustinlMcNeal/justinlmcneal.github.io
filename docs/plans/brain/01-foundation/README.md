@@ -4,9 +4,9 @@
 
 **Done when:** Vision + architecture docs exist; interview locks are in README; SKU score + revive/propose-end sketch agreed; packing-slip / site-promo marketing context documented; Brain dashboard/log brainstorm noted; open questions either locked or parked with owners; a named follow-on plan for **eBay Pulse v1** (sense → propose → optional act) is written into roadmap/handoff — **no bot deploy required in this plan**.
 
-**Status:** Active
+**Status:** Done (2026-12-05)
 
-**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`VISION.md`](VISION.md) · [`MARKETING-CONTEXT.md`](MARKETING-CONTEXT.md) · [`FUTURE.md`](FUTURE.md) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md) · roadmap [`../../roadmap.md`](../../roadmap.md) · domain [`../README.md`](../README.md) · top index [`../../README.md`](../../README.md) · eBay bundles (done) [`../../ebay/01-bundles/`](../../ebay/01-bundles/) · eBay growth ops [`../../../ops/ebay-growth-plan.md`](../../../ops/ebay-growth-plan.md) · Amazon pause [`../../../ops/amazon-sp-api-pause.md`](../../../ops/amazon-sp-api-pause.md)
+**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`VISION.md`](VISION.md) · [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`AUTONOMY.md`](AUTONOMY.md) · [`FISCAL.md`](FISCAL.md) · [`HANDOFF.md`](HANDOFF.md) · [`PULSE-V1-SCOPE.md`](PULSE-V1-SCOPE.md) · [`MARKETING-CONTEXT.md`](MARKETING-CONTEXT.md) · [`FUTURE.md`](FUTURE.md) · follow-on [`../02-ebay-pulse/`](../02-ebay-pulse/) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md) · roadmap [`../../roadmap.md`](../../roadmap.md) · domain [`../README.md`](../README.md) · top index [`../../README.md`](../../README.md) · eBay bundles (done) [`../../ebay/01-bundles/`](../../ebay/01-bundles/) · eBay growth ops [`../../../ops/ebay-growth-plan.md`](../../../ops/ebay-growth-plan.md) · Amazon pause [`../../../ops/amazon-sp-api-pause.md`](../../../ops/amazon-sp-api-pause.md)
 
 ## Not this plan
 
@@ -136,9 +136,9 @@
 |---|---|---|
 | Q1 | ~~Revenue vs profit gates~~ | **Resolved 2026-12-05 — combined profit** |
 | Q2 | ~~Soft min profit~~ | **Resolved — ~$2 with bundle/compete context** |
-| Q3 | Autonomy caps still useful as seatbelts? | Owner said none required; optional later |
+| Q3 | ~~Autonomy caps~~ | **Parked 2026-12-05 — none required; optional seatbelts later (AUTONOMY.md)** |
 | Q4 | ~~Dashboard v1~~ | **Resolved — email first; Admin page later** |
-| Q5 | ~~Packing CTA offer~~ | **Resolved — see MARKETING-CONTEXT** (confirm `direct15` still live in phase 8) |
+| Q5 | ~~Packing CTA offer~~ | **Resolved — MARKETING-CONTEXT**; `direct15` code-wired; **live DB row unknown — ask owner** |
 | Q6 | ~~Pulse folder~~ | **Resolved — `brain/02-ebay-pulse`** |
 | Q7 | ~~Profit SOT~~ | **Resolved — Orders page profit; fix that page if gates look wrong** |
 | Q8 | ~~Buy path~~ | **Resolved — Baestao default; other agents/platforms OK if landed math wins** |
@@ -147,7 +147,7 @@
 | Q11 | ~~Hard days-of-cover~~ | **Resolved — per-SKU formula from stock + recent sales** |
 | Q12 | ~~Cash vs kg~~ | **Resolved — $500 soft cap + scale to recent profit; 8.5 kg hard** |
 | Q13 | ~~Orders profit for gates~~ | **Resolved — profit as-is OK** (see PROFIT-SOT.md) |
-| Q14 | KK storefront later — niche or whatever sells? | Site pod |
+| Q14 | ~~KK storefront niche~~ | **Parked 2026-12-05 — site pod later** (may niche; not Pulse-blocking) |
 | Q15 | ~~Volume weight trust~~ | **Resolved — usually trustworthy** |
 | Q16 | ~~Lookback~~ | **Resolved — 30d primary / 90d secondary** |
 | Q17 | ~~Profit→parcel spend~~ | **Resolved — ~50% of last 30d profit + $500 soft + 8.5 kg** |
@@ -166,9 +166,9 @@
 | Q30 | ~~Do-not-list~~ | **Resolved — honor flag; coins+TJ bag never relist** |
 | Q31 | ~~Pulse timing~~ | **Resolved — anytime trigger** |
 | Q32 | ~~v1 notify~~ | **Resolved — email until Brain page; then PWA** |
-| Q33 | Learning design | **Working lock below — one lever at a time; windows by change type** |
+| Q33 | ~~Learning design~~ | **Resolved 2026-12-05 — one lever at a time; windows by change type (locks + AUTONOMY)** |
 | Q34 | ~~Buyer-reply notify~~ | **Resolved — notify to approve** |
-| Q35 | Expenses / mileage | Extend **expenses page** later; bank connect + supplies; location geo = optional/overkill — see FUTURE |
+| Q35 | ~~Expenses / mileage~~ | **Parked 2026-12-05 — separate expenses plan**; FUTURE notes; not Pulse-blocking |
 | Q36 | ~~Other bans~~ | **Resolved — none beyond current do-not-list for now** |
 | Q37 | ~~New bundle push~~ | **Resolved — may push eBay when math clears** (respect do-not-list) |
 | Q38 | ~~Higgsfield gate~~ | **Resolved — wait for ~$200/mo profit** |
@@ -189,8 +189,8 @@
 | Q53 | ~~Holiday lead~~ | **Resolved — ~5 weeks soft** |
 | Q54 | ~~TikTok~~ | **Resolved — ignore until after eBay+Amazon** |
 | Q55 | ~~Policy sniff~~ | **Resolved — when ToS-relevant; not every tweak** |
-| Q56 | Customer PII for drafts | **Still open** — full details OK, or order #+first name only? |
-| Q57 | ~~Research scrape~~ | **Noted open + ban-risk tension — policy TBD** |
+| Q56 | ~~Customer PII for drafts~~ | **Resolved 2026-12-05 — full order details OK when needed** (matches lock) |
+| Q57 | ~~Research scrape~~ | **Parked 2026-12-05 — prefer low-ban-risk; scrape policy TBD before default use** |
 | Q58 | ~~Fire sale~~ | **Resolved — alone if it makes money sense** |
 | Q59 | ~~Smojo role~~ | **Resolved — CEO bot over all departments** |
 | Q60 | ~~Storage~~ | **Resolved — no hard max if data backs it** |
