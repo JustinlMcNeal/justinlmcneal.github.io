@@ -1,6 +1,6 @@
 # KK Brain — web-app notifications
 
-**Status:** Active. Phase 1 Done (2026-12-05); next is phase 2 (table + RLS migration).
+**Status:** Active. Phases 1-2 Done (2026-12-05); migration written, not applied (owner-run). Next is phase 3 (daily build function).
 
 **Auto-chain:** on
 **Gated phases:** 4
@@ -51,6 +51,13 @@ Docs only. No tables created, nothing deployed, no email, no eBay writes.
 - **Mobile:** the links are hidden behind `#adminMenuToggle`, so the bell has to sit outside the dropdown. Put it next to the hamburger button (a small wrapper around the bell and the toggle) so the badge shows without opening the menu.
 - **Wiring:** add a `wireBell()` call in `initAdminNav()` after `wireLogout()`. It should use the existing `getSupabaseClient()` import and query today's undismissed, unacted rows. When there are 0 rows, hide the badge (empty day shows nothing, per the decision above). Styling is Tailwind utility classes like the rest of the nav. `.kk-admin-header` in `css/pages/admin/admin.css` is legacy and no page uses it, so don't build on it.
 - **Note:** `js/admin/lineItemsOrders/index.js` reads `#kkAdminNavMount` itself (line 49). Check that page during phase 5.
+
+## Phase 2: migration (2026-12-05)
+
+- File: supabase/migrations/20261116_brain_notifications.sql. Creates public.brain_notifications with create table if not exists, unique dedupe_key, and a partial index on created_for_date for open rows (not dismissed, not acted).
+- RLS matches recent admin tables (20261115_parcel_plan_items.sql, 20261113_ebay_promoted_listings_mvp.sql): uthenticated gets SELECT and UPDATE only, gated by COALESCE(public.is_admin(), false); service_role writes; non/PUBLIC revoked. No admin insert or delete.
+- **Applying the migration is owner-run.** Justin applies it to live after review (first check select to_regclass('public.brain_notifications'); returns 
+ull). Phase 3 code can be written before that; phase 4 waits for apply + deploy.
 
 ## Constraints (from the brain plan)
 
