@@ -16,11 +16,17 @@ Why: eBay Pulse email delivery is parked (owner decision 2026-12-05). Notificati
 | Build | **Scheduled job each morning**, stored, then shown in the bell. Not built on open. |
 | Clear | An item leaves the bell **when dismissed or acted on**. No auto-clear. |
 
-## Open questions (not answered yet)
+## Decisions (2026-12-05)
 
-1. Who sees them: Justin only, or future admins too?
-2. Where does the data live: a new table for notification items, or reuse Pulse output stored per run?
-3. Which job runs the 7:00 AM build: pg_cron or an external trigger?
+| Question | Decision |
+|---|---|
+| Who sees them | **Justin only.** No admin roles in v1. |
+| Where data lives | **New table** `brain_notifications`: one row per item per day, with a dedupe key, `dismissed_at`, `acted_at`. Pulse output is stored there by the daily job, not re-read from email. |
+| What runs the 7:00 AM build | **pg_cron** calls `brain-ebay-pulse` with `x-cron-secret` (same pattern as `amazon-sync-listings-cron`). `CRON_SECRET` already exists on the project. |
+
+## Open questions
+
+None for v1. Next: write `PHASES.md` (see [`PHASES.md`](PHASES.md)).
 
 ## Constraints (from the brain plan)
 
