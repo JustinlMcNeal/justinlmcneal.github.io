@@ -46,7 +46,7 @@ Do KK brain/safe-acts phase 3.
 
 Read: README (decisions, constraints, Phase 1 findings) + PHASES phase 3; supabase/functions/sync-ebay-inventory-quantity/index.ts and _shared/inventoryEbaySyncUtils.ts (reuse, do not copy the eBay call); supabase/functions/brain-ebay-pulse/index.ts for auth and response style; the phase 2 migration; supabase/functions/_shared/ebayDoNotList.ts.
 
-Do: Create supabase/functions/brain-safe-act/index.ts. Admin auth only (requireAdminJson), POST JSON. Input: { mode: "preview"|"confirm", notification_id }. Load the brain_notifications row; require theme stock_sync. Recompute live admin stock for that SKU (do not trust the payload). Return before/after for preview. For confirm: re-run all checks, then refuse unless ALL hold: target qty <= current eBay qty (lower-only); SKU is not do-not-list; eligibility rules from Phase 1 (virtual bundles, variation listings); fewer than 10 brain_act_log rows with status applied/undone today (America/New_York). Then call the existing qty sync path for that product and write a brain_act_log row with before/after and sync_run_id. Every refusal returns { ok:false, error, reason }. Add a config.toml entry (verify_jwt=false, like brain-ebay-pulse; auth is in code).
+Do: Create supabase/functions/brain-safe-act/index.ts. Admin auth only (requireAdminJson), POST JSON. Input: { mode: "preview"|"confirm", notification_id }. Load the brain_notifications row; require theme stock_sync and an id starting `stock-oos-live-` or `stock-over-live-` (phase 9 emits both: 0 sellable, and some sellable but below the eBay qty); derive the product code from the id. Never trust payload numbers: recompute from v_inventory_channel_sync_candidates + get_channel_sync_available_qty (use available_qty_nonneg as the target; the listing must be ebay_listing_status 'active' with ebay_current_qty known, and ebay_sync_action 'update_qty', or a variation child with candidate state 'variation_update_qty'). Reality check by Auto 2026-12-05: Pulse's current stock sensor flags the wrong items (raw stock + stale ebay_status); real lower candidates on live were KK-0002 (2 SKUs), KK-0006, KK-0010 (sellable 0, eBay 1) and KK-0059 (sellable 3, eBay 4). KK-0012/KK-0035 are ended listings; KK-0059B/0017B/0016B have sellable stock. Return before/after for preview. For confirm: re-run all checks, then refuse unless ALL hold: target qty <= current eBay qty (lower-only); SKU is not do-not-list; eligibility rules from Phase 1 (virtual bundles, variation listings); fewer than 10 brain_act_log rows with status applied/undone today (America/New_York). Then call the existing qty sync path for that product and write a brain_act_log row with before/after and sync_run_id. Every refusal returns { ok:false, error, reason }. Add a config.toml entry (verify_jwt=false, like brain-ebay-pulse; auth is in code).
 
 Exit when: code written; a local type check passes; every refusal path is covered; phase 3 Done.
 Do not: deploy; call eBay; raise quantity; touch ads, prices or titles; do another phase yourself.
@@ -97,6 +97,24 @@ Not dispatched to workers. Auto (Cursor) runs this with Justin's go: apply the b
 
 ```text
 Not dispatched to workers. Auto and Justin run this: Justin picks one eligible OOS listing, previews and confirms from the bell, Auto verifies the eBay quantity through the API, then Undo is tested and verified. Record in EVIDENCE.md.
+```
+
+## Phase 9 — Fix stock + ads sensors (use sellable qty, not raw stock)
+
+```text
+Do KK brain/safe-acts phase 9.
+
+Read: README (Phase 1 findings + live checks) + PHASES phase 9; supabase/functions/_shared/brainPulseSensors.ts (sensorStockSync, sensorAds); supabase/functions/_shared/brainPulseUtils.ts (buildNotificationRows); the view v_inventory_channel_sync_candidates columns: variant_id, product_id, internal_sku, on_hand_qty, reserved_qty, available_qty_nonneg, ebay_current_qty, ebay_listing_status, ebay_sync_action, issue_flags.
+
+Problem (verified on live by Auto 2026-12-05): sensorStockSync sums raw product_variants.stock and trusts products.ebay_status, so it flags KK-0012/KK-0035 (listings ended, qty 0), KK-0059B/KK-0017B/KK-0016B (virtual 2-packs and variations with sellable stock) and misses the real cases KK-0002, KK-0006, KK-0010 (sellable 0, eBay qty 1) and KK-0059 (sellable 3, eBay 4). sensorAds has the same flaw ("promoted while stock 0").
+
+Do: Rewrite sensorStockSync to read v_inventory_channel_sync_candidates joined to products (exclude ebay_do_not_list = true; fail closed on lookup error): for rows with ebay_listing_status 'active', ebay_current_qty not null and available_qty_nonneg < ebay_current_qty and ebay_sync_action in ('update_qty','variation_update_qty'), emit one item per product code with id `stock-oos-live-<code>` when every variant's available is 0, otherwise `stock-over-live-<code>`; severity action; detail shows sellable vs eBay qty per SKU; propose text says lower-only. Raise cases (available > ebay qty) become one info-level summary item, never actionable. Rewrite sensorAds the same way: only flag a promoted listing when its sellable qty is really 0 and the listing is active. Update buildNotificationRows only if needed so both id prefixes are stored.
+
+Exit when: code written; local type check passes; a read-only SQL check of the same logic on live returns exactly the real candidates (KK-0002, KK-0006, KK-0010, KK-0059) and none of the five false positives; phase 9 Done.
+Do not: deploy; call eBay; write to any table; touch notification code that is not required; do another phase yourself.
+
+Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 8 — Close
