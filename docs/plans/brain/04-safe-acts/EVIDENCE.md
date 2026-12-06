@@ -1,4 +1,4 @@
-﻿# Evidence: brain/04-safe-acts
+# Evidence: brain/04-safe-acts
 
 ## Phase 6 (Auto, 2026-12-05)
 

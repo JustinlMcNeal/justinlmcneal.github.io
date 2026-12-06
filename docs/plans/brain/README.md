@@ -1,4 +1,4 @@
-﻿# Brain plans
+# Brain plans
 
 Cross-channel “KK Brain” — automation foundation, channel pods, fiscal gates, SKU scoring, and ops dashboards. Not tied to a single marketplace.
 

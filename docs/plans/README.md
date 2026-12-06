@@ -1,4 +1,4 @@
-﻿# Plans
+# Plans
 
 Where we plan cross-project work for KK. Feature/ops detail can still live under `docs/pages/`, `docs/ops/`, and `docs/ebayAPI/`; small follow-ups still go in [`../todo.md`](../todo.md) / [`../todoPersonal.md`](../todoPersonal.md).
 
