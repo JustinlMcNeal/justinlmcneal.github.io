@@ -1,6 +1,6 @@
 # KK Brain — web-app notifications
 
-**Status:** Active (planning / interview). No phases yet.
+**Status:** Active. Phase 1 Done (2026-12-05); next is phase 2 (table + RLS migration).
 
 Why: eBay Pulse email delivery is parked (owner decision 2026-12-05). Notifications replace email as the way Brain items reach Justin.
 
@@ -26,7 +26,26 @@ Why: eBay Pulse email delivery is parked (owner decision 2026-12-05). Notificati
 
 ## Open questions
 
-None for v1. Next: write `PHASES.md` (see [`PHASES.md`](PHASES.md)).
+None for v1. Phases are in [`PHASES.md`](PHASES.md).
+
+## Phase 1 findings (2026-12-05)
+
+Docs only. No tables created, nothing deployed, no email, no eBay writes.
+
+### Schema check: `brain_notifications`
+
+- **Not in the repo.** `git grep brain_notifications` outside `docs/plans/` finds nothing. None of the 219 files in `supabase/migrations/` create it.
+- **No similar table to reuse.** The only notification-style table in migrations is `push_notifications_log` (`20260315_pwa_push.sql`), which is the PWA push send log for customers. It doesn't fit: it has no dedupe key, `dismissed_at` or `acted_at`. No `brain_*`, `*alert*` or `*inbox*` tables exist.
+- **`brain-ebay-pulse` stores nothing.** `supabase/functions/brain-ebay-pulse/index.ts` (127 lines) has no `.from(` insert or upsert. It builds items and sends (or skips) the Pulse email. Phase 3 has to add the write path.
+- **Live DB not checked.** This run had no Supabase access, so the check covers the repo only. Before phase 2 applies anything, run `select to_regclass('public.brain_notifications');` on live and expect `null`. Use `create table if not exists` anyway.
+
+### Where the bell goes
+
+- **One shared header covers every admin page.** `page_inserts/admin-nav.html` (black sticky `<nav>`) is fetched into `#kkAdminNavMount` by `initAdminNav()` in `js/shared/adminNav.js`. 25 admin pages have the mount. Only `login.html`, `reset.html` and `auth-callback.html` don't, which is correct because they come before auth.
+- **Desktop:** in the right-hand links `div` (`hidden md:flex items-center gap-4`), put the bell just before the `<span class="text-white/20">|</span>` divider that sits ahead of `#btnAdminLogout`.
+- **Mobile:** the links are hidden behind `#adminMenuToggle`, so the bell has to sit outside the dropdown. Put it next to the hamburger button (a small wrapper around the bell and the toggle) so the badge shows without opening the menu.
+- **Wiring:** add a `wireBell()` call in `initAdminNav()` after `wireLogout()`. It should use the existing `getSupabaseClient()` import and query today's undismissed, unacted rows. When there are 0 rows, hide the badge (empty day shows nothing, per the decision above). Styling is Tailwind utility classes like the rest of the nav. `.kk-admin-header` in `css/pages/admin/admin.css` is legacy and no page uses it, so don't build on it.
+- **Note:** `js/admin/lineItemsOrders/index.js` reads `#kkAdminNavMount` itself (line 49). Check that page during phase 5.
 
 ## Constraints (from the brain plan)
 
