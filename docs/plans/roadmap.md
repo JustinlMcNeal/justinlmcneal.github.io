@@ -7,11 +7,11 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 1 | ebay | [`01-bundles`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2; lift multi-item share / profit per sale |
 | 2 | brain | [`01-foundation`](brain/01-foundation/) | Done (2026-12-05) | KK Brain vision/locks/architecture/SKU score/marketing context → Pulse handoff (docs only) |
 | 2b | brain | [`01b-dispatch-bridge`](brain/01b-dispatch-bridge/) | Done (2026-12-05) | Cursor ↔ Smojo webhook bridge so Auto can dispatch KK Crew |
-| 3 | brain | [`02-ebay-pulse`](brain/02-ebay-pulse/) | Not started | eBay/Brain Pulse v1 — PHASES/PROMPTS authored; promote Active on phase 1 |
+| 3 | brain | [`02-ebay-pulse`](brain/02-ebay-pulse/) | Done (2026-12-05) | eBay/Brain Pulse v1 — propose email + sensors; deploy `brain-ebay-pulse` to send |
 
 ## Active now
 
-- _(none — next: `Do KK brain/ebay-pulse phase 1` when ready)_
+- _(none — deploy/smoke `brain-ebay-pulse` when ready; safe acts still Parked)_
 
 ## Later (not folders yet)
 

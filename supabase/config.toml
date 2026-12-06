@@ -415,3 +415,8 @@ entrypoint = "./functions/update-order-shipping-address/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/cta-label-redirect/index.ts"
+
+[functions.brain-ebay-pulse]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/brain-ebay-pulse/index.ts"
