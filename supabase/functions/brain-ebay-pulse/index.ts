@@ -1,9 +1,13 @@
 // brain-ebay-pulse — KK Brain eBay Pulse v1 (sense → propose email; actionable gate).
+// mode:"store" (brain/03-notifications phase 3) writes today's items to brain_notifications
+// for the admin bell; dry_run:true returns the rows without writing. Email path is parked/unchanged.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { runAllSensors } from "../_shared/brainPulseSensors.ts";
 import {
+  buildNotificationRows,
   buildPulsePackage,
+  easternDateKey,
   formatPulseHtml,
   formatPulseText,
   pulseEmailConfigured,
@@ -14,7 +18,7 @@ import {
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
-type Mode = "preview" | "send";
+type Mode = "preview" | "send" | "store";
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -56,10 +60,12 @@ Deno.serve(async (req) => {
 
   let mode: Mode = "preview";
   let confirm = false;
+  let dryRun = false;
   try {
     const body = await req.json();
-    mode = body?.mode === "send" ? "send" : "preview";
+    mode = body?.mode === "send" ? "send" : body?.mode === "store" ? "store" : "preview";
     confirm = Boolean(body?.confirm);
+    dryRun = body?.dry_run === true;
   } catch {
     // empty body = preview
   }
@@ -75,6 +81,75 @@ Deno.serve(async (req) => {
   }
 
   const pkg = buildPulsePackage(items);
+
+  // brain/03-notifications phase 3 — store today's items for the admin bell (no email, no eBay).
+  if (mode === "store") {
+    const createdForDate = easternDateKey(new Date(pkg.generatedAtIso));
+    const rows = buildNotificationRows(pkg, createdForDate);
+
+    if (dryRun) {
+      // Read-only check of which keys already exist (re-run safety). Table may not exist yet.
+      let alreadyStored: string[] = [];
+      let existingCheck = rows.length ? "ok" : "skipped_no_rows";
+      if (rows.length) {
+        const { data, error } = await service
+          .from("brain_notifications")
+          .select("dedupe_key")
+          .in("dedupe_key", rows.map((r) => r.dedupe_key));
+        if (error) {
+          existingCheck = `unavailable:${error.message}`;
+        } else {
+          alreadyStored = (data || []).map((r: { dedupe_key: string }) => r.dedupe_key);
+        }
+      }
+      const stored = new Set(alreadyStored);
+      return json({
+        ok: true,
+        mode: "store",
+        dry_run: true,
+        created_for_date: createdForDate,
+        actionable: pkg.actionable,
+        row_count: rows.length,
+        would_write: rows.filter((r) => !stored.has(r.dedupe_key)).length,
+        already_stored: alreadyStored,
+        existing_check: existingCheck,
+        rows,
+      });
+    }
+
+    // Empty or non-actionable day writes nothing.
+    if (rows.length === 0) {
+      return json({
+        ok: true,
+        mode: "store",
+        dry_run: false,
+        created_for_date: createdForDate,
+        written: 0,
+        skipped: "not_actionable",
+      });
+    }
+
+    // ignoreDuplicates => ON CONFLICT (dedupe_key) DO NOTHING: re-runs add no duplicates
+    // and never reset dismissed_at / acted_at on rows Justin already handled.
+    const { data, error } = await service
+      .from("brain_notifications")
+      .upsert(rows, { onConflict: "dedupe_key", ignoreDuplicates: true })
+      .select("dedupe_key");
+    if (error) {
+      console.error(LOG_PREFIX, "store_failed", error.message);
+      return json({ ok: false, error: "store_failed", detail: error.message }, 500);
+    }
+    const written = (data || []).length;
+    return json({
+      ok: true,
+      mode: "store",
+      dry_run: false,
+      created_for_date: createdForDate,
+      row_count: rows.length,
+      written,
+      skipped_existing: rows.length - written,
+    });
+  }
   const text = formatPulseText(pkg);
   const html = formatPulseHtml(pkg);
   const gated = shouldSendPulse(pkg);

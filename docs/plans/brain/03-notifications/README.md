@@ -1,6 +1,6 @@
 # KK Brain — web-app notifications
 
-**Status:** Active. Phases 1-2 Done (2026-12-05); migration written, not applied (owner-run). Next is phase 3 (daily build function).
+**Status:** Active. Phases 1-3 Done (2026-12-05); migration written, not applied; function code written, not deployed (both owner-run). Next: phase 5 (bell UI); phase 4 (cron) waits for owner apply + deploy.
 
 **Auto-chain:** on
 **Gated phases:** 4
@@ -58,6 +58,17 @@ Docs only. No tables created, nothing deployed, no email, no eBay writes.
 - RLS matches recent admin tables (20261115_parcel_plan_items.sql, 20261113_ebay_promoted_listings_mvp.sql): uthenticated gets SELECT and UPDATE only, gated by COALESCE(public.is_admin(), false); service_role writes; non/PUBLIC revoked. No admin insert or delete.
 - **Applying the migration is owner-run.** Justin applies it to live after review (first check select to_regclass('public.brain_notifications'); returns 
 ull). Phase 3 code can be written before that; phase 4 waits for apply + deploy.
+
+## Phase 3: daily build function (2026-12-05)
+
+- `brain-ebay-pulse` now takes `mode:"store"` (same auth as before: admin JWT or `x-cron-secret`). It builds the Pulse package and upserts into `brain_notifications` with `dedupe_key = <created_for_date>:<item.id>`, where `created_for_date` is today in America/New_York.
+- `dry_run:true` with `mode:"store"` returns the rows it would write (plus a read-only check of keys already stored) and writes nothing.
+- Info-only items are skipped. Exception: the revive cap's `revive-more` line is kept, but only when revive items are stored (PHASES: cap at 5 + "more" line). A day with nothing actionable writes nothing.
+- Re-runs add no duplicates: the upsert uses `ON CONFLICT (dedupe_key) DO NOTHING`, so it also never resets `dismissed_at`/`acted_at`. Duplicate item ids in one run collapse to one row.
+- Do-not-list is still enforced in the sensors. Email send code is untouched and parked (`mode:"send"` behaves as before).
+- Row builder lives in `_shared/brainPulseUtils.ts` (`buildNotificationRows`, `easternDateKey`).
+- Checks: `deno check` and `deno lint` pass. A local run of the row builder on sample items gave the expected keys, the same keys on re-run, and 0 rows for empty and info-only days. No live call: the function isn't deployed and the table isn't applied yet.
+- **Owner-run before phase 4:** apply `20261116_brain_notifications.sql`, deploy `brain-ebay-pulse`, then try `{"mode":"store","dry_run":true}` as admin.
 
 ## Constraints (from the brain plan)
 

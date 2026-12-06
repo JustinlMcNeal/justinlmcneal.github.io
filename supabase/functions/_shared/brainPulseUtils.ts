@@ -142,3 +142,82 @@ export async function sendPulseEmail(subject: string, text: string, html: string
     throw new Error(`email_send_failed:${resp.status}:${body.slice(0, 200)}`);
   }
 }
+
+// ---------------------------------------------------------------
+// brain/03-notifications phase 3 — admin bell rows (public.brain_notifications).
+// Built from the same Pulse package as the (parked) email. Propose-only:
+// storing a row never triggers an eBay write or an email.
+// ---------------------------------------------------------------
+
+export type BrainNotificationRow = {
+  dedupe_key: string;
+  theme: PulseItem["theme"];
+  severity: PulseSeverity;
+  sku: string | null;
+  title: string;
+  detail: string | null;
+  propose: string | null;
+  payload: Record<string, unknown>;
+  created_for_date: string;
+};
+
+/** YYYY-MM-DD in America/New_York — the bell's "today". */
+export function easternDateKey(d: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/**
+ * Info items are skipped, except the revive cap's "more" line, which PHASES keeps
+ * next to the (max 5) revive items. It is only stored when revive items are stored.
+ */
+const NOTIFY_KEEP_INFO_IDS = new Set(["revive-more"]);
+
+/**
+ * Rows for the bell. Empty or non-actionable day => [] (writes nothing).
+ * dedupe_key = `${created_for_date}:${item.id}`; duplicate ids in one run collapse to one row.
+ * Do-not-list SKUs are already excluded by the sensors.
+ */
+export function buildNotificationRows(
+  pkg: PulsePackage,
+  createdForDate: string = easternDateKey(new Date(pkg.generatedAtIso)),
+): BrainNotificationRow[] {
+  if (!shouldSendPulse(pkg)) return [];
+  const actionable = pkg.items.filter((i) => i.severity !== "info");
+  if (actionable.length === 0) return [];
+  const hasRevive = actionable.some((i) => i.theme === "revive");
+
+  const rows: BrainNotificationRow[] = [];
+  const seen = new Set<string>();
+  for (const item of pkg.items) {
+    if (item.severity === "info") {
+      if (!(hasRevive && NOTIFY_KEEP_INFO_IDS.has(item.id))) continue;
+    }
+    const dedupe_key = `${createdForDate}:${item.id}`;
+    if (seen.has(dedupe_key)) continue;
+    seen.add(dedupe_key);
+    rows.push({
+      dedupe_key,
+      theme: item.theme,
+      severity: item.severity,
+      sku: item.sku ?? null,
+      title: item.title,
+      detail: item.detail || null,
+      propose: item.propose || null,
+      payload: {
+        source: "brain-ebay-pulse",
+        item_id: item.id,
+        propose_only: item.proposeOnly,
+        generated_at: pkg.generatedAtIso,
+      },
+      created_for_date: createdForDate,
+    });
+  }
+  return rows;
+}
