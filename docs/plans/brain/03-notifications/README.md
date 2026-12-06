@@ -2,6 +2,11 @@
 
 **Status:** Active. Phase 1 Done (2026-12-05); next is phase 2 (table + RLS migration).
 
+**Auto-chain:** on
+**Gated phases:** 4
+
+Auto-chain: `scripts/kk-crew-dispatch/next.ps1` sends each eligible phase as its own job. Phase 4 (live cron) waits for owner: apply the migration and deploy the function first, then dispatch phase 4 by hand.
+
 Why: eBay Pulse email delivery is parked (owner decision 2026-12-05). Notifications replace email as the way Brain items reach Justin.
 
 ## Interview answers (2026-12-05)

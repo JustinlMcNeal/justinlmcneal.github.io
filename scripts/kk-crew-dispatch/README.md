@@ -10,3 +10,22 @@ See [`docs/plans/brain/01b-dispatch-bridge/SETUP.md`](../../docs/plans/brain/01b
 .\send.ps1 -Task 'Do KK brain/foundation phase 1. …'
 .\send.ps1 -Task '…' -DryRun
 ```
+
+## Auto-chain (`next.ps1`)
+
+Dispatches the next eligible phase(s) of every plan whose README has `**Auto-chain:** on`. Each phase is its own job; Smojo still does one phase and stops.
+
+```powershell
+.\next.ps1          # dry run: prints what it would dispatch
+.\next.ps1 -Send    # posts the jobs and records them locally
+```
+
+Rules it follows:
+
+- Eligible = PHASES Status `Not started`, every Depends is Done, phase not under `**Gated phases:**`.
+- Wave = lowest eligible phase plus any others with the same Parallel letter (max 3). `solo` goes alone.
+- A plan with a dispatched-but-not-Done phase waits. It warns if one has been out over 3 hours.
+- Gated phases print `WAITING ON OWNER`; dispatch those by hand.
+- State is kept in `%USERPROFILE%\.config\kk-crew-dispatch\dispatched.json` (not in git). If a phase fails, fix it and delete its key there to re-dispatch.
+- It reads local `PHASES.md`, so Smojo's edits count as soon as they are saved, even uncommitted.
+- HTTP 200 means accepted, not done. Phase Done in `PHASES.md` is the only completion signal.

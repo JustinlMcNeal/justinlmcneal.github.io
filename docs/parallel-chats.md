@@ -56,3 +56,5 @@ If file ownership is unclear before starting another chat: do not start it — r
 ## After a phase Done
 
 Stop that chat. Do not chain the next phase **inside the same chat/job**. Owner / Auto may immediately dispatch the next wave’s prompts as **new** chats (still max 3, Parallel rules apply).
+
+Plans with `**Auto-chain:** on` in their README are dispatched by `scripts/kk-crew-dispatch/next.ps1`: it sends each eligible phase as a **new** job, one phase per job, same Parallel/Depends rules, and skips `**Gated phases:**` for the owner.

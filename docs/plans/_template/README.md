@@ -8,6 +8,11 @@ Copy this folder to `docs/plans/<domain>/NN-kebab/` (roadmap row) or `docs/plans
 
 **Status:** Not started · Active · Paused · Done _(date)_
 
+**Auto-chain:** off
+**Gated phases:** none
+
+_(Set Auto-chain to `on` to let `scripts/kk-crew-dispatch/next.ps1` dispatch each eligible phase as its own job. List phase numbers under Gated phases for anything with live impact: DB apply, deploy, cron, spend, marketplace writes. Keep each on its own line, starting at the line start.)_
+
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md) · roadmap [`../../roadmap.md`](../../roadmap.md) · domain index [`../README.md`](../README.md) · top index [`../../README.md`](../../README.md)
 
 > Paths assume copy target `docs/plans/<domain>/<NN-kebab>/`. Adjust if the domain depth differs.
