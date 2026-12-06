@@ -64,7 +64,7 @@
 | # | Phase | Status | Depends | Parallel | Do | Exit | Do not |
 |---|---|---|---|---|---|---|---|
 | 16 | Ops runbook | Done (2026-12-05) | 13 | D | `RUNBOOK.md`: how to run, read email, approve drafts | Runbook usable solo | Brain UI build |
-| 17 | Evidence / smoke | Partial (2026-12-05) — SQL smoke only; function deploy blocked by function-count limit | 13,16 | D | Record one dry-run or live propose sample | Evidence note exists; live dry-run pending deploy | Fake metrics |
+| 17 | Evidence / smoke | Done (2026-12-05) — deployed; admin preview recorded in EVIDENCE.md (31 items, actionable). Live send not run | 13,16 | D | Record one dry-run or live propose sample | Evidence note exists; live dry-run pending deploy | Fake metrics |
 
 ---
 
@@ -72,7 +72,7 @@
 
 | # | Phase | Status | Depends | Parallel | Do | Exit | Do not |
 |---|---|---|---|---|---|---|---|
-| 18 | Freeze + index close | Blocked — stays Active until `brain-ebay-pulse` is deployed and a dry-run is recorded | 14,15,17 | solo | All prior Done or Parked; Status Done on plan + indexes + roadmap | Done (date) everywhere | Leave Active |
+| 18 | Freeze + index close | Pending — stays Active until `RESEND_API_KEY` is set and one live email send is verified | 14,15,17 | solo | All prior Done or Parked; Status Done on plan + indexes + roadmap | Done (date) everywhere | Leave Active |
 
 ---
 

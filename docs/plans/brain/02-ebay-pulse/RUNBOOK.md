@@ -1,11 +1,10 @@
 # eBay Pulse v1 — runbook
 
-## Current status (2026-12-05): BLOCKED on deploy
+## Current status (2026-12-05): DEPLOYED, preview verified, email not configured
 
-`brain-ebay-pulse` is written and reads the correct live views, but **not deployed**. The Supabase project returned `Max number of functions reached for project`. Options (owner decision — do not upgrade the plan or change the spend cap without approval):
+`brain-ebay-pulse` is deployed to project `yxdzvzscufkvewecvagq` (`verify_jwt=false`). The project was at its 100-function cap, so Justin approved retiring `sync-pinterest-boards` (deleted via CLI) to free a slot. Unauthenticated POST returns `401 unauthorized`, which confirms the auth gate.
 
-1. Upgrade Supabase plan / raise function limit, then deploy.
-2. Retire an unused edge function to free a slot, then deploy.
+Admin preview ran: `actionable: true`, 31 items (see `EVIDENCE.md`). `email_configured` is `false`: `RESEND_API_KEY` is not set on the project. Set it (plus a verified sending domain, optional `BRAIN_PULSE_EMAIL_FROM`) before any send. No send until Justin approves.
 
 Until deployed, only the SQL smoke in [`EVIDENCE.md`](EVIDENCE.md) has run.
 

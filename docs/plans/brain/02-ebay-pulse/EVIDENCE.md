@@ -18,8 +18,15 @@ Because these are non-zero, the actionable gate would send an email on the first
 
 The first pass queried `orders` / `order_items` / `v_order_summary_plus.channel`, which do not exist in this database. Sensors now read `v_ebay_product_recent_sales` and `v_ebay_order_profit`. Joins verified: 4 of 7 recent sales match `products.code`.
 
-## Not yet verified
+## 2026-12-05 — Deploy + admin preview (live)
 
-- **Edge function deploy: blocked.** `brain-ebay-pulse` could not be deployed: the project returned `PaymentRequiredException: Max number of functions reached for project`. Needs a plan upgrade, a spend-cap change, or retiring an unused function (owner decision).
-- **Live email send: not run.** Needs a deployed function plus `RESEND_API_KEY` (already used by other digests in this project).
-- **Admin-authenticated preview: not run.** Needs deploy first.
+- **Deployed.** Hit the 100-function cap; Justin approved retiring `sync-pinterest-boards` (deleted via Supabase CLI). `brain-ebay-pulse` deployed with `--no-verify-jwt`. Unauthenticated POST returns `401 unauthorized`.
+- **Admin preview ran** (Justin, from the admin site console, `mode:"preview"`): `ok:true`, `actionable:true`, `would_send:true`, `item_count:31`, `to: mcneal.justin99@gmail.com`, **`email_configured:false`**.
+- Item mix: 5 stock-sync (admin stock 0 while eBay active: KK-0059B, KK-0012, KK-0017B, KK-0016B, KK-0035), 3 ads-while-OOS (KK-0059B 10%, KK-0017B 8%, KK-0016B 10%), 1 multi-buy warn (0/7), 1 soft-profit warn (3 orders), 1 info (CTR not wired), 20 revive (sensor cap).
+- Sensors match the SQL smoke (7 orders, 0% multi-buy, 3 low-profit orders).
+
+## Not yet verified / open
+
+- **Live email send: not run, and currently cannot work.** `RESEND_API_KEY` is **not set** on the project (project secrets checked 2026-12-05: only `CRON_SECRET`, `EBAY_RUNAME`, `TWILIO_FROM_NUMBER` among the relevant names). An earlier note here claimed other digests already use it; that was unverified and wrong. Needs a Resend API key and a verified sending domain, set as a function secret.
+- **Email noise:** 20 of 31 items are revive candidates. Consider capping revive at ~5 per email before the first real send.
+- **Cron schedule:** none created. Pulse runs only on manual preview/send.
