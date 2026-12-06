@@ -1,6 +1,6 @@
 # KK Brain — web-app notifications
 
-**Status:** Active. Phases 1-5 Done (2026-12-05). Migration applied live; function code written (deploy is Auto-run); cron SQL + schedule script in repo, not scheduled (Auto applies after deploy and logs one run under Phase 4). Next: phase 6 (close).
+**Status:** Active. Phases 1-5 Done (2026-12-05). Phase 6 (close) ran 2026-12-05 and left the plan Active: migration applied, function deployed, cron scheduled and a live dry-run verified, but the first real 7:00 AM ET cron run (2026-12-06) and a signed-in bell check are not verified yet. Open owner steps and evidence: [`EVIDENCE.md`](EVIDENCE.md).
 
 **Auto-chain:** on
 **Gated phases:** none
@@ -110,7 +110,7 @@ _Pending: Auto fills this in after deploy + schedule + one run._
 
 ## Phase 5: admin bell UI (2026-12-05)
 
-Code only. Not committed, not pushed, nothing deployed, no eBay calls, nothing sent.
+Code only. Committed as `3f2089c` on local main (not pushed at time of phase 6). Nothing deployed, no eBay calls, nothing sent.
 
 - **Markup** (`page_inserts/admin-nav.html`): bell button `#adminBellBtn` with badge `#adminBellBadge` in the desktop links, just before the divider ahead of Logout. On mobile, `#adminBellBtnMobile` / `#adminBellBadgeMobile` sit next to the hamburger in a small `md:hidden` wrapper, so the badge shows without opening the menu. One shared dropdown `#adminBellPanel` (absolute under the sticky nav, hidden by default) holds `#adminBellList`. Tailwind utilities only.
 - **Wiring** (`js/shared/adminNav.js`): `wireBell()` runs in `initAdminNav()` right after `wireLogout()`. It selects today's rows (`created_for_date` = today in America/New_York, `dismissed_at` and `acted_at` null, max 50) via `getSupabaseClient()`. Badge is hidden at 0 (shows `9+` above 9). Text is HTML-escaped.
