@@ -12,7 +12,7 @@
 
 | # | Phase | Status | Depends | Parallel | Do | Exit | Do not |
 |---|---|---|---|---|---|---|---|
-| 1 | Check existing schema + bell placement | Not started | — | P | Confirm no `brain_notifications` table exists; find the admin header where a bell fits; record in `PLAN.md` | Notes written in this folder | Create tables |
+| 1 | Check existing schema + bell placement | Not started | — | P | Confirm no `brain_notifications` table exists; find the admin header where a bell fits; record in this folder's `README.md` | Notes written in this folder | Create tables |
 | 2 | Table + RLS migration | Not started | 1 | D | Add `brain_notifications` (dedupe key, `theme`, `sku`, `payload` jsonb, `created_for_date`, `dismissed_at`, `acted_at`); RLS admin-only; migration file in repo, applied only after owner OK | Migration file exists; applied to live only after Justin approves | Apply to live without approval |
 | 3 | Daily build function | Not started | 2 | F | Extend `brain-ebay-pulse` (or add `brain-notify-build`) to write today's items with dedupe; skip do-not-list; cap revive at 5 + "more" line; empty day writes nothing | Dry-run returns rows that would be written; no duplicates on re-run | Send email; write to eBay |
 | 4 | pg_cron schedule at 7:00 AM ET | Not started | 3 | solo | Schedule with `x-cron-secret`; record the cron job SQL in repo; verify one run | One successful run logged; schedule documented | Schedule before Phase 3 dry-run passes |
