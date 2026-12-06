@@ -1,6 +1,6 @@
 # KK Brain — web-app notifications
 
-**Status:** Active. Phases 1-3 Done (2026-12-05); migration written, not applied; function code written, not deployed (both owner-run). Next: phase 5 (bell UI); phase 4 (cron) waits for owner apply + deploy.
+**Status:** Active. Phases 1-4 Done (2026-12-05). Migration applied live; function code written (deploy is Auto-run); cron SQL + schedule script in repo, not scheduled (Auto applies after deploy and logs one run under Phase 4). Next: phase 5 (bell UI).
 
 **Auto-chain:** on
 **Gated phases:** none
@@ -80,3 +80,26 @@ ull). Phase 3 code can be written before that; phase 4 waits for apply + deploy.
 - Do-not-list SKUs stay out (`products.ebay_do_not_list`).
 - Revive capped at 5 items plus a "more" line (Pulse sensor cap).
 - Parked Pulse email must not be re-enabled from this plan.
+
+## Phase 4: 7:00 AM ET cron (2026-12-05)
+
+SQL and script are in the repo. **Not scheduled yet.** Auto applies it live after `brain-ebay-pulse` (with `mode:"store"`) is deployed.
+
+- SQL template: `scripts/supabase/brain-notifications-cron.sql`. Job `brain-notifications-build-7am-et` POSTs `{"mode":"store"}` to `brain-ebay-pulse` with `x-cron-secret`. The function has `verify_jwt = false` and accepts the cron secret, so no service-role key goes in the job.
+- Secret: the template has only the placeholder `__CRON_SECRET__`. `scripts/supabase/schedule-brain-notifications-cron.mjs` fills it in from `CRON_SECRET` in `.env` / `.env.local`, the same way `restore-pg-cron-jobs.mjs` and `schedule-sale-channel-sync-cron.mjs` do, and applies it with `supabase db query --linked`. `--print` shows the SQL with the secret redacted and applies nothing.
+- DST: pg_cron runs in UTC, so the schedule is `0 11,12 * * *`. A `WHERE extract(hour FROM now() AT TIME ZONE 'America/New_York') = 7` guard lets only one of those two calls through each day: 11:00 UTC in EDT, 12:00 UTC in EST.
+- Re-run safe: the script unschedules and recreates the job by name, and the function's upsert never duplicates rows or resets dismissed/acted.
+- Note: `restore-pg-cron-jobs.mjs` doesn't include this job. After an emergency cron restore, run the schedule script again.
+
+### How to verify one run (Auto, after deploy + schedule)
+
+1. Optional pre-check as admin: `{"mode":"store","dry_run":true}` returns `ok:true` and `existing_check:"ok"`.
+2. Confirm the job exists: `select jobid, jobname, schedule, active from cron.job where jobname = 'brain-notifications-build-7am-et';` should return one active row.
+3. After the next 7:00 AM ET run: `select status, return_message, start_time from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'brain-notifications-build-7am-et') order by start_time desc limit 2;` should show both the 11:00 and 12:00 UTC runs as `succeeded`. One of them is a no-op because of the hour guard.
+4. HTTP result: `select status_code, left(content::text, 300), created from net._http_response order by created desc limit 5;` should include a 200 with `"mode":"store"` and either `written` or `skipped:"not_actionable"`.
+5. Rows: `select created_for_date, count(*) from public.brain_notifications group by 1 order by 1 desc limit 3;` should show today's date if the day was actionable. An empty day correctly writes nothing.
+6. Log the run (date, status code, written count) under "Phase 4 live verification" here.
+
+### Phase 4 live verification
+
+_Pending: Auto fills this in after deploy + schedule + one run._
