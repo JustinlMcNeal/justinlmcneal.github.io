@@ -51,16 +51,16 @@ Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-
 Then stop.
 ```
 
-## Phase 4 — pg_cron schedule at 7:00 AM ET (GATED: owner)
+## Phase 4 — pg_cron schedule at 7:00 AM ET
 
 ```text
-Do KK brain/notifications phase 4. SOLO. OWNER-GATED: only run after Justin has applied the migration and deployed the function.
+Do KK brain/notifications phase 4. SOLO. Write the SQL file only: Auto (Cursor) applies it to live after the function is deployed (owner-authorized 2026-12-05). Mark the row Done when the SQL is in the repo and documented; Auto records the live verification in the README.
 
 Read: README + PHASES phase 4 + how existing crons are defined (supabase/migrations/*cron*, scripts/supabase/restore-pg-cron-jobs.mjs).
 
 Do: Write the pg_cron SQL (7:00 AM America/New_York, handle DST; calls brain-ebay-pulse mode:"store" with x-cron-secret from the existing secret mechanism) into the repo as a migration/script. Do not paste secrets. Document how to verify one run.
 
-Exit when: schedule SQL in repo and documented; Justin confirms one successful run; phase 4 Done.
+Exit when: schedule SQL in repo and documented (how to verify one run); phase 4 Done.
 Do not: apply the schedule yourself; print secrets; do another phase yourself.
 Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
 Then stop.

@@ -3,9 +3,13 @@
 **Status:** Active. Phases 1-3 Done (2026-12-05); migration written, not applied; function code written, not deployed (both owner-run). Next: phase 5 (bell UI); phase 4 (cron) waits for owner apply + deploy.
 
 **Auto-chain:** on
-**Gated phases:** 4
+**Gated phases:** none
 
-Auto-chain: `scripts/kk-crew-dispatch/next.ps1` sends each eligible phase as its own job. Phase 4 (live cron) waits for owner: apply the migration and deploy the function first, then dispatch phase 4 by hand.
+Auto-chain: `scripts/kk-crew-dispatch/next.ps1` sends each eligible phase as its own job.
+
+Live steps (owner-authorized 2026-12-05 for this plan only): Auto (Cursor) applies migrations, deploys the edge function, and schedules the cron on project `yxdzvzscufkvewecvagq`. Workers write code and SQL files; they do not apply or deploy. Still off limits: email, eBay/marketplace writes, spend.
+
+- Migration `20261116_brain_notifications.sql` **applied live 2026-12-05** (table, RLS on, 3 policies, `authenticated` SELECT/UPDATE only, no anon/public grants).
 
 Why: eBay Pulse email delivery is parked (owner decision 2026-12-05). Notifications replace email as the way Brain items reach Justin.
 
