@@ -7,6 +7,9 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`roadmap.md`](roadmap.md) | — | Ranked priorities across domains. Read this first. |
 | [`../plan-authoring.md`](../plan-authoring.md) | — | **Required** one-and-done bar for every new/rebuilt plan (no phase max). |
 | [`_template/`](_template/) | — | **Not a plan** — copy into a domain folder to start a new numbered plan (then expand). |
+| [`brain/`](brain/) | — | Cross-channel KK Brain (automation foundation, pods, fiscal gates) |
+| [`brain/01-foundation/`](brain/01-foundation/) | Active | Vision, locks, architecture, SKU score/revive, marketing context, Pulse handoff — **docs only** · [`PHASES.md`](brain/01-foundation/PHASES.md) · [`PROMPTS.md`](brain/01-foundation/PROMPTS.md) |
+| [`brain/01b-dispatch-bridge/`](brain/01b-dispatch-bridge/) | Done (2026-12-05) | Cursor ↔ Smojo (KK Crew) webhook dispatch · [`SETUP.md`](brain/01b-dispatch-bridge/SETUP.md) |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 
@@ -14,7 +17,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 
 ## Naming
 
-- Domains: `ebay/`, `amazon/`, `web/`, `inventory/`, `ops/` (add a domain README when the first plan lands).
+- Domains: `brain/`, `ebay/`, `amazon/`, `web/`, `inventory/`, `ops/` (add a domain README when the first plan lands).
 - Plan folders: **`NN-kebab/`** matching the roadmap row, or **`NNa-kebab/`** for side plans (letters `a`, `b`, …).
 - `_template/` stays unnumbered and is not a plan.
 - Chat slug: “Do KK **\<domain\>/\<kebab\>** phase N” (example: `ebay/bundles phase 1`, folder `ebay/01-bundles/`).
