@@ -2,7 +2,9 @@
 
 Cross-channel “KK Brain” — automation foundation, channel pods, fiscal gates, SKU scoring, and ops dashboards. Not tied to a single marketplace.
 
-Top index: [`../README.md`](../README.md). Roadmap: [`../roadmap.md`](../roadmap.md).
+Top index: [`../README.md`](../README.md). Roadmap: [`../roadmap.md`](../roadmap.md). **Start-to-finish map: [`ENDGAME.md`](ENDGAME.md)** (what "100% done" means, autonomy levels, dependencies, owner decisions).
+
+New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote it, or `next.ps1 -Send` will dispatch its phase 1.
 
 | Path | Status | What |
 |---|---|---|
@@ -11,6 +13,26 @@ Top index: [`../README.md`](../README.md). Roadmap: [`../roadmap.md`](../roadmap
 | [`02-ebay-pulse/`](02-ebay-pulse/) | Parked (email) | eBay/Brain Pulse v1 — [`RUNBOOK.md`](02-ebay-pulse/RUNBOOK.md) · `brain-ebay-pulse` deployed; preview verified; delivery waits for web-app notifications |
 | [`03-notifications/`](03-notifications/) | Active | Web-app notifications (admin bell) for Pulse items · [`EVIDENCE.md`](03-notifications/EVIDENCE.md) · live except first 7 AM ET cron run + bell check |
 | [`04-safe-acts/`](04-safe-acts/) | Active | Safe acts from the bell: lower-only eBay qty sync with Confirm, audit log, Undo, 10/day cap · phases 6-7 gated for owner |
+| [`05-decision-log/`](05-decision-log/) | Not started | One decision log for every proposal, act and experiment |
+| [`06-sku-score/`](06-sku-score/) | Not started | Overall + per-platform SKU scores, nightly |
+| [`07-learning-loop/`](07-learning-loop/) | Not started | One-lever experiments: keep / revert / inconclusive |
+| [`08-revive-workflow/`](08-revive-workflow/) | Not started | Revive checklist state machine, propose-end package |
+| [`09-trust-and-seatbelts/`](09-trust-and-seatbelts/) | Not started | Kill switch, caps config, health monitor, usage governor, security audit |
+| [`10-brain-page/`](10-brain-page/) | Not started | Admin Brain page (decisions, scores, experiments, acts, gates) |
+| [`11-push-and-chat/`](11-push-and-chat/) | Not started | Push alerts + in-app Brain chat; settles email and parked plan 02 |
+| [`12-support-drafts/`](12-support-drafts/) | Not started | Buyer-message drafts + approval queue |
+| [`13-restock-parcel/`](13-restock-parcel/) | Not started | Days-of-cover restock + parcel order generator (8.5 kg cap) |
+| [`14-listing-acts/`](14-listing-acts/) | Not started | Approved title / description / image changes |
+| [`15-bundles-engine/`](15-bundles-engine/) | Not started | Bundle detection + approved push |
+| [`16-pricing-ads-acts/`](16-pricing-ads-acts/) | Not started | Ads, Best Offer, price inside floors (trust milestone) |
+| [`17-site-pod/`](17-site-pod/) | Not started | KK site sensors, fire sale, backorder, CTA rotation |
+| [`18-advisor/`](18-advisor/) | Not started | Weekly Advisor digest |
+| [`19-new-item-sourcing/`](19-new-item-sourcing/) | Not started | Trial-SKU sourcing pipeline, Baestao decision |
+| [`20-brain-1-0-close/`](20-brain-1-0-close/) | Not started | **Brain 1.0** acceptance (eBay + site) |
+| [`21-amazon-pod/`](21-amazon-pod/) | Not started | Amazon on the Brain — gated at ~$150/mo profit |
+| [`22-social-creative-pod/`](22-social-creative-pod/) | Not started | Creative + social to site — gated at ~$200/mo profit |
+| [`23-tiktok-shop/`](23-tiktok-shop/) | Not started | TikTok Shop after Amazon is stable |
+| [`24-brain-complete/`](24-brain-complete/) | Not started | **Brain complete** — full end game accepted |
 
 **Status** values: `Not started` · `Active` · `Paused` · `Done (YYYY-MM-DD)`. Keep in sync with the top index and each plan README — [`.cursor/rules/plans.mdc`](../../../.cursor/rules/plans.mdc).
 

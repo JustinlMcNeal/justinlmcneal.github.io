@@ -7,12 +7,32 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`roadmap.md`](roadmap.md) | — | Ranked priorities across domains. Read this first. |
 | [`../plan-authoring.md`](../plan-authoring.md) | — | **Required** one-and-done bar for every new/rebuilt plan (no phase max). |
 | [`_template/`](_template/) | — | **Not a plan** — copy into a domain folder to start a new numbered plan (then expand). |
-| [`brain/`](brain/) | — | Cross-channel KK Brain (automation foundation, pods, fiscal gates) |
+| [`brain/`](brain/) | — | Cross-channel KK Brain (automation foundation, pods, fiscal gates) · start-to-finish map [`brain/ENDGAME.md`](brain/ENDGAME.md) |
 | [`brain/01-foundation/`](brain/01-foundation/) | Done (2026-12-05) | Vision, locks, architecture, SKU score/revive, marketing context, Pulse handoff — **docs only** · [`HANDOFF.md`](brain/01-foundation/HANDOFF.md) |
 | [`brain/01b-dispatch-bridge/`](brain/01b-dispatch-bridge/) | Done (2026-12-05) | Cursor ↔ Smojo (KK Crew) webhook dispatch · [`SETUP.md`](brain/01b-dispatch-bridge/SETUP.md) |
 | [`brain/02-ebay-pulse/`](brain/02-ebay-pulse/) | Parked (email) | eBay/Brain Pulse v1 — [`RUNBOOK.md`](brain/02-ebay-pulse/RUNBOOK.md) · `brain-ebay-pulse` deployed; preview verified; delivery waits for web-app notifications |
 | [`brain/03-notifications/`](brain/03-notifications/) | Active | Web-app notifications (admin bell) · [`EVIDENCE.md`](brain/03-notifications/EVIDENCE.md) · live except first 7 AM ET cron run + bell check |
 | [`brain/04-safe-acts/`](brain/04-safe-acts/) | Active | One-click, lower-only eBay qty fixes from the admin bell, with audit + undo + 10/day cap · phases 6-7 gated for owner |
+| [`brain/05-decision-log/`](brain/05-decision-log/) | Not started | One decision log for every proposal, act and experiment |
+| [`brain/06-sku-score/`](brain/06-sku-score/) | Not started | Overall + per-platform SKU scores |
+| [`brain/07-learning-loop/`](brain/07-learning-loop/) | Not started | One-lever experiments, keep / revert / inconclusive |
+| [`brain/08-revive-workflow/`](brain/08-revive-workflow/) | Not started | Revive checklist state machine, propose-end |
+| [`brain/09-trust-and-seatbelts/`](brain/09-trust-and-seatbelts/) | Not started | Kill switch, caps, health, usage governor, security audit |
+| [`brain/10-brain-page/`](brain/10-brain-page/) | Not started | Admin Brain page |
+| [`brain/11-push-and-chat/`](brain/11-push-and-chat/) | Not started | Push + in-app Brain chat; settles email and plan 02 |
+| [`brain/12-support-drafts/`](brain/12-support-drafts/) | Not started | Buyer-message drafts + approval queue |
+| [`brain/13-restock-parcel/`](brain/13-restock-parcel/) | Not started | Days-of-cover restock + parcel generator |
+| [`brain/14-listing-acts/`](brain/14-listing-acts/) | Not started | Approved title / description / image changes |
+| [`brain/15-bundles-engine/`](brain/15-bundles-engine/) | Not started | Bundle detection + approved push |
+| [`brain/16-pricing-ads-acts/`](brain/16-pricing-ads-acts/) | Not started | Ads, Best Offer, price inside floors |
+| [`brain/17-site-pod/`](brain/17-site-pod/) | Not started | KK site sensors, fire sale, backorder, CTA rotation |
+| [`brain/18-advisor/`](brain/18-advisor/) | Not started | Weekly Advisor digest |
+| [`brain/19-new-item-sourcing/`](brain/19-new-item-sourcing/) | Not started | Trial-SKU sourcing pipeline |
+| [`brain/20-brain-1-0-close/`](brain/20-brain-1-0-close/) | Not started | Brain 1.0 acceptance (eBay + site) |
+| [`brain/21-amazon-pod/`](brain/21-amazon-pod/) | Not started | Amazon pod, gated ~$150/mo profit |
+| [`brain/22-social-creative-pod/`](brain/22-social-creative-pod/) | Not started | Creative + social, gated ~$200/mo profit |
+| [`brain/23-tiktok-shop/`](brain/23-tiktok-shop/) | Not started | TikTok Shop after Amazon is stable |
+| [`brain/24-brain-complete/`](brain/24-brain-complete/) | Not started | Brain complete: full end game |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 
