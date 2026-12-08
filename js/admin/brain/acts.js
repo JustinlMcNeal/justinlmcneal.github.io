@@ -1,0 +1,123 @@
+/** Brain Acts tab (brain/10-brain-page phase 8). brain_act_log newest first, with Undo. */
+
+import { getSb, escHtml, isMissingRelation, invokeSafeAct } from "./client.js";
+import { renderEmpty, renderWaits } from "./empty.js";
+
+const LIMIT = 100;
+const STATUSES = ["applied", "undone", "failed"]; // previewed rows stay hidden
+const COLS = "id, act_type, sku, product_id, variant_id, before_qty, after_qty, status, undo_of, error, created_at, created_by, decision_id, notification_id";
+
+function fmtTs(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return String(ts);
+  return d.toLocaleString("en-US", {
+    timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  }) + " ET";
+}
+
+/** Same rule as the bell (adminNav.js): only an applied, non-undo, not-yet-undone row. */
+function canUndo(r) {
+  return r.status === "applied" && r.act_type !== "undo" && !r.undo_of;
+}
+
+const STATUS_CLASS = {
+  applied: "bg-green-100 text-green-800",
+  undone: "bg-gray-100 text-gray-700",
+  failed: "bg-red-100 text-red-800",
+};
+
+function rowHtml(r) {
+  const label = r.undo_of ? "undo" : (r.status || "unknown");
+  const qty = r.before_qty != null || r.after_qty != null
+    ? escHtml(r.before_qty ?? "?") + " \u2192 " + escHtml(r.after_qty ?? "?")
+    : "";
+  const meta = [r.sku, qty ? "qty " + qty : "", r.created_by ? "by " + escHtml(r.created_by) : ""]
+    .filter(Boolean)
+    .map((s, i) => (i === 0 ? escHtml(s) : s))
+    .join(" \u00b7 ");
+  return (
+    '<li class="brain-act rounded-xl border border-gray-200 bg-white p-3" data-act-id="' + escHtml(r.id) + '">' +
+    '<div class="flex flex-wrap items-center gap-2">' +
+    '<span class="rounded-full px-2 py-0.5 text-xs font-bold ' + (STATUS_CLASS[r.status] || "bg-gray-100 text-gray-700") + '">' + escHtml(label) + "</span>" +
+    '<span class="text-sm font-semibold text-gray-900">' + escHtml(r.act_type || "") + "</span>" +
+    '<span class="ml-auto text-xs text-gray-500">' + escHtml(fmtTs(r.created_at)) + "</span>" +
+    "</div>" +
+    (meta ? '<p class="mt-1 text-xs text-gray-600 break-words">' + meta + "</p>" : "") +
+    (r.error ? '<p class="mt-1 text-xs text-red-700 break-words">' + escHtml(r.error) + "</p>" : "") +
+    (canUndo(r)
+      ? '<div class="mt-2 flex flex-wrap items-center gap-2">' +
+        '<button type="button" data-act-undo="' + escHtml(r.id) + '" class="min-h-[44px] rounded-lg border border-gray-400 bg-white px-4 text-sm font-semibold hover:border-black">Undo</button>' +
+        '<span data-act-msg class="text-xs text-gray-600"></span>' +
+        "</div>"
+      : "") +
+    "</li>"
+  );
+}
+
+async function loadActs(sb) {
+  const { data, error } = await sb
+    .from("brain_act_log")
+    .select(COLS)
+    .in("status", STATUSES)
+    .order("created_at", { ascending: false })
+    .limit(LIMIT);
+  return { rows: data || [], error };
+}
+
+export async function mount(panel) {
+  if (!panel) return;
+  panel.innerHTML = '<p class="text-sm text-gray-500">Loading acts\u2026</p>';
+
+  let sb;
+  try {
+    sb = getSb();
+  } catch (err) {
+    console.debug("[brain] acts client unavailable:", err);
+  }
+  if (!sb) {
+    renderEmpty(panel, { title: "Could not reach the database.", detail: "Refresh to try again." });
+    return;
+  }
+
+  const { rows, error } = await loadActs(sb);
+  if (error) {
+    if (isMissingRelation(error)) {
+      renderWaits(panel, 4);
+      return;
+    }
+    console.debug("[brain] acts load failed:", error);
+    renderEmpty(panel, { title: "Could not load acts.", detail: error.message || "Refresh to try again." });
+    return;
+  }
+  if (!rows.length) {
+    renderEmpty(panel, { title: "No acts yet.", detail: "Applied, undone, and failed safe acts show here." });
+    return;
+  }
+
+  panel.innerHTML =
+    '<p class="mb-3 text-xs text-gray-500">Newest ' + rows.length + " (max " + LIMIT + "). Previews are hidden. Undo goes through brain-safe-act; the browser never calls eBay.</p>" +
+    '<ul class="space-y-2">' + rows.map(rowHtml).join("") + "</ul>";
+
+  panel.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-act-undo]");
+    if (!btn || btn.disabled) return;
+    const id = btn.getAttribute("data-act-undo");
+    if (!id) return;
+    if (!window.confirm("Undo this act? This restores the previous quantity on the channel.")) return;
+    const msgEl = btn.parentElement?.querySelector("[data-act-msg]");
+    btn.disabled = true;
+    btn.textContent = "Undoing\u2026";
+    const res = await invokeSafeAct({ mode: "undo", act_log_id: id });
+    const d = res.data || {};
+    if (res.ok) {
+      const detail = d.sku ? " " + d.sku + " " + (d.from_qty ?? "?") + " \u2192 " + (d.restored_qty ?? "?") + "." : "";
+      if (msgEl) msgEl.textContent = "Undone." + detail;
+      btn.remove();
+    } else {
+      if (msgEl) msgEl.textContent = "Undo refused: " + res.message;
+      btn.disabled = false;
+      btn.textContent = "Undo";
+    }
+  });
+}

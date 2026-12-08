@@ -104,7 +104,9 @@ const BELL_THEME_PAGES = {
   listing_health: '/pages/admin/ebay-listings.html',
   ads: '/pages/admin/ebay-listings.html',
   soft_profit: '/pages/admin/ebay-listings.html',
-  revive: '/pages/admin/ebay-listings.html',
+  revive: '/pages/admin/brain.html#revive',
+  health: '/pages/admin/brain.html#usage',
+  experiment: '/pages/admin/brain.html#experiments',
   velocity: '/pages/admin/ebay-listings.html',
   support: '/pages/admin/lineItemsOrders.html',
 };

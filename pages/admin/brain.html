@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f58f86" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/imgs/icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/imgs/icons/favicon-32x32.png" />
+  <title>Admin · Brain</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            kkpink: '#ff69b4',
+          }
+        }
+      }
+    }
+  </script>
+
+  <link rel="stylesheet" href="/css/theme/base.css">
+  <link rel="stylesheet" href="/css/theme/components.css">
+
+  <style>
+    .brain-tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
+    .brain-tab {
+      padding: .5rem .9rem; border: 2px solid #000; background: #fff;
+      font-size: .75rem; font-weight: 800; text-transform: uppercase; letter-spacing: .08em;
+    }
+    .brain-tab:hover { background: #fafafa; }
+    .brain-tab[aria-selected="true"] { background: #000; color: #fff; }
+    .brain-panel { min-height: 8rem; }
+    @media (max-width: 640px) {
+      button, [role="button"] { min-height: 44px; }
+      input, select, textarea { font-size: 16px !important; }
+    }
+  </style>
+</head>
+
+<body class="kk-page kk-admin bg-gray-50 min-h-screen">
+  <div id="kkAdminNavMount"></div>
+
+  <main class="max-w-7xl mx-auto px-2 sm:px-6 py-4 sm:py-8">
+    <section class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6">
+      <div class="mb-4">
+        <div class="inline-block bg-black text-white px-2 py-1 text-[10px] font-black uppercase tracking-[.25em] mb-2">Brain</div>
+        <p id="brainStatus" class="text-xs text-gray-500">Checking admin access…</p>
+      </div>
+
+      <nav class="brain-tabs mb-4" role="tablist" aria-label="Brain tabs">
+        <button type="button" role="tab" id="tab-today" data-tab="today" aria-controls="today" aria-selected="true" class="brain-tab">Today</button>
+        <button type="button" role="tab" id="tab-decisions" data-tab="decisions" aria-controls="decisions" aria-selected="false" class="brain-tab">Decisions</button>
+        <button type="button" role="tab" id="tab-experiments" data-tab="experiments" aria-controls="experiments" aria-selected="false" class="brain-tab">Experiments</button>
+        <button type="button" role="tab" id="tab-scores" data-tab="scores" aria-controls="scores" aria-selected="false" class="brain-tab">Scores</button>
+        <button type="button" role="tab" id="tab-revive" data-tab="revive" aria-controls="revive" aria-selected="false" class="brain-tab">Revive</button>
+        <button type="button" role="tab" id="tab-acts" data-tab="acts" aria-controls="acts" aria-selected="false" class="brain-tab">Acts</button>
+        <button type="button" role="tab" id="tab-gate" data-tab="gate" aria-controls="gate" aria-selected="false" class="brain-tab">Gate</button>
+        <button type="button" role="tab" id="tab-usage" data-tab="usage" aria-controls="usage" aria-selected="false" class="brain-tab">Usage</button>
+      </nav>
+
+      <section id="today" role="tabpanel" aria-labelledby="tab-today" data-panel="today" class="brain-panel"></section>
+      <section id="decisions" role="tabpanel" aria-labelledby="tab-decisions" data-panel="decisions" class="brain-panel hidden"></section>
+      <section id="experiments" role="tabpanel" aria-labelledby="tab-experiments" data-panel="experiments" class="brain-panel hidden"></section>
+      <section id="scores" role="tabpanel" aria-labelledby="tab-scores" data-panel="scores" class="brain-panel hidden"></section>
+      <section id="revive" role="tabpanel" aria-labelledby="tab-revive" data-panel="revive" class="brain-panel hidden"></section>
+      <section id="acts" role="tabpanel" aria-labelledby="tab-acts" data-panel="acts" class="brain-panel hidden"></section>
+      <section id="gate" role="tabpanel" aria-labelledby="tab-gate" data-panel="gate" class="brain-panel hidden"></section>
+      <section id="usage" role="tabpanel" aria-labelledby="tab-usage" data-panel="usage" class="brain-panel hidden"></section>
+    </section>
+  </main>
+
+  <div id="kkFooterMount"></div>
+
+  <script type="module" src="/js/admin/brain/index.js"></script>
+<script type="module" src="/js/shared/pwa.js"></script>
+</body>
+</html>
