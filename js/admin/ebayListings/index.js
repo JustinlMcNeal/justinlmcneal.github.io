@@ -138,7 +138,7 @@ function updateStats() {
 async function loadProducts() {
   const { data, error } = await supabase
     .from("products")
-    .select("id, code, name, slug, price, weight_g, unit_cost, catalog_image_url, catalog_hover_url, primary_image_url, is_active, ebay_sku, ebay_offer_id, ebay_listing_id, ebay_status, ebay_category_id, ebay_price_cents, ebay_item_group_key, ebay_volume_promo_id, ebay_store_category, product_gallery_images(url, position, is_active), product_variants(id, option_name, option_value, stock, preview_image_url, sort_order, is_active)")
+    .select("id, code, name, slug, price, weight_g, unit_cost, catalog_image_url, catalog_hover_url, primary_image_url, is_active, ebay_sku, ebay_offer_id, ebay_listing_id, ebay_status, ebay_category_id, ebay_price_cents, ebay_item_group_key, ebay_volume_promo_id, ebay_store_category, ebay_ad_id, ebay_ad_rate_pct, ebay_ad_synced_at, ebay_markdown_promo_id, ebay_markdown_pct, ebay_markdown_ends_at, product_gallery_images(url, position, is_active), product_variants(id, option_name, option_value, stock, preview_image_url, sort_order, is_active)")
     .order("code");
 
   if (error) {
@@ -1095,6 +1095,42 @@ document.getElementById("btnSaveEdit").addEventListener("click", async () => {
       }
     }
 
+    // Sale event: remove BEFORE offer updates so price/category revises are not sale-locked (25019)
+    const saleEnabledEarly = document.getElementById("editSaleEnabled")?.checked;
+    const saleListingId = editProduct.ebay_listing_id;
+    const wasInSale = !!(
+      editProduct._ebayMarkdownPromoId ||
+      editProduct.ebay_markdown_promo_id ||
+      editProduct._ebayMarkdownPct != null ||
+      editProduct.ebay_markdown_pct != null ||
+      editProduct._ebayMarkdownShared
+    );
+    if (saleListingId && !saleEnabledEarly && wasInSale) {
+      status.textContent = "Removing sale event…";
+      const saleRm = await callEdge("ebay-manage-listing", {
+        action: "remove_listing_markdown",
+        listingId: String(saleListingId),
+        productCode: editProduct.code,
+      });
+      if (!saleRm?.success) {
+        throw new Error(saleRm?.error || "Failed to remove sale event");
+      }
+      editProduct.ebay_markdown_promo_id = null;
+      editProduct.ebay_markdown_pct = null;
+      editProduct.ebay_markdown_ends_at = null;
+      editProduct._ebayMarkdownPromoId = null;
+      editProduct._ebayMarkdownPct = null;
+      editProduct._ebayMarkdownEndsAt = null;
+      editProduct._ebayMarkdownShared = false;
+      if (saleRm.endedEarly) {
+        editProduct._ebayMarkdownEndedEarlyNote =
+          saleRm.note ||
+          `Sale end requested; eBay earliest end ${new Date(saleRm.endedEarly).toLocaleString()}. Strikethrough may remain until then.`;
+      } else {
+        editProduct._ebayMarkdownEndedEarlyNote = "";
+      }
+    }
+
     if (editProduct._isGroup) {
       const groupKey   = editProduct.ebay_item_group_key;
       const groupData  = editProduct._groupData || {};
@@ -1288,10 +1324,85 @@ document.getElementById("btnSaveEdit").addEventListener("click", async () => {
       if (!volResult.success) console.warn("Volume pricing delete failed:", volResult.error);
     }
 
+    // Sale event (buyer markdown) — set AFTER offer updates when enabling
+    const saleEnabled = document.getElementById("editSaleEnabled")?.checked;
+    if (saleListingId && saleEnabled) {
+      const pct = parseFloat(document.getElementById("editSalePct")?.value);
+      const endDateVal = document.getElementById("editSaleEnd")?.value;
+      if (!Number.isFinite(pct) || pct < 1 || pct > 80) {
+        throw new Error("Sale % off must be between 1 and 80");
+      }
+      if (!endDateVal) throw new Error("Sale end date is required");
+      const endDate = new Date(`${endDateVal}T23:59:59.000Z`);
+      if (Number.isNaN(endDate.getTime()) || endDate.getTime() <= Date.now()) {
+        throw new Error("Sale end date must be in the future");
+      }
+      status.textContent = "Updating sale event…";
+      const saleResult = await callEdge("ebay-manage-listing", {
+        action: "set_listing_markdown",
+        listingId: String(saleListingId),
+        productCode: editProduct.code,
+        percentOff: pct,
+        endDate: endDate.toISOString(),
+      });
+      if (!saleResult?.success) {
+        throw new Error(saleResult?.error || "Failed to set sale event");
+      }
+      editProduct.ebay_markdown_promo_id = saleResult.promotionId || null;
+      editProduct.ebay_markdown_pct = saleResult.percentOff ?? pct;
+      editProduct.ebay_markdown_ends_at = saleResult.endDate || endDate.toISOString();
+      editProduct._ebayMarkdownPromoId = editProduct.ebay_markdown_promo_id;
+      editProduct._ebayMarkdownPct = editProduct.ebay_markdown_pct;
+      editProduct._ebayMarkdownEndsAt = editProduct.ebay_markdown_ends_at;
+      editProduct._ebayMarkdownShared = false;
+    }
+
+    // Promoted Listings General (CPS)
+    const promoteEnabled = document.getElementById("editPromoteEnabled")?.checked;
+    const promoteRateRaw = parseFloat(document.getElementById("editPromoteRate")?.value);
+    const promoteListingId = editProduct.ebay_listing_id;
+    if (promoteListingId) {
+      if (promoteEnabled) {
+        if (!Number.isFinite(promoteRateRaw) || promoteRateRaw < 2 || promoteRateRaw > 100) {
+          throw new Error("Promoted ad rate must be between 2 and 100");
+        }
+        status.textContent = "Updating promoted listing…";
+        const adResult = await callEdge("ebay-manage-ads", {
+          action: "set_listing_ad",
+          listingId: String(promoteListingId),
+          productCode: editProduct.code,
+          bidPercentage: promoteRateRaw,
+        });
+        if (!adResult?.success) {
+          throw new Error(adResult?.error || "Failed to set promoted listing ad rate");
+        }
+        editProduct.ebay_ad_id = adResult.adId || null;
+        editProduct.ebay_ad_rate_pct = adResult.bidPercentage ?? promoteRateRaw;
+      } else if (editProduct._ebayAdId || editProduct.ebay_ad_id) {
+        status.textContent = "Removing promoted listing…";
+        const adResult = await callEdge("ebay-manage-ads", {
+          action: "remove_listing_ad",
+          listingId: String(promoteListingId),
+          productCode: editProduct.code,
+          adId: editProduct._ebayAdId || editProduct.ebay_ad_id,
+        });
+        if (!adResult?.success) {
+          throw new Error(adResult?.error || "Failed to remove promoted listing");
+        }
+        editProduct.ebay_ad_id = null;
+        editProduct.ebay_ad_rate_pct = null;
+        editProduct._ebayAdId = null;
+        editProduct._ebayAdRatePct = null;
+      }
+    }
+
+    const saleEndNote = editProduct._ebayMarkdownEndedEarlyNote || "";
     status.textContent = editProduct._saleFieldSkipMessage
       ? `✅ ${editProduct._saleFieldSkipMessage}`
-      : "✅ Listing updated successfully";
-    const closeDelay = editProduct._saleFieldSkipMessage ? 2800 : 1200;
+      : saleEndNote
+        ? `✅ Listing updated. ${saleEndNote}`
+        : "✅ Listing updated successfully";
+    const closeDelay = (editProduct._saleFieldSkipMessage || saleEndNote) ? 3200 : 1200;
     setTimeout(() => {
       document.getElementById("editModal").classList.add("hidden");
       editProduct = null;
@@ -1333,7 +1444,40 @@ document.getElementById("editVolEnabled").addEventListener("change", (e) => {
 document.getElementById("modalAddTier").addEventListener("click", () => addVolTier("modal"));
 document.getElementById("editAddTier").addEventListener("click",  () => addVolTier("edit"));
 
+// Sale event (buyer markdown)
+document.getElementById("editSaleEnabled")?.addEventListener("change", (e) => {
+  document.getElementById("editSaleFields")?.classList.toggle("hidden", !e.target.checked);
+  if (e.target.checked) {
+    const pctEl = document.getElementById("editSalePct");
+    const endEl = document.getElementById("editSaleEnd");
+    const pct = parseFloat(pctEl?.value);
+    if (pctEl && (!Number.isFinite(pct) || pct < 1)) pctEl.value = "10";
+    if (endEl && !endEl.value) {
+      const d = new Date();
+      d.setDate(d.getDate() + 30);
+      endEl.value = d.toISOString().slice(0, 10);
+    }
+  }
+});
 
+// Promoted Listings General (CPS)
+document.getElementById("editPromoteEnabled")?.addEventListener("change", (e) => {
+  document.getElementById("editPromoteFields")?.classList.toggle("hidden", !e.target.checked);
+  if (e.target.checked) {
+    const rateEl = document.getElementById("editPromoteRate");
+    const rate = parseFloat(rateEl?.value);
+    if (rateEl && (!Number.isFinite(rate) || rate < 2)) rateEl.value = "2";
+    document.getElementById("editAdRate").value = String(Math.round(parseFloat(rateEl.value) || 2));
+  }
+  if (editProduct) refreshEditPreview(editProduct);
+});
+document.getElementById("editPromoteRate")?.addEventListener("input", () => {
+  const rate = parseFloat(document.getElementById("editPromoteRate")?.value);
+  if (Number.isFinite(rate) && rate >= 2) {
+    document.getElementById("editAdRate").value = String(Math.round(rate));
+  }
+  if (editProduct) refreshEditPreview(editProduct);
+});
 
 // Refresh
 document.getElementById("btnRefresh").addEventListener("click", () => loadProducts());

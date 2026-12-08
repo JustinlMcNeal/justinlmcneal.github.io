@@ -16,6 +16,7 @@ import {
 import { refreshMarketplaceObservations } from "../api/refundRefreshApi.js";
 import { showInventoryToast } from "../events.js";
 import { openRestockFollowupChecklistModal } from "./restockFollowupChecklist.js";
+import { notifyRestockChannelSyncFollowup } from "../services/restockChannelSyncFollowup.js";
 
 /** @param {ReturnType<import('../api/marketplaceRestockAssistQueueApi.js').mapQueueRow>} row */
 export async function actionReview(row) {
@@ -127,6 +128,8 @@ export async function actionRestock(row, qty) {
   }
 
   showInventoryToast("Component stock restored.", { variant: "success" });
+  await notifyRestockChannelSyncFollowup(result, row.componentVariantId);
+
   if (result?.audit_id) {
     try {
       await openRestockFollowupChecklistModal(String(result.audit_id));

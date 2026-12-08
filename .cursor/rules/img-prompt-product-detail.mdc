@@ -1,0 +1,16 @@
+---
+description: Top-down product detail image prompt — white background, full item
+alwaysApply: false
+---
+
+# Image Prompt: Product Detail
+
+Use this prompt when generating a straight-down / full-item secondary product shot.
+
+Create a clean secondary e-commerce product image using the provided reference photo. Show the full item from a straight-down top view on a pure white background (#FFFFFF). Keep the entire product fully visible, centered, and clearly framed with no cropping.
+
+Present the item in a clear, organized way so all included parts and defining details are easy to see at a glance. Preserve every visible component exactly as shown in the reference image — whatever attachments, hardware, layers, or accessory details the product actually has.
+
+Match KARRY KRAZE product photography quality: sharp, high-resolution, realistic, and clean with a bold, shoppable marketplace feel. Use bright, soft, even lighting with minimal shadow. The presentation should feel consistent with Karry Kraze catalog imagery — fashion-forward and trustworthy, even though this shot stays plain white with no graphic styling.
+
+Do not add text, logos, badges, props, hands, packaging, decorative elements, borders, or extra objects. Do not add brand color blocks, pink/peach backgrounds, or black border frames on this image — keep it Amazon-clean. Do not alter the shape, color, materials, proportions, arrangement, or included parts of the item. Use a square 1:1 composition.

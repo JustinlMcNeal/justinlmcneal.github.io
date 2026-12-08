@@ -13,6 +13,7 @@ import {
 import { syncEbayVariationChildQuantity } from "./inventoryEbayVariationSyncUtils.ts";
 import type { InventorySyncRunContext } from "./inventoryAmazonSyncUtils.ts";
 import type { SaleChannelTargetResult } from "./saleChannelSyncTypes.ts";
+import { isEbayDoNotListProduct } from "./ebayDoNotList.ts";
 
 export type SaleEbayTargetInput = {
   // deno-lint-ignore no-explicit-any
@@ -235,6 +236,15 @@ async function runSingleSkuPath(
 export async function runSaleEbayTarget(
   input: SaleEbayTargetInput,
 ): Promise<SaleChannelTargetResult> {
+  if (await isEbayDoNotListProduct(input.supabase, input.productId)) {
+    return {
+      channel: "ebay",
+      path: "ebay_do_not_list",
+      status: "skipped",
+      message: "eBay do-not-list — qty/relist skipped for this product.",
+    };
+  }
+
   const { data: row } = await input.supabase
     .from("v_inventory_channel_sync_candidates")
     .select("ebay_item_group_key, product_active_variant_count, ebay_sync_action")

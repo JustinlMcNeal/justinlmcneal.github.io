@@ -68,16 +68,9 @@ export function initAmazonVariationFamilyPanel(
   const roleHidden = document.getElementById("amazonPushVariationRole");
   const parentDraftHidden = document.getElementById("amazonPushParentDraftId");
 
-  const multiVariant = Array.isArray(variants) && variants.length > 1;
+  // Show for single-SKU products too so separate catalog SKUs (e.g. coin Bronze/Silver)
+  // can join one Amazon COLOR_NAME family under a shared parent seller SKU.
   if (!section || !roleList) return preferredRole;
-
-  if (!multiVariant) {
-    section.classList.add("hidden");
-    roleList.innerHTML = "";
-    if (roleHidden instanceof HTMLInputElement) roleHidden.value = VARIATION_ROLES.STANDALONE;
-    if (parentDraftHidden instanceof HTMLInputElement) parentDraftHidden.value = "";
-    return VARIATION_ROLES.STANDALONE;
-  }
 
   section.classList.remove("hidden");
   const existingParentDraftId = familyContext?.parentDraft?.id

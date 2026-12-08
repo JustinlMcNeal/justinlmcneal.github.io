@@ -115,3 +115,76 @@ Recorded 2026-12-07 by Smojo (read-only pass; no code, SQL, deploy, or marketpla
 - **(7) Functions:** `supabase/config.toml` has 17 `[functions.*]` entries; this plan adds no Edge Function (extends `brain-safe-act` + `brain-ebay-pulse`). `scripts/supabase/dbConnect.mjs` exports `connectPgClient`, `runLinkedSql`, `runLinkedSqlFile`, `POOLER_HOST` (`aws-0-us-west-2.pooler.supabase.com`) for the Phase 5 drill.
 - **(8) Schema slot:** no `supabase/migrations/20261222*` file exists and no migration references `brain_settings` — table does not exist yet; prefix `20261222` is free.
 - **Indexes:** `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md` already list this plan `Active`; README keeps `**Auto-chain:** on` and `**Auto-run-gated:** on`.
+
+## Phase 6: brain-safe-act seatbelts (refusal codes + `settings_update` contract)
+
+Wired 2026-12-07 in `supabase/functions/brain-safe-act/index.ts` (not deployed). The hard-coded `DAILY_CAP = 10` and the local `countActsToday` / `easternDayStartIso` were removed; the gate now comes only from `brain_settings` via `_shared/brainGovernor.ts`. Nothing falls back to `10`.
+
+### Act gate (preview, confirm, undo)
+
+- `loadActGate(service, actType)` calls `loadGovernorState` -> `countActWritesToday` (only when settings are readable; `includeGlobal` = `hasGlobalCap`) -> `checkActGate`. It runs in `handle` for `preview` / `confirm` (act type `ebay_qty_lower`, after the bell/product/do-not-list/recompute checks and before the preview-vs-confirm split) and in `handleUndo` (act type `ebay_qty_undo`, which gates on the `ebay_qty_lower` family; after the row/age/do-not-list checks and before any eBay call).
+- Gate order (from `checkActGate`): `settings_unavailable` -> `kill_switch_off` -> `act_type_disabled` -> `daily_cap_unconfigured` -> `daily_cap_reached`. A failed act-count read passes `counts = null`, which `checkActGate` turns into `settings_unavailable` (the old `cap_lookup_failed` 500 is gone).
+- Preview: a gate refusal is returned inside the preview body as `ok: true`, `mode: "preview"`, `can_confirm: false`, `refusal: { error, reason }`, `cap: null` (no `previewed` rows are logged). `adminNav.js` shows `safeActMessage(p.refusal)`, which falls back to the `reason` text for codes it does not know.
+- Confirm / undo: a gate refusal returns HTTP 200 `{ ok: false, error: <gate code>, reason }` (confirm also spreads the summary). `adminNav.js` reads `res.error` / `res.reason` on both 2xx and non-2xx responses.
+- Request-size check (kept from Plan 04): when the gate passes but the request needs more writes than `remaining` (confirm: `acts.length`; undo: 1 is always covered once the gate passes), the refusal is `daily_cap_reached` with reason `"<used>/<limit> <family> act writes used today (<remaining> left); this act needs <n>."`.
+- `cap` in responses is now `{ used, limit, remaining, family, global_cap, global_used }` where `limit` = `daily_caps[family]` (`adminNav.js` reads `cap.remaining` / `cap.limit`). `cap` is `null` when the gate refused.
+
+| Refusal code | HTTP | Where | Meaning / reason text |
+|---|---|---|---|
+| `settings_unavailable` | 200 | preview (in `refusal`), confirm, undo, `settings_update` | `brain_settings` row missing/unreadable/malformed, or today's act count could not be read. Reason: "Brain settings are unreadable, so every act is refused (...)" / "Could not count today's acts ...". For `settings_update`: "Brain settings are unreadable, so settings were not changed." |
+| `kill_switch_off` | 200 | preview, confirm, undo | `acts_enabled !== true`. Reason: "The Brain kill switch is off (acts_enabled = false)." |
+| `act_type_disabled` | 200 | preview, confirm, undo | `act_type_enabled[family] !== true`. Reason: "Act type <family> is not enabled." |
+| `daily_cap_unconfigured` | 200 | preview, confirm, undo | `daily_caps[family]` missing/invalid, or `_global` present but invalid. Never assumes `10`. |
+| `daily_cap_reached` | 200 | preview, confirm, undo | Family (or `_global`) cap used up today (ET), or this request needs more writes than remain. |
+| `invalid_settings_payload` | 400 | `settings_update` | Bad patch (unknown key, wrong type, out-of-range value, or no settings fields). Body adds `errors: string[]`. |
+| `decision_log_failed` | 500 | `settings_update` | The approved audit decision could not be inserted; `brain_settings` was **not** changed. |
+| `settings_write_failed` | 500 | `settings_update` | Audit decision logged, but the `brain_settings` update errored or matched no row; the decision is moved `approved -> failed`. Body adds `decision_id`. |
+
+### Anomaly stop (`kill_switch_tripped`)
+
+- Confirm: `logAct` flags `sawRealWriteFailure` when it successfully logs a `failed` row that `isRealWriteFailureRow` counts (error not starting `no_op:`, `dry_run:`, `live_patch_disabled:`). After the write loop, `tripKillSwitchOnStreak(service, { trigger: "safe_act_confirm" })` runs only if that flag is set.
+- Undo: after the undo `brain_act_log` row is inserted, if the restore failed and the logged row is a real write failure, `tripKillSwitchOnStreak(service, { trigger: "safe_act_undo" })` runs.
+- Both confirm responses (ok and `act_failed`) and both undo responses (ok and `undo_failed`) include `kill_switch_tripped: boolean` = `TripResult.tripped` (true only when this call flipped `acts_enabled` to false). Trip logging/bell errors are console-logged by the function; acts stay off.
+
+### `settings_update` contract
+
+Admin-only `POST` to `brain-safe-act`: `requireAdminJson` must pass and `admin.userId` must be a signed-in admin (service key -> `admin_user_required` 403). Not gated by the kill switch, so it works while `acts_enabled = false`.
+
+Request body:
+
+```json
+{
+  "mode": "settings_update",
+  "acts_enabled": true,
+  "act_type_enabled": { "ebay_qty_lower": true },
+  "daily_caps": { "ebay_qty_lower": 10, "_global": 20 },
+  "fail_streak_limit": 3,
+  "usage_week_pct": 45,
+  "note": "optional, <= 500 chars, stored in the decision rationale",
+  "is_test": false
+}
+```
+
+- All patch fields are optional, but at least one settings field is required. `act_type_enabled` / `daily_caps` are shallow-merged key by key (other keys kept). `daily_caps.<key>: null` removes that cap (that type then refuses `daily_cap_unconfigured`). `usage_week_pct: null` clears usage. Unknown keys are rejected. Validation = `validateAndMergeSettingsPatch`.
+- `is_test: true` tags the audit decision `is_test = true` (synthetic drills); any other value than boolean is rejected.
+
+Flow: read `brain_settings` (`loadGovernorState`; unreadable -> `settings_unavailable`) -> validate/merge -> `insertDecision(service, { actor: "admin", lever: "settings", usage_class: "light", status: "approved", platform: "all", proposal, rationale, metrics_before, is_test })` (throws -> `decision_log_failed`, no settings write) -> update `brain_settings` `id = 1` with the merged columns + `updated_at = now`, `updated_by = admin.userId`, `usage_entered_at = now` when `usage_week_pct` was in the patch, `streak_reset_at = now` when `acts_enabled` went false -> true -> on write error: `transitionDecision(service, id, "failed", ...)` and `settings_write_failed`; on success: `transitionDecision(service, id, "acted", "admin settings_update: <changed keys>", { metrics_after })`.
+
+Success response (HTTP 200):
+
+```json
+{
+  "ok": true,
+  "mode": "settings_update",
+  "settings": { "id": 1, "acts_enabled": true, "act_type_enabled": {}, "daily_caps": {}, "fail_streak_limit": 3, "streak_reset_at": "...", "usage_week_pct": null, "usage_entered_at": null, "updated_at": "...", "updated_by": "<admin uuid>" },
+  "decision_id": "<uuid>",
+  "changed_keys": ["acts_enabled"],
+  "streak_reset": true,
+  "is_test": false
+}
+```
+
+- If the settings write succeeded but the `approved -> acted` transition failed, the response is still `ok: true` with an extra `decision_transition_error` string (the decision stays `approved`).
+- Refusal responses: `{ ok: false, error: "invalid_settings_payload" | "settings_unavailable" | "decision_log_failed" | "settings_write_failed", reason, errors?, detail?, decision_id? }`.
+
+Offline check: `node scripts/brain/brain-governor-selftest.mjs` -> 97 passed, 0 failed (exit 0). Deno is not installed; the function was reviewed by diff only.

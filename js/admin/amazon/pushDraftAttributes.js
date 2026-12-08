@@ -210,6 +210,28 @@ export const ATTRIBUTE_FIELD_META = {
     defaultValue: "Shoulder",
     enumValues: ["Adjustable", "Cross-Body", "Hand-Carry", "Shoulder", "Waist Strap"],
   },
+  handbag_silhouette: {
+    label: "Handbag Silhouette",
+    placeholder: "satchel",
+    hint: "Amazon shape enum (not tote/crossbody). Use satchel for structured top-handle mini bags; sling if soft strap-primary.",
+    defaultValue: "satchel",
+    enumValues: [
+      "baguette",
+      "bowler",
+      "briefcase",
+      "bucket",
+      "clutch",
+      "doctor",
+      "hobo",
+      "messenger",
+      "pouch",
+      "saddle",
+      "satchel",
+      "sling",
+      "trapezoid",
+      "wristlet",
+    ],
+  },
   number_of_compartments: {
     label: "Number Of Compartments",
     placeholder: "1",
@@ -721,6 +743,7 @@ export const AMAZON_HANDBAG_ATTRIBUTE_HINTS = [
   "item_dimensions",
   "closure",
   "strap_type",
+  "handbag_silhouette",
   "number_of_compartments",
   "manufacturer",
   "material",
@@ -738,7 +761,12 @@ export const AMAZON_HANDBAG_ATTRIBUTE_HINTS = [
 
 /** TOTE_BAG uses item_length_width_height instead of item_dimensions. */
 export const AMAZON_TOTE_BAG_ATTRIBUTE_HINTS = AMAZON_HANDBAG_ATTRIBUTE_HINTS
-  .filter((name) => name !== "item_dimensions" && name !== "included_components" && name !== "target_audience")
+  .filter((name) =>
+    name !== "item_dimensions" &&
+    name !== "included_components" &&
+    name !== "target_audience" &&
+    name !== "handbag_silhouette"
+  )
   .concat(["item_length_width_height"]);
 
 /** Hide on TOTE_BAG forms and strip before save/payload. */
@@ -1035,6 +1063,22 @@ const PRODUCT_TYPE_ENUM_HINTS = {
     seasons: ["Spring", "Summer", "Fall", "Winter", "All Seasons"],
     closure: ["Zipper", "Magnetic", "Snap", "Flap", "Drawstring", "Open Top"],
     strap_type: ["Adjustable", "Cross-Body", "Hand-Carry", "Shoulder", "Waist Strap"],
+    handbag_silhouette: [
+      "baguette",
+      "bowler",
+      "briefcase",
+      "bucket",
+      "clutch",
+      "doctor",
+      "hobo",
+      "messenger",
+      "pouch",
+      "saddle",
+      "satchel",
+      "sling",
+      "trapezoid",
+      "wristlet",
+    ],
     import_designation: ["Imported", "Made in the USA", "Made in the USA and Imported", "Made in the USA or Imported"],
     age_range_description: ["Adult", "Big Kid", "Little Kid", "Toddler", "Infant"],
     number_of_compartments: ["1", "2", "3", "4"],
@@ -1273,6 +1317,27 @@ export function resolveFieldMeta(name, productType = "", attributeEnums = {}) {
     }
     if (name === "inner" && !meta.defaultValue) {
       meta.defaultValue = isTote ? "Unlined (canvas interior)" : "Polyester lining";
+    }
+    if (name === "handbag_silhouette" && !meta.defaultValue) {
+      meta.defaultValue = "satchel";
+      if (!meta.enumValues?.length) {
+        meta.enumValues = [
+          "baguette",
+          "bowler",
+          "briefcase",
+          "bucket",
+          "clutch",
+          "doctor",
+          "hobo",
+          "messenger",
+          "pouch",
+          "saddle",
+          "satchel",
+          "sling",
+          "trapezoid",
+          "wristlet",
+        ];
+      }
     }
     if (name === "strap_type" && !meta.defaultValue) {
       meta.defaultValue = isTote ? "Hand-Carry" : "Shoulder";

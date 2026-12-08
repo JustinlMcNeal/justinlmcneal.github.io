@@ -9,6 +9,7 @@ import {
   matchProduct,
   KKProduct,
 } from "../_shared/ebayUtils.ts";
+import { isEbayDoNotListProductCode } from "../_shared/ebayDoNotList.ts";
 
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 const TRADING_API = "https://api.ebay.com/ws/api.dll";
@@ -125,6 +126,11 @@ serve(async (req) => {
           }
         }
 
+        if (await isEbayDoNotListProductCode(supabase, link.productCode)) {
+          errors.push(`${link.productCode}: ebay_do_not_list`);
+          continue;
+        }
+
         const { error } = await supabase
           .from("products")
           .update({
@@ -221,6 +227,11 @@ serve(async (req) => {
             const priceVal = offers[0].pricingSummary?.price?.value;
             if (priceVal) priceCents = Math.round(parseFloat(priceVal) * 100);
           }
+        }
+
+        if (await isEbayDoNotListProductCode(supabase, matchedCode)) {
+          linkResults.push({ sku, title, code: matchedCode, linked: false });
+          continue;
         }
 
         await supabase

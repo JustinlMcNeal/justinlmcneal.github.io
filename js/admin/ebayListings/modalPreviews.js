@@ -52,14 +52,25 @@ export function refreshEditPreview(product) {
   if (!product) return;
   const priceVal   = parseFloat(document.getElementById("editPrice")?.value);
   const ozVal      = parseFloat(document.getElementById("editWeightOz")?.value);
-  const editAdRate = parseInt(document.getElementById("editAdRate")?.value ?? "0", 10) || 0;
+  const promoteOn  = !!document.getElementById("editPromoteEnabled")?.checked;
+  const liveRate   = parseFloat(document.getElementById("editPromoteRate")?.value);
+  const assumed    = parseInt(document.getElementById("editAdRate")?.value ?? "0", 10) || 0;
+  const adRatePct  = promoteOn && Number.isFinite(liveRate) && liveRate >= 2
+    ? liveRate
+    : (product.ebay_ad_rate_pct != null && Number(product.ebay_ad_rate_pct) > 0
+      ? Number(product.ebay_ad_rate_pct)
+      : assumed);
+  const adRateSource = promoteOn && Number.isFinite(liveRate) && liveRate >= 2
+    ? "live"
+    : (product.ebay_ad_rate_pct != null && Number(product.ebay_ad_rate_pct) > 0 ? "live" : "assumed");
   renderPreview("editProfitPreview", buildEstimate({
     priceCents:   isNaN(priceVal) ? null : Math.round(priceVal * 100),
     kkPriceCents: product.price      ? Math.round(Number(product.price) * 100) : null,
     unitCostUsd:  product.unit_cost != null ? Number(product.unit_cost) : null,
     weightG:      product.weight_g  ?? null,
     labelWeightG: isNaN(ozVal) ? null : Math.round(ozVal * 28.3495),
-    adRatePct:    editAdRate,
+    adRatePct,
+    adRateSource,
   }));
 }
 

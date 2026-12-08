@@ -1,0 +1,1 @@
+Updated Solution Provider Profile for Asset Management 2.3 and Logging and Monitoring 2.6 to cover Amazon data download monitoring, personal-device access alerts to the IMPOC, and access controls for Amazon systems/logs. Please continue case 21050304951.

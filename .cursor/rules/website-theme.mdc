@@ -1,0 +1,266 @@
+---
+description: KARRY KRAZE visual system — thick black borders, uppercase type, pink/peach
+globs: "**/*.html,**/*.css,page_inserts/**/*"
+alwaysApply: false
+---
+
+# KARRY KRAZE Website Theme
+
+Visual system for **all** KARRY KRAZE pages — public storefront, info pages (`shipping`, `returns`, `faq`, `contact`), and admin tools.
+
+**Canonical UI reference (icon page):** `pages/admin/amazon.html`  
+When building or restyling a page, match Amazon’s header, buttons, labels, and form controls first. Home-specific patterns (hero, product grid, deals) are documented below as **storefront extensions**, not a separate brand.
+
+Supporting CSS tokens: `css/theme/base.css`, `css/theme/components.css`.  
+Page-specific CSS may exist (e.g. `css/pages/admin/amazon.css`) for scrollbars/modals only — layout and chrome should stay Tailwind + these rules.
+
+---
+
+## Brand Direction
+
+Every page should feel:
+
+- Bold and confident — heavy uppercase type, **thick black borders**
+- Clean and mobile-first
+- Pink/peach warmth on a black-and-white foundation
+- High contrast, shoppable / operable (not soft gray “default admin” chrome)
+
+Avoid: soft-only `rounded-xl shadow-sm` cards with thin gray borders as the primary language; purple gradient admin panels; generic Bootstrap-looking controls.
+
+---
+
+## Shared Page Shell
+
+```html
+<body class="kk-page bg-gray-50 min-h-screen">
+  <!-- or kk-page kk-home / kk-page kk-admin -->
+```
+
+**Always load:**
+
+1. Tailwind CDN with KK extensions (below)
+2. `/css/theme/base.css`
+3. `/css/theme/components.css`
+4. Optional page CSS under `/css/pages/...`
+
+**Browser chrome:** `theme-color: #f58f86`
+
+### Tailwind Extension (required on every page)
+
+```js
+tailwind.config = {
+  theme: {
+    extend: {
+      colors: {
+        kkpink: '#f58f86',
+        kkpeach: '#f6dcc6',
+      },
+      borderWidth: {
+        '4': '4px',
+      },
+    },
+  },
+};
+```
+
+---
+
+## Color Palette
+
+| Token | HEX | CSS / Tailwind | Purpose |
+|---|---:|---|---|
+| Black | `#000000` | `--kk-black` | Text, borders, primary buttons |
+| White | `#FFFFFF` | `--kk-white` | Surfaces, inverse text |
+| Brand Pink | `#F58F86` | `--kk-pink`, `kkpink` | Focus, hover accents, theme-color |
+| Brand Peach | `#F6DCC6` | `--kk-peach`, `kkpeach` | Soft fills / gradients |
+| Muted | `#6B6B6B` | `--kk-muted` | Secondary copy in CSS primitives |
+| Page gray | `bg-gray-50` | — | Default page background behind white panels |
+
+Platform accents (Pinterest red, Instagram gradient, etc.) are **secondary** — use only for that platform’s Sync/brand action, not as the page system.
+
+---
+
+## Typography
+
+**Stack:** `ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial` (`--kk-font`)
+
+| Pattern | Classes | Use |
+|---|---|---|
+| Kicker | `inline-block bg-black text-white px-2 py-1 text-[10px] font-black uppercase tracking-[.25em]` | Page / section eyebrow |
+| Page title | `text-2xl sm:text-4xl font-black tracking-tight` | H1 |
+| Section title | `font-black text-lg sm:text-2xl uppercase tracking-tighter` | H2 |
+| Field / meta label | `text-[9px] sm:text-[10px] font-black uppercase tracking-[.14em] text-gray-500` | Form labels, KPI captions |
+| Body / subtitle | `text-xs sm:text-sm text-gray-500` | Supporting copy |
+| Primary CTA text | `font-black uppercase tracking-[.12em] text-[10px] sm:text-xs` | Buttons |
+
+Weight & case: headings and CTAs are **uppercase** + `font-black` (900). Wide tracking on kickers and labels.
+
+Storefront product titles may use **Archivo Black** as a display accent; admin pages do not require it.
+
+---
+
+## Signature Visual Language
+
+### Thick Black Borders
+
+Default interactive chrome: **`border-4 border-black`**.
+
+- Primary / secondary buttons, search inputs, filter selects, strategy cards, section shells
+- Secondary / quieter actions may use `border-2 border-black`
+- Do **not** default to `border border-gray-200` for primary UI
+
+### Radius
+
+- Prefer **square / sharp** for buttons and form controls (Amazon pattern)
+- Soft `rounded-2xl` is allowed on large page header panels only — content inside still uses thick black borders
+- Avoid `rounded-full` pills for status except small dots; status badges use bordered rectangles
+
+### Depth
+
+Prefer border + flat white over heavy drop shadows. Optional offset shadow on storefront CTAs only:
+
+`shadow-[6px_6px_0px_0px_rgba(0,0,0,0.1)]`
+
+---
+
+## Canonical Components (match Amazon)
+
+### Page header
+
+```html
+<header class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6 mb-4 sm:mb-6">
+  <div class="inline-block bg-black text-white px-2 py-1 text-[10px] font-black uppercase tracking-[.25em] mb-2">
+    <!-- Kicker e.g. Admin Panel / Shipping / Returns -->
+  </div>
+  <h1 class="text-2xl sm:text-4xl font-black tracking-tight">Page Title</h1>
+  <p class="text-xs sm:text-sm text-gray-500 mt-1 max-w-xl">One short supporting sentence.</p>
+  <!-- Action row: primary black + secondary white border-4 buttons -->
+</header>
+```
+
+### Buttons
+
+| Role | Classes |
+|---|---|
+| Primary | `border-4 border-black bg-black text-white ... font-black uppercase tracking-[.12em] min-h-[44px] hover:bg-gray-900` |
+| Secondary | `border-4 border-black bg-white text-black ... font-black uppercase tracking-[.12em] min-h-[44px] hover:bg-gray-50` |
+| Quiet | `border-2 border-black bg-white ... font-bold uppercase tracking-[.12em] min-h-[44px]` |
+| Danger | `border-4 border-red-600 text-red-600 bg-white hover:bg-red-600 hover:text-white` |
+
+Touch target: **min-height 44px** on interactive controls.
+
+### Form controls
+
+```html
+class="w-full border-4 border-black px-3 sm:px-4 py-2.5 sm:py-3 text-sm outline-none bg-white
+       focus-visible:outline focus-visible:outline-4 focus-visible:outline-kkpink focus-visible:outline-offset-2"
+```
+
+Labels use the field/meta label pattern above.
+
+### Status / KPI tiles
+
+White surface, thick black border (or strong left accent), uppercase micro-label, bold value. See Amazon KPI row and work-area tabs.
+
+### Empty / warning states
+
+- Empty: dashed or solid `border-4 border-black`, centered uppercase title + short subtitle
+- Warning: amber fill with **`border-4`** (not a soft 1px chip)
+
+---
+
+## CSS Variables
+
+From `css/theme/base.css`:
+
+```css
+:root {
+  --kk-black: #000;
+  --kk-white: #fff;
+  --kk-pink: #f58f86;
+  --kk-peach: #f6dcc6;
+  --kk-muted: #6b6b6b;
+  --kk-border-w: 4px;
+  --kk-border: var(--kk-border-w) solid var(--kk-black);
+  --kk-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial;
+  --kk-track-wide: 0.14em;
+}
+```
+
+### Primitives (`components.css`)
+
+| Class | Purpose |
+|---|---|
+| `.kk-page` | Page background |
+| `.kk-kicker` | Uppercase label |
+| `.kk-h1` | Large uppercase display heading |
+| `.kk-btn` | Black primary button, pink hover |
+| `.kk-chip` | Filter chip (4px border) |
+| `.kk-card` | 4px black border, white fill |
+| `.skeleton` | Loading pulse |
+
+Prefer these or the Amazon Tailwind equivalents — do not invent a third gray system.
+
+---
+
+## Layout Defaults
+
+| Context | Max width | Padding |
+|---|---|---|
+| Public info pages | `max-w-6xl` | `px-4` |
+| Admin tools (Amazon-scale) | `max-w-[88rem]` or `max-w-7xl` | `px-3 sm:px-6` |
+| Section spacing | — | `mb-4 sm:mb-6` between major blocks |
+
+---
+
+## Storefront Extensions (Home)
+
+Home keeps the shared system above, plus marketing-specific patterns. Source: `index.html`, `page_inserts/home/*`, `page_inserts/navbar.html`, `page_inserts/footer.html`.
+
+### Home section order
+
+1. Navbar → 2. Hero → 3. Catalog → 4. 99¢ deals → 5. Category strip → 6. Reviews → 7. Shop The Look → 8. Footer
+
+### Home-only accents
+
+| Accent | Use |
+|---|---|
+| Sale red | Sale prices |
+| Deal yellow (`bg-yellow-400`) | 99¢ Deals |
+| Reviews amber | Reviews header |
+| Pink SVG squiggle | Section titles (category strip, Shop The Look) |
+| Hot pink `#FF69B4` | Menu “Exclusive Offer” only |
+
+### Home patterns (summary)
+
+- **Navbar:** fixed; logo in `border-[4px] border-black` frame; MENU/CART uppercase
+- **Hero:** snap carousel; black kicker; bold uppercase headline
+- **Catalog chips:** active = black fill + `border-[3px]`; Explore CTA = black + pink hover + offset shadow
+- **Product cards:** square image well; uppercase titles; quick-add bar
+- **Footer:** `bg-black text-white`; white-bordered logo frame; muted link text
+
+Full home section recipes remain valid; when they conflict with Amazon chrome for **tools/forms**, prefer Amazon (thick borders, sharp controls).
+
+---
+
+## How to use
+
+1. **New or restyled page** → open Amazon Listings in the browser + this rule.
+2. Copy header / button / label / input patterns before inventing new ones.
+3. JS structure follows `.cursor/rules/js-file-structure.mdc` (500-line max, `js/pages/{page}/`).
+
+---
+
+## Accessibility
+
+- Focus-visible: pink outline (`outline-kkpink` / `#f58f86`)
+- Body: black on white / gray-50
+- Status: never color alone — use label text + border
+- Prefer `motion-reduce` on decorative motion
+
+---
+
+## Brand Summary
+
+**Black borders + heavy uppercase type + brand pink/peach** is the KARRY KRAZE system site-wide.  
+**Amazon Listings** is the living reference for how that system looks on a full working page. Home adds fashion/marketing flourishes on top of the same foundation.

@@ -1,4 +1,13 @@
 export default {
+  // Supabase Free pauses projects after ~7 days without database activity.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(
+      fetch("https://yxdzvzscufkvewecvagq.supabase.co/rest/v1/products?select=code&limit=1", {
+        headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${env.SUPABASE_ANON_KEY}` },
+      }).then((res) => console.log(`keep-alive ${res.status}`))
+    );
+  },
+
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname;

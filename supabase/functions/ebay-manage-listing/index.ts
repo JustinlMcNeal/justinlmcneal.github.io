@@ -40,6 +40,7 @@ async function ebayFetch(
     Authorization: `Bearer ${token}`,
     Accept: "application/json",
     "Accept-Language": "en-US",
+    "X-EBAY-C-MARKETPLACE-ID": "EBAY_US",
   };
 
   if (body) {
@@ -1451,7 +1452,7 @@ serve(async (req) => {
         if (isSalePriceLockedError(result.data)) {
           return structuredOfferFailure(
             "PRICE_LOCKED_BY_SALE",
-            "eBay is blocking offer updates on this listing because it is in an active markdown/sale (for example your 15% off). This is an eBay platform rule — category, policies, price, and Best Offer cannot be revised via updateOffer until that sale ends or this listing is removed from it. End/remove the sale in Seller Hub → Marketing → Discounts, then Save again here. (Promoted listings ads alone do not cause this; the markdown/sale does.)",
+            "eBay is blocking offer updates on this listing because it is in an active markdown/sale. Uncheck Sale event (buyer discount) in this Edit modal and Save to remove the listing from the sale, then Save your other edits again. You can also manage sales in Seller Hub → Marketing. (Promoted Listings ads alone do not cause this; the markdown/sale does.)",
             { offerId, sku, expectedSku: expectedLiveSku, listingId, liveListingId, upstreamStatus: result.status, upstream: result.data },
           );
         }
@@ -2026,6 +2027,53 @@ serve(async (req) => {
       );
       return new Response(
         JSON.stringify({ success: result.ok, status: result.status, data: result.data }),
+        { headers: corsHeaders }
+      );
+    }
+
+    // ── CREATE A NAMED FULFILLMENT POLICY (e.g. paid flat ship) ─
+    if (action === "create_fulfillment_policy") {
+      const name = String(body.name || "").trim();
+      const shippingCost = String(body.shippingCost ?? "").trim();
+      const freeShipping = body.freeShipping === true;
+      const handlingDays = Number(body.handlingDays ?? 3);
+      const serviceCode = String(body.shippingServiceCode || "USPSFirstClass").trim();
+      if (!name) throw new Error("name is required");
+      if (!freeShipping && (!shippingCost || Number(shippingCost) < 0)) {
+        throw new Error("shippingCost is required when freeShipping is false");
+      }
+      const costValue = freeShipping ? "0.00" : Number(shippingCost).toFixed(2);
+      const fulfillment = await ebayFetch(accessToken, "POST", `${ACCT_API}/fulfillment_policy`, {
+        name,
+        description: String(body.description || name).trim(),
+        marketplaceId: "EBAY_US",
+        categoryTypes: [{ name: "ALL_EXCLUDING_MOTORS_VEHICLES" }],
+        handlingTime: {
+          value: Number.isFinite(handlingDays) && handlingDays > 0 ? handlingDays : 3,
+          unit: "DAY",
+        },
+        shippingOptions: [{
+          optionType: "DOMESTIC",
+          costType: "FLAT_RATE",
+          shippingServices: [{
+            shippingServiceCode: serviceCode,
+            shippingCost: { value: costValue, currency: "USD" },
+            additionalShippingCost: { value: "0.00", currency: "USD" },
+            freeShipping,
+            sortOrder: 1,
+            buyerResponsibleForShipping: false,
+          }],
+        }],
+      });
+      return new Response(
+        JSON.stringify({
+          success: fulfillment.ok,
+          status: fulfillment.status,
+          data: fulfillment.data,
+          fulfillmentPolicyId: isRecord(fulfillment.data)
+            ? (fulfillment.data.fulfillmentPolicyId || null)
+            : null,
+        }),
         { headers: corsHeaders }
       );
     }
@@ -2709,6 +2757,566 @@ serve(async (req) => {
         JSON.stringify({ success: true, deleted: promotionId }),
         { headers: corsHeaders }
       );
+    }
+
+    // ── MARKDOWN / SALE EVENT (item_price_markdown) ───────
+    // Buyer % off with strikethrough — separate from Promoted Listings ads and volume discounts.
+
+    if (
+      action === "sync_listing_markdown" ||
+      action === "set_listing_markdown" ||
+      action === "remove_listing_markdown"
+    ) {
+      const listingId = String(body.listingId || "").trim();
+      const productCode = typeof body.productCode === "string" ? body.productCode.trim() : null;
+      if (!listingId) throw new Error("listingId is required");
+
+      type MarkdownHit = {
+        promotionId: string;
+        name: string;
+        percentOff: number | null;
+        endDate: string | null;
+        startDate: string | null;
+        status: string;
+        owned: boolean;
+        listingIds: string[];
+        raw: Record<string, unknown>;
+      };
+
+      const asRec = (v: unknown): Record<string, unknown> | null =>
+        v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
+
+      const normalizeMarkdownPct = (raw: unknown): number => {
+        const n = Number(raw);
+        if (!Number.isFinite(n)) return 10;
+        return Math.min(80, Math.max(1, Math.round(n * 10) / 10));
+      };
+
+      const listingIdsFromSale = (sale: Record<string, unknown>): string[] => {
+        const discounts = (sale.selectedInventoryDiscounts as unknown[]) || [];
+        const ids: string[] = [];
+        for (const d of discounts) {
+          const rec = asRec(d);
+          const crit = asRec(rec?.inventoryCriterion);
+          const list = (crit?.listingIds as unknown[]) || [];
+          for (const id of list) ids.push(String(id));
+        }
+        return ids;
+      };
+
+      const percentFromSale = (sale: Record<string, unknown>): number | null => {
+        const discounts = (sale.selectedInventoryDiscounts as unknown[]) || [];
+        const first = asRec(discounts[0]);
+        const benefit = asRec(first?.discountBenefit);
+        if (benefit?.percentageOffItem != null) return normalizeMarkdownPct(benefit.percentageOffItem);
+        return null;
+      };
+
+      const encodePromoId = (id: string) => encodeURIComponent(id);
+
+      async function fetchMarkdownDetail(promotionId: string): Promise<Record<string, unknown> | null> {
+        const r = await ebayFetch(
+          accessToken,
+          "GET",
+          `${MKTG_API}/item_price_markdown/${encodePromoId(promotionId)}`,
+        );
+        if (!r.ok) return null;
+        return asRec(r.data);
+      }
+
+      async function listMarkdownSummaries(): Promise<Array<{ promotionId: string; name: string; status: string }>> {
+        const out: Array<{ promotionId: string; name: string; status: string }> = [];
+        for (const status of ["RUNNING", "SCHEDULED"]) {
+          const r = await ebayFetch(
+            accessToken,
+            "GET",
+            `${MKTG_API}/promotion?marketplace_id=EBAY_US&promotion_status=${status}&limit=50`,
+          );
+          if (!r.ok) continue;
+          const promos = (asRec(r.data)?.promotions as unknown[]) || [];
+          for (const p of promos) {
+            const rec = asRec(p);
+            if (!rec) continue;
+            const type = String(rec.promotionType || "");
+            if (type && type !== "MARKDOWN_SALE") continue;
+            // Prefer href containing item_price_markdown, or type MARKDOWN_SALE
+            const href = String(rec.promotionHref || rec.href || "");
+            if (type !== "MARKDOWN_SALE" && !href.includes("item_price_markdown")) continue;
+            const promotionId = String(rec.promotionId || "");
+            if (!promotionId) continue;
+            out.push({
+              promotionId,
+              name: String(rec.name || rec.promotionName || promotionId),
+              status: String(rec.promotionStatus || status),
+            });
+          }
+        }
+        return out;
+      }
+
+      async function findMarkdownsForListing(ownedId: string | null): Promise<MarkdownHit[]> {
+        const summaries = await listMarkdownSummaries();
+        const hits: MarkdownHit[] = [];
+        for (const s of summaries) {
+          const detail = await fetchMarkdownDetail(s.promotionId);
+          if (!detail) continue;
+          const ids = listingIdsFromSale(detail);
+          if (!ids.includes(listingId)) continue;
+          hits.push({
+            promotionId: s.promotionId,
+            name: String(detail.name || s.name),
+            percentOff: percentFromSale(detail),
+            endDate: detail.endDate != null ? String(detail.endDate) : null,
+            startDate: detail.startDate != null ? String(detail.startDate) : null,
+            status: String(detail.promotionStatus || s.status),
+            owned: !!ownedId && s.promotionId === ownedId,
+            listingIds: ids,
+            raw: detail,
+          });
+        }
+        return hits;
+      }
+
+      async function persistOwnedMarkdown(
+        code: string | null,
+        promotionId: string | null,
+        percentOff: number | null,
+        endDate: string | null,
+      ) {
+        if (!code) return;
+        await supabase.from("products").update({
+          ebay_markdown_promo_id: promotionId,
+          ebay_markdown_pct: percentOff,
+          ebay_markdown_ends_at: endDate,
+          updated_at: new Date().toISOString(),
+        }).eq("code", code);
+      }
+
+      async function clearOwnedMarkdown(code: string | null) {
+        if (!code) return;
+        await persistOwnedMarkdown(code, null, null, null);
+      }
+
+      async function resolveListingImageUrl(): Promise<string> {
+        // Prefer inventory item images for this listing's product SKU
+        if (productCode) {
+          const inv = await ebayFetch(
+            accessToken,
+            "GET",
+            `${INV_API}/inventory_item/${encodeURIComponent(productCode)}`,
+          );
+          const product = asRec(asRec(inv.data)?.product);
+          const urls = (product?.imageUrls as unknown[]) || [];
+          if (urls[0]) return String(urls[0]);
+        }
+        // Fallback: reuse image from any existing RUNNING markdown
+        const summaries = await listMarkdownSummaries();
+        for (const s of summaries) {
+          const detail = await fetchMarkdownDetail(s.promotionId);
+          const img = detail?.promotionImageUrl;
+          if (img) return String(img);
+        }
+        throw new Error("A promotion image is required to create a sale event, but none was found on the listing");
+      }
+
+      function buildSalePutBody(
+        sale: Record<string, unknown>,
+        listingIds: string[],
+        percentOff: number,
+        endDateIso: string,
+        promotionStatus?: string,
+      ): Record<string, unknown> {
+        const status = promotionStatus || String(sale.promotionStatus || "RUNNING");
+        const firstDiscount = asRec((sale.selectedInventoryDiscounts as unknown[])?.[0]) || {};
+        const benefit = asRec(firstDiscount.discountBenefit) || {};
+        return {
+          name: sale.name || `Markdown — ${productCode || listingId}`,
+          description: sale.description || `Sale ends ${endDateIso.slice(0, 10)}`,
+          startDate: sale.startDate,
+          endDate: endDateIso,
+          marketplaceId: "EBAY_US",
+          // DRAFT/SCHEDULED stay SCHEDULED; RUNNING updates must send RUNNING (eBay 38240 if empty).
+          promotionStatus: status === "SCHEDULED" || status === "DRAFT" ? "SCHEDULED" : "RUNNING",
+          promotionImageUrl: sale.promotionImageUrl,
+          blockPriceIncreaseInItemRevision: sale.blockPriceIncreaseInItemRevision ?? true,
+          applyFreeShipping: sale.applyFreeShipping ?? false,
+          autoSelectFutureInventory: false,
+          selectedInventoryDiscounts: [{
+            ...(firstDiscount.discountId != null ? { discountId: firstDiscount.discountId } : {}),
+            discountBenefit: {
+              percentageOffItem: String(
+                percentOff ?? benefit.percentageOffItem ?? 10,
+              ),
+            },
+            ruleOrder: firstDiscount.ruleOrder ?? 0,
+            inventoryCriterion: {
+              inventoryCriterionType: "INVENTORY_BY_VALUE",
+              listingIds,
+            },
+          }],
+        };
+      }
+
+      function earliestMarkdownEndIso(startDate: string | null): string {
+        const startMs = startDate ? new Date(startDate).getTime() : Date.now();
+        const minFromStart = (Number.isFinite(startMs) ? startMs : Date.now()) + 24 * 3600_000 + 60_000;
+        const minFromNow = Date.now() + 2 * 60_000;
+        return new Date(Math.max(minFromStart, minFromNow)).toISOString();
+      }
+
+      async function deleteMarkdownPromo(promotionId: string): Promise<boolean> {
+        const del = await ebayFetch(
+          accessToken,
+          "DELETE",
+          `${MKTG_API}/item_price_markdown/${encodePromoId(promotionId)}`,
+        );
+        if (del.ok || del.status === 204 || del.status === 404) return true;
+        return false;
+      }
+
+      async function endMarkdownEarly(hit: MarkdownHit): Promise<{ endsAt: string }> {
+        const endsAt = earliestMarkdownEndIso(hit.startDate);
+        const bodyPut = buildSalePutBody(
+          hit.raw,
+          hit.listingIds.length ? hit.listingIds : [listingId],
+          hit.percentOff ?? 10,
+          endsAt,
+          "RUNNING",
+        );
+        const put = await ebayFetch(
+          accessToken,
+          "PUT",
+          `${MKTG_API}/item_price_markdown/${encodePromoId(hit.promotionId)}`,
+          bodyPut,
+        );
+        if (!put.ok && put.status !== 204) {
+          throw new Error(`End markdown early failed (${put.status}): ${JSON.stringify(put.data)}`);
+        }
+        // Best-effort delete if eBay already flipped to ENDED
+        await deleteMarkdownPromo(hit.promotionId);
+        return { endsAt };
+      }
+
+      async function removeListingFromSale(hit: MarkdownHit): Promise<{ endedEarly?: string }> {
+        const status = String(hit.status || hit.raw.promotionStatus || "").toUpperCase();
+        const nextIds = hit.listingIds.filter((id) => id !== listingId);
+
+        // SCHEDULED/DRAFT: delete whole promo when this listing is the only one; else rewrite inventory.
+        if (status === "SCHEDULED" || status === "DRAFT") {
+          if (nextIds.length === 0) {
+            const ok = await deleteMarkdownPromo(hit.promotionId);
+            if (!ok) {
+              throw new Error(`Delete markdown failed for ${hit.promotionId}`);
+            }
+            return {};
+          }
+          const bodyPut = buildSalePutBody(
+            hit.raw,
+            nextIds,
+            hit.percentOff ?? 10,
+            hit.endDate || new Date(Date.now() + 30 * 86400000).toISOString(),
+            "SCHEDULED",
+          );
+          const put = await ebayFetch(
+            accessToken,
+            "PUT",
+            `${MKTG_API}/item_price_markdown/${encodePromoId(hit.promotionId)}`,
+            bodyPut,
+          );
+          if (!put.ok && put.status !== 204) {
+            throw new Error(`Remove listing from scheduled markdown failed (${put.status}): ${JSON.stringify(put.data)}`);
+          }
+          const verify = await fetchMarkdownDetail(hit.promotionId);
+          const still = verify ? listingIdsFromSale(verify).includes(listingId) : false;
+          if (still) {
+            // Fallback: delete entire scheduled promo if inventory rewrite ignored
+            if (hit.owned || hit.listingIds.length <= 1) {
+              await deleteMarkdownPromo(hit.promotionId);
+              return {};
+            }
+            throw new Error(
+              `eBay did not remove listing ${listingId} from scheduled sale "${hit.name}".`,
+            );
+          }
+          return {};
+        }
+
+        // RUNNING: eBay often ignores inventory removals on INVENTORY_BY_VALUE markdowns.
+        // KK-owned (or last listing): end the promo as early as eBay allows (~24h after start), then delete when ended.
+        if (hit.owned || nextIds.length === 0) {
+          const { endsAt } = await endMarkdownEarly(hit);
+          return { endedEarly: endsAt };
+        }
+
+        const bodyPut = buildSalePutBody(
+          hit.raw,
+          nextIds,
+          hit.percentOff ?? 10,
+          hit.endDate || new Date(Date.now() + 30 * 86400000).toISOString(),
+          "RUNNING",
+        );
+        const put = await ebayFetch(
+          accessToken,
+          "PUT",
+          `${MKTG_API}/item_price_markdown/${encodePromoId(hit.promotionId)}`,
+          bodyPut,
+        );
+        if (!put.ok && put.status !== 204) {
+          throw new Error(`Remove listing from markdown failed (${put.status}): ${JSON.stringify(put.data)}`);
+        }
+        await delay(1500);
+        const verify = await fetchMarkdownDetail(hit.promotionId);
+        const still = verify ? listingIdsFromSale(verify).includes(listingId) : false;
+        if (still) {
+          throw new Error(
+            `eBay did not remove this listing from the shared store sale "${hit.name}". ` +
+              `Open Seller Hub → Marketing, remove the listing from that sale, then Save again.`,
+          );
+        }
+        return {};
+      }
+
+      // Load owned id from DB when productCode provided
+      let ownedPromoId: string | null = null;
+      if (productCode) {
+        const { data: row } = await supabase
+          .from("products")
+          .select("ebay_markdown_promo_id")
+          .eq("code", productCode)
+          .maybeSingle();
+        ownedPromoId = (row as { ebay_markdown_promo_id?: string } | null)?.ebay_markdown_promo_id || null;
+      }
+
+      if (action === "sync_listing_markdown") {
+        const hits = await findMarkdownsForListing(ownedPromoId);
+        const preferred = hits.find((h) => h.owned) || hits[0] || null;
+        if (productCode) {
+          if (preferred?.owned) {
+            await persistOwnedMarkdown(
+              productCode,
+              preferred.promotionId,
+              preferred.percentOff,
+              preferred.endDate,
+            );
+          } else if (ownedPromoId && !hits.some((h) => h.promotionId === ownedPromoId)) {
+            await clearOwnedMarkdown(productCode);
+          } else if (preferred && !preferred.owned) {
+            // Shared sale — keep owned id null; cache pct/end for UI display only
+            await supabase.from("products").update({
+              ebay_markdown_pct: preferred.percentOff,
+              ebay_markdown_ends_at: preferred.endDate,
+              updated_at: new Date().toISOString(),
+            }).eq("code", productCode);
+          } else if (!preferred) {
+            await clearOwnedMarkdown(productCode);
+          }
+        }
+        return new Response(
+          JSON.stringify({
+            success: true,
+            inSale: !!preferred,
+            promotionId: preferred?.promotionId || null,
+            name: preferred?.name || null,
+            percentOff: preferred?.percentOff ?? null,
+            endDate: preferred?.endDate || null,
+            status: preferred?.status || null,
+            owned: preferred?.owned ?? false,
+            shared: preferred ? !preferred.owned : false,
+            listingId,
+          }),
+          { headers: corsHeaders },
+        );
+      }
+
+      if (action === "set_listing_markdown") {
+        const percentOff = normalizeMarkdownPct(body.percentOff ?? body.bidPercentage ?? 10);
+        let endDateIso: string;
+        if (typeof body.endDate === "string" && body.endDate.trim()) {
+          const d = new Date(body.endDate);
+          if (Number.isNaN(d.getTime())) throw new Error("Invalid endDate");
+          endDateIso = d.toISOString();
+        } else {
+          const d = new Date();
+          d.setDate(d.getDate() + 30);
+          endDateIso = d.toISOString();
+        }
+        if (new Date(endDateIso).getTime() <= Date.now()) {
+          throw new Error("endDate must be in the future");
+        }
+
+        // Leave any prior shared sale first so KK owns the discount (may fail on some RUNNING store sales)
+        const existingHits = await findMarkdownsForListing(ownedPromoId);
+        for (const hit of existingHits) {
+          if (!hit.owned) {
+            try {
+              await removeListingFromSale(hit);
+            } catch (sharedErr) {
+              throw new Error(
+                `Cannot start a KK sale while this listing is still in shared sale "${hit.name}": ` +
+                  `${sharedErr instanceof Error ? sharedErr.message : String(sharedErr)}`,
+              );
+            }
+          }
+        }
+
+        let promotionId = ownedPromoId;
+        if (promotionId) {
+          const detail = await fetchMarkdownDetail(promotionId);
+          if (detail) {
+            const status = String(detail.promotionStatus || "");
+            const currentPct = percentFromSale(detail);
+            // RUNNING markdowns cannot change % off — end early and create a new promo below.
+            if (status === "RUNNING" && currentPct != null && currentPct !== percentOff) {
+              await endMarkdownEarly({
+                promotionId,
+                name: String(detail.name || promotionId),
+                percentOff: currentPct,
+                endDate: detail.endDate != null ? String(detail.endDate) : null,
+                startDate: detail.startDate != null ? String(detail.startDate) : null,
+                status,
+                owned: true,
+                listingIds: listingIdsFromSale(detail),
+                raw: detail,
+              });
+              promotionId = null;
+            } else if (status === "RUNNING" || status === "SCHEDULED" || status === "PAUSED") {
+              const ids = listingIdsFromSale(detail);
+              if (!ids.includes(listingId)) ids.push(listingId);
+              const putBody = buildSalePutBody(detail, ids, percentOff, endDateIso);
+              if (status === "SCHEDULED" || status === "DRAFT") putBody.promotionStatus = "SCHEDULED";
+              const put = await ebayFetch(
+                accessToken,
+                "PUT",
+                `${MKTG_API}/item_price_markdown/${encodePromoId(promotionId)}`,
+                putBody,
+              );
+              if (!put.ok && put.status !== 204) {
+                throw new Error(`Update markdown failed (${put.status}): ${JSON.stringify(put.data)}`);
+              }
+              await persistOwnedMarkdown(productCode, promotionId, percentOff, endDateIso);
+              return new Response(
+                JSON.stringify({
+                  success: true,
+                  created: false,
+                  updated: true,
+                  promotionId,
+                  percentOff,
+                  endDate: endDateIso,
+                  listingId,
+                }),
+                { headers: corsHeaders },
+              );
+            } else {
+              promotionId = null; // ended/stale — create new
+            }
+          } else {
+            promotionId = null;
+          }
+        }
+
+        const imageUrl = await resolveListingImageUrl();
+        // New markdowns must be DRAFT or SCHEDULED (not RUNNING). Use a near-future
+        // start so the promo stays SCHEDULED briefly — inventory remove + DELETE work
+        // reliably before it flips to RUNNING (RUNNING inventory removals are often no-ops).
+        const startDate = new Date(Date.now() + 45_000).toISOString();
+        // eBay requires endDate at least ~24h after startDate for markdowns
+        const minEndMs = new Date(startDate).getTime() + 24 * 3600_000 + 60_000;
+        if (new Date(endDateIso).getTime() < minEndMs) {
+          endDateIso = new Date(minEndMs).toISOString();
+        }
+        const createBody = {
+          name: `Markdown — ${productCode || listingId}`,
+          description: `${percentOff}% off ends ${endDateIso.slice(0, 10)}`,
+          startDate,
+          endDate: endDateIso,
+          marketplaceId: "EBAY_US",
+          promotionStatus: "SCHEDULED",
+          promotionImageUrl: imageUrl,
+          blockPriceIncreaseInItemRevision: true,
+          applyFreeShipping: false,
+          autoSelectFutureInventory: false,
+          selectedInventoryDiscounts: [{
+            discountBenefit: { percentageOffItem: String(percentOff) },
+            inventoryCriterion: {
+              inventoryCriterionType: "INVENTORY_BY_VALUE",
+              listingIds: [listingId],
+            },
+          }],
+        };
+
+        let created = await ebayFetch(accessToken, "POST", `${MKTG_API}/item_price_markdown`, createBody);
+        if (!created.ok) {
+          for (const waitMs of [1500, 3000]) {
+            await delay(waitMs);
+            created = await ebayFetch(accessToken, "POST", `${MKTG_API}/item_price_markdown`, createBody);
+            if (created.ok) break;
+          }
+        }
+        if (!created.ok) {
+          throw new Error(`Create markdown failed (${created.status}): ${JSON.stringify(created.data)}`);
+        }
+
+        const loc = created.headers.get("Location") || created.headers.get("location") || "";
+        const fromBody = asRec(created.data)?.promotionId;
+        promotionId = fromBody != null
+          ? String(fromBody)
+          : (loc.split("/").filter(Boolean).pop() || null);
+        if (!promotionId) {
+          // Recover by re-syncing
+          const hits = await findMarkdownsForListing(null);
+          const ours = hits.find((h) => h.listingIds.includes(listingId) && h.name.includes(productCode || listingId));
+          promotionId = ours?.promotionId || hits.find((h) => h.listingIds.length === 1)?.promotionId || null;
+        }
+        if (!promotionId) throw new Error("Create markdown succeeded but no promotionId returned");
+
+        await persistOwnedMarkdown(productCode, promotionId, percentOff, endDateIso);
+        return new Response(
+          JSON.stringify({
+            success: true,
+            created: true,
+            updated: false,
+            promotionId,
+            percentOff,
+            endDate: endDateIso,
+            listingId,
+          }),
+          { headers: corsHeaders },
+        );
+      }
+
+      if (action === "remove_listing_markdown") {
+        const hits = await findMarkdownsForListing(ownedPromoId);
+        const removedFrom: Array<{
+          promotionId: string;
+          name: string;
+          owned: boolean;
+          endedEarly?: string;
+        }> = [];
+        for (const hit of hits) {
+          const result = await removeListingFromSale(hit);
+          removedFrom.push({
+            promotionId: hit.promotionId,
+            name: hit.name,
+            owned: hit.owned,
+            ...(result.endedEarly ? { endedEarly: result.endedEarly } : {}),
+          });
+        }
+        await clearOwnedMarkdown(productCode);
+        const endedEarly = removedFrom.find((r) => r.endedEarly)?.endedEarly || null;
+        return new Response(
+          JSON.stringify({
+            success: true,
+            removed: hits.length > 0,
+            removedFrom,
+            endedEarly,
+            note: endedEarly
+              ? `Live sale cannot be deleted until it ends; eBay earliest end is ${endedEarly}. Strikethrough may remain until then.`
+              : null,
+            listingId,
+          }),
+          { headers: corsHeaders },
+        );
+      }
     }
 
     throw new Error(`Unknown action: ${action}`);

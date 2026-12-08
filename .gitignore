@@ -9,3 +9,9 @@ test/
 # Product media is uploaded to Supabase Storage buckets, not versioned here.
 imgs/products/**
 imgs/stl/**
+
+# Local scratch / one-off dumps (do not commit)
+scripts/supabase/tmp-*
+tmp/
+tmp-webp-quality-test/
+test-results/

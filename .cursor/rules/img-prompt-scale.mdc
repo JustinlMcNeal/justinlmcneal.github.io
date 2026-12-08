@@ -1,0 +1,20 @@
+---
+description: Scale/size reference product image prompt with minimal KK text
+alwaysApply: false
+---
+
+# Image Prompt: Scale
+
+Use this prompt when generating a size/scale secondary marketplace image.
+
+Create a secondary e-commerce product image using the provided reference photo. First, identify what the product actually is from the reference (for example: hat, bag, keychain, plush toy, belt, pin, or apparel). Show that same product in a clear size-and-scale context using a comparison that fits its real category and approximate size — such as a hand, ruler, smartphone, mannequin head, shoulder/torso, table surface, or another everyday object only when it makes sense for this item. Do not recategorize the product or style it as a different type of item.
+
+Keep the product as the main focus. The comparison object exists only to help buyers judge approximate size. Preserve the real shape, colors, materials, proportions, and visible details exactly as shown in the reference image.
+
+Use a clean, bright, professional setting with soft, even lighting and minimal shadow. The background should be simple and uncluttered — white, soft peach (#F6DCC6), blush, or light neutral, in line with KARRY KRAZE storefront styling.
+
+Add minimal marketing text using KARRY KRAZE brand direction: heavy uppercase sans-serif, wide letter-spacing, black-and-white contrast, and optional 4px black-bordered label frames with subtle brand pink (#F58F86) accents. Use a short headline that describes size or fit for this product type, such as "COMPACT SIZE" or "TRUE-TO-LIFE SCALE", and a smaller supporting line stating the comparison plainly, such as "Shown next to a hand for size reference". Keep text simple, balanced, and mobile-readable. Do not use copy written for a different product category.
+
+The final result should feel like a polished secondary marketplace listing image that clearly communicates scale and real-world size.
+
+Do not add excessive decoration, unrelated props, logos, badges, or clutter. Do not add the Karry Kraze logo unless it appears in the reference image. Do not alter the product design, color, proportions, or included parts. Do not turn the item into a keychain, charm, or small bag accessory unless it already is one in the reference image. Use a square 1:1 composition.

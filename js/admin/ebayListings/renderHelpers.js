@@ -59,6 +59,15 @@ export function wsChips(p, health = null) {
   if (p.ebay_volume_promo_id) {
     chips.push(`<span class="ws-chip ws-chip-promo" title="Has volume promotion">PROMO</span>`);
   }
+  if (p.ebay_markdown_pct != null && Number(p.ebay_markdown_pct) > 0) {
+    const pct = Number(p.ebay_markdown_pct);
+    const ends = p.ebay_markdown_ends_at
+      ? ` until ${new Date(p.ebay_markdown_ends_at).toLocaleDateString()}`
+      : "";
+    chips.push(
+      `<span class="ws-chip ws-chip-promo" title="Sale event: ${pct}% off${ends}">SALE ${pct}%</span>`,
+    );
+  }
   // Underpriced vs internal avg sold (only for active/draft, ≥2 obs)
   const priceStatus = p.ebay_status || "not_listed";
   if (["active", "draft"].includes(priceStatus)) {
@@ -103,13 +112,17 @@ export function epCls(marginPct) {
  */
 export function rowEstProfitHtml(p, adRatePct) {
   if (!p.ebay_price_cents) return '<span class="ep-badge ep-na">—</span>';
+  const liveRate = p.ebay_ad_rate_pct != null ? Number(p.ebay_ad_rate_pct) : null;
+  const effectiveAdRate = liveRate != null && liveRate > 0 ? liveRate : adRatePct;
+  const adRateSource = liveRate != null && liveRate > 0 ? "live" : "assumed";
   const est = buildEstimate({
     priceCents:   p.ebay_price_cents,
     kkPriceCents: p.price     ? Math.round(Number(p.price) * 100) : null,
     unitCostUsd:  p.unit_cost != null ? Number(p.unit_cost) : null,
     weightG:      p.weight_g  ?? null,
     labelWeightG: p.weight_g  ?? null,
-    adRatePct,
+    adRatePct:    effectiveAdRate,
+    adRateSource,
   });
   if (est.netProfitCents !== null) {
     const sign    = est.netProfitCents >= 0 ? "+" : "";
@@ -117,7 +130,10 @@ export function rowEstProfitHtml(p, adRatePct) {
     const value   = `${sign}$${(Math.abs(est.netProfitCents) / 100).toFixed(2)}`;
     const pctTxt  = est.marginPct !== null ? `${est.marginPct}%` : "";
     const partial = est.complete ? "" : "*";
-    const tipBase = `Est. net profit${adRatePct > 0 ? ` (incl. ${adRatePct}% promo ad rate)` : ""}`;
+    const rateTip = effectiveAdRate > 0
+      ? ` (incl. ${effectiveAdRate}% ${adRateSource === "live" ? "live" : "assumed"} promo ad rate)`
+      : "";
+    const tipBase = `Est. net profit${rateTip}`;
     const tip     = est.complete ? tipBase : `${tipBase} — *partial (label unknown)`;
     return `<span class="ep-badge ep-${cls}" title="${esc(tip)}">~${value}${partial}${pctTxt ? `<br><span class="ep-pct">${pctTxt}</span>` : ""}</span>`;
   }

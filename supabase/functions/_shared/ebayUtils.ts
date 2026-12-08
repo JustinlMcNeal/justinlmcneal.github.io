@@ -42,30 +42,43 @@ export async function getAccessToken(supabase: SupabaseClient): Promise<string> 
   const clientSecret = Deno.env.get("EBAY_CLIENT_SECRET") || "";
   const basicAuth = btoa(`${clientId}:${clientSecret}`);
 
-  const scopes = [
+  const baseScopes = [
     "https://api.ebay.com/oauth/api_scope",
     "https://api.ebay.com/oauth/api_scope/sell.fulfillment",
     "https://api.ebay.com/oauth/api_scope/sell.inventory",
     "https://api.ebay.com/oauth/api_scope/sell.finances",
     "https://api.ebay.com/oauth/api_scope/sell.account",
     "https://api.ebay.com/oauth/api_scope/sell.account.readonly",
-  ].join(" ");
+  ];
+  const marketingScope = "https://api.ebay.com/oauth/api_scope/sell.marketing";
 
-  const resp = await fetch(`${EBAY_API}/identity/v1/oauth2/token`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Authorization: `Basic ${basicAuth}`,
-    },
-    body: new URLSearchParams({
-      grant_type: "refresh_token",
-      refresh_token: tokenRow.refresh_token,
-      scope: scopes,
-    }),
-  });
+  async function refreshWithScopes(scopes: string[]): Promise<Record<string, unknown>> {
+    const resp = await fetch(`${EBAY_API}/identity/v1/oauth2/token`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Authorization: `Basic ${basicAuth}`,
+      },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: tokenRow.refresh_token,
+        scope: scopes.join(" "),
+      }),
+    });
+    const data = await resp.json();
+    return { ok: resp.ok, ...data };
+  }
 
-  const data = await resp.json();
-  if (!resp.ok || data.error) {
+  // Prefer marketing scope when the app/user granted it; fall back so core listing ops keep working.
+  let data = await refreshWithScopes([...baseScopes, marketingScope]);
+  if (!data.ok || data.error) {
+    const desc = String(data.error_description || data.error || "");
+    if (/scope/i.test(desc)) {
+      console.warn("[ebay-shared] Refresh with sell.marketing failed; retrying without it:", desc);
+      data = await refreshWithScopes(baseScopes);
+    }
+  }
+  if (!data.ok || data.error) {
     throw new Error(`Token refresh failed: ${data.error_description || data.error}`);
   }
 

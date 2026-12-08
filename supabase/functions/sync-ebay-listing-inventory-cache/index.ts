@@ -89,9 +89,10 @@ Deno.serve(async (req) => {
   try {
     let query = serviceClient
       .from("products")
-      .select("id, code, ebay_sku, ebay_listing_id, ebay_offer_id, ebay_status, ebay_item_group_key")
+      .select("id, code, ebay_sku, ebay_listing_id, ebay_offer_id, ebay_status, ebay_item_group_key, ebay_do_not_list")
       .or("ebay_listing_id.not.is.null,ebay_offer_id.not.is.null")
       .not("ebay_status", "eq", "not_listed")
+      .eq("ebay_do_not_list", false)
       .limit(limit);
 
     if (productIds.length) query = query.in("id", productIds);

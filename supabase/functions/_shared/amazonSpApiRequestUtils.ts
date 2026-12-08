@@ -33,7 +33,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 async function buildSignedHeaders(
-  method: "GET" | "POST" | "PUT" | "PATCH",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   url: string,
   accessToken: string,
   aws: AmazonCredentials["aws"],
@@ -68,6 +68,47 @@ export async function spApiGet(
   const signed = Boolean(aws);
   const headers = await buildSignedHeaders("GET", url, accessToken, aws);
   const resp = await fetch(url, { method: "GET", headers });
+
+  let data: Record<string, unknown> = {};
+  try {
+    data = await resp.json() as Record<string, unknown>;
+  } catch {
+    if (!resp.ok) {
+      return {
+        ok: false,
+        error: "sp_api_request_failed",
+        httpStatus: resp.status,
+        hint: spApiHintForHttpStatus(resp.status, signed),
+      };
+    }
+    return { ok: true, data: {}, httpStatus: resp.status };
+  }
+
+  if (!resp.ok) {
+    return {
+      ok: false,
+      error: extractSpApiErrorMessage(data),
+      httpStatus: resp.status,
+      hint: spApiHintForHttpStatus(resp.status, signed),
+      data,
+    };
+  }
+
+  return { ok: true, data, httpStatus: resp.status };
+}
+
+export async function spApiDelete(
+  url: string,
+  accessToken: string,
+  aws?: AmazonCredentials["aws"],
+): Promise<SpApiResult> {
+  const signed = Boolean(aws);
+  const headers = await buildSignedHeaders("DELETE", url, accessToken, aws);
+  const resp = await fetch(url, { method: "DELETE", headers });
+
+  if (resp.status === 204) {
+    return { ok: true, data: {}, httpStatus: resp.status };
+  }
 
   let data: Record<string, unknown> = {};
   try {

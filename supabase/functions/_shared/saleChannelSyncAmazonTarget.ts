@@ -7,9 +7,13 @@ import {
   loadAmazonSyncCandidates,
   logInventorySyncResult,
   processPerListingQuantityPatches,
+  type AmazonSyncCandidate,
   type InventorySyncRunContext,
 } from "./inventoryAmazonSyncUtils.ts";
-import { readSyncEnvConfig } from "./amazonSyncAccountUtils.ts";
+import {
+  hasActiveAmazonSellerConnection,
+  readSyncEnvConfig,
+} from "./amazonSyncAccountUtils.ts";
 import type { SaleChannelTargetResult } from "./saleChannelSyncTypes.ts";
 
 export type SaleAmazonTargetInput = {
@@ -23,6 +27,42 @@ export type SaleAmazonTargetInput = {
   syncContext: InventorySyncRunContext;
   orchestrationId: string;
 };
+
+/** Actions that may receive a sale-triggered qty align (including OOS zero). */
+const SALE_AMAZON_QTY_ACTIONS = new Set(["update_qty", "inactive_can_update"]);
+
+async function loadAmazonSaleQtyCandidate(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  variantId: string,
+): Promise<{ row: AmazonSyncCandidate | null; action: string | null; isAfn: boolean }> {
+  const { data: row } = await supabase
+    .from("v_inventory_channel_sync_candidates")
+    .select(
+      [
+        "variant_id",
+        "product_id",
+        "amazon_listing_id",
+        "amazon_seller_sku",
+        "amazon_current_qty",
+        "available_qty",
+        "available_qty_nonneg",
+        "internal_sku",
+        "product_label",
+        "amazon_sync_action",
+        "amazon_is_afn",
+      ].join(","),
+    )
+    .eq("variant_id", variantId)
+    .maybeSingle();
+
+  if (!row) return { row: null, action: null, isAfn: false };
+  return {
+    row: row as AmazonSyncCandidate,
+    action: typeof row.amazon_sync_action === "string" ? row.amazon_sync_action : null,
+    isAfn: row.amazon_is_afn === true,
+  };
+}
 
 export async function runSaleAmazonTarget(
   input: SaleAmazonTargetInput,
@@ -40,15 +80,21 @@ export async function runSaleAmazonTarget(
     };
   }
 
+  const connected = await hasActiveAmazonSellerConnection(input.supabase);
+  if (!connected) {
+    return {
+      channel: "amazon",
+      path,
+      status: "skipped",
+      message: "Amazon SP-API paused (seller disconnected) — skip sale sync push.",
+      warnings: ["sale_sync_amazon_auth_paused"],
+    };
+  }
+
   const effectivePreview = input.preview || !input.liveEnabled;
+  const loaded = await loadAmazonSaleQtyCandidate(input.supabase, input.variantId);
 
-  const { data: row } = await input.supabase
-    .from("v_inventory_channel_sync_candidates")
-    .select("variant_id, product_id, amazon_is_afn, amazon_sync_action")
-    .eq("variant_id", input.variantId)
-    .maybeSingle();
-
-  if (row?.amazon_is_afn) {
+  if (loaded.isAfn) {
     return {
       channel: "amazon",
       path,
@@ -57,27 +103,38 @@ export async function runSaleAmazonTarget(
     };
   }
 
-  if (row && row.amazon_sync_action && row.amazon_sync_action !== "update_qty") {
+  if (loaded.action && !SALE_AMAZON_QTY_ACTIONS.has(loaded.action)) {
     return {
       channel: "amazon",
       path,
       status: "manual",
-      message: `Amazon sync action ${row.amazon_sync_action} — manual review required.`,
+      message: `Amazon sync action ${loaded.action} — manual review required.`,
       warnings: ["sale_sync_mapping_manual"],
     };
   }
 
-  const candidates = await loadAmazonSyncCandidates(input.supabase, {
-    variantIds: [input.variantId],
-    limit: 1,
-  });
+  let candidates: AmazonSyncCandidate[] = [];
+  if (loaded.action === "update_qty") {
+    candidates = await loadAmazonSyncCandidates(input.supabase, {
+      variantIds: [input.variantId],
+      limit: 1,
+    });
+  } else if (
+    loaded.action === "inactive_can_update" &&
+    loaded.row?.amazon_listing_id &&
+    String(loaded.row.amazon_seller_sku || "").trim()
+  ) {
+    // Inactive listings still expose FBM qty — align to available (incl. 0) without offer-restore.
+    candidates = [loaded.row];
+    warnings.push("sale_sync_inactive_qty_align");
+  }
 
   if (!candidates.length) {
     return {
       channel: "amazon",
       path,
       status: "manual",
-      message: "No Amazon FBM update_qty candidate for variant.",
+      message: "No Amazon FBM qty candidate for variant.",
       warnings: ["sale_sync_mapping_manual"],
     };
   }
@@ -93,7 +150,9 @@ export async function runSaleAmazonTarget(
     channel: "amazon",
     mode: effectivePreview ? "dry_run" : "push",
     candidateCount: patchItems.length,
-    notes: "Sale-triggered Amazon FBM qty push (061B)",
+    notes: loaded.action === "inactive_can_update"
+      ? "Sale-triggered Amazon inactive FBM qty align (061B)"
+      : "Sale-triggered Amazon FBM qty push (061B)",
     triggerSource: input.syncContext.triggerSource ?? "sale",
     triggerReferenceType: input.syncContext.triggerReferenceType ?? "order_line",
     triggerReferenceId: input.syncContext.triggerReferenceId ?? null,
@@ -115,7 +174,9 @@ export async function runSaleAmazonTarget(
       status: "dry_run",
       message: `Amazon qty push preview — target ${targetQty}.`,
       runId: run?.id ?? undefined,
-      warnings: input.liveEnabled ? undefined : ["sale_sync_gate_off"],
+      warnings: warnings.length
+        ? warnings
+        : (input.liveEnabled ? undefined : ["sale_sync_gate_off"]),
     };
   }
 
@@ -140,7 +201,7 @@ export async function runSaleAmazonTarget(
         previousQty: cand?.amazon_current_qty ?? null,
         targetQty,
         status: r.status === "success" ? "success" : r.status === "skipped" ? "skipped" : "failed",
-        action: "update_qty",
+        action: loaded.action === "inactive_can_update" ? "inactive_qty_align" : "update_qty",
         errorMessage: r.error ?? null,
         responseRef: r.responseRef ?? null,
       });

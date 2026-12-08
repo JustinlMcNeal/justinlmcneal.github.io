@@ -74,7 +74,7 @@ function canonicalQueryString(url: URL): string {
 }
 
 export async function signSpApiRequest(input: {
-  method: "GET" | "POST" | "PUT" | "PATCH";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   url: string;
   region: string;
   service?: string;

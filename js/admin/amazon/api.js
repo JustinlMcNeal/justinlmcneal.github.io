@@ -604,10 +604,10 @@ export async function searchKkProducts(query) {
   const safe = trimmed.replace(/[%_,]/g, " ").trim();
   if (!safe) return [];
 
+  // Include inactive products so marketplace-only SKUs (e.g. KK-0034B) can be drafted.
   const { data, error } = await sb
     .from("products")
-    .select("id, name, code, price, primary_image_url, catalog_image_url, product_variants(stock, is_active)")
-    .eq("is_active", true)
+    .select("id, name, code, price, is_active, primary_image_url, catalog_image_url, product_variants(stock, is_active)")
     .or(`name.ilike.%${safe}%,code.ilike.%${safe}%`)
     .order("name")
     .limit(20);
@@ -631,6 +631,7 @@ export async function searchKkProducts(query) {
       name: row.name,
       code: row.code,
       price: row.price,
+      is_active: row.is_active !== false,
       stock,
       imageUrl: row.primary_image_url || row.catalog_image_url || null,
     };
@@ -643,6 +644,7 @@ export async function fetchKkProductForPush(kkProductId) {
   const id = String(kkProductId || "").trim();
   if (!id) return null;
 
+  // Allow inactive KK products (marketplace-only bundles) to open in the push modal.
   const { data, error } = await sb
     .from("products")
     .select([
@@ -650,6 +652,7 @@ export async function fetchKkProductForPush(kkProductId) {
       "name",
       "code",
       "price",
+      "is_active",
       "primary_image_url",
       "catalog_image_url",
       "catalog_hover_url",
@@ -657,7 +660,6 @@ export async function fetchKkProductForPush(kkProductId) {
       "product_variants(id, option_name, option_value, title, stock, sku, preview_image_url, sort_order, is_active)",
     ].join(","))
     .eq("id", id)
-    .eq("is_active", true)
     .maybeSingle();
 
   if (error || !data) return null;
@@ -789,15 +791,30 @@ function isParentVariationDraftRowClient(row) {
   return sku.endsWith("-PARENT");
 }
 
+/**
+ * Cross-product Amazon families (separate KK SKUs, one parent seller SKU).
+ * Funny Heads coins: Bronze KK-0034 + Silver KK-0025 → KK-0034-PARENT.
+ */
+const CROSS_PRODUCT_PARENT_SKU_BY_CODE = {
+  "KK-0025": "KK-0034-PARENT",
+  "KK-0034": "KK-0034-PARENT",
+};
+
 /** @param {string} kkProductId @param {string} [marketplaceId] */
 export async function fetchAmazonVariationFamilyContext(kkProductId, marketplaceId = "ATVPDKIKX0DER") {
   const sb = getSupabaseClient();
   const id = String(kkProductId || "").trim();
   if (!id) return null;
 
+  const { data: product } = await sb
+    .from("products")
+    .select("code")
+    .eq("id", id)
+    .maybeSingle();
+
   const { data: draftRows, error } = await sb
     .from("amazon_listing_drafts")
-    .select("id, seller_sku, product_type, variation_theme, draft_status, submission_status, variation_role, marketplace_id")
+    .select("id, seller_sku, product_type, variation_theme, draft_status, submission_status, variation_role, marketplace_id, parent_draft_id, parent_seller_sku")
     .eq("kk_product_id", id)
     .neq("draft_status", "archived")
     .order("updated_at", { ascending: false })
@@ -814,15 +831,50 @@ export async function fetchAmazonVariationFamilyContext(kkProductId, marketplace
         variationTheme: row.variation_theme ? String(row.variation_theme) : null,
       };
     }
+
+    // Child drafts on this product may already point at a cross-product parent.
+    for (const row of draftRows) {
+      const parentId = row.parent_draft_id ? String(row.parent_draft_id) : "";
+      if (!parentId) continue;
+      const { data: parentRow } = await sb
+        .from("amazon_listing_drafts")
+        .select("id, seller_sku, product_type, variation_theme, draft_status, submission_status, variation_role, marketplace_id")
+        .eq("id", parentId)
+        .maybeSingle();
+      if (parentRow && isParentVariationDraftRowClient(parentRow)) {
+        return {
+          parentDraft: parentRow,
+          parentSellerSku: parentRow.seller_sku ? String(parentRow.seller_sku) : null,
+          parentProductType: parentRow.product_type ? String(parentRow.product_type) : null,
+          variationTheme: parentRow.variation_theme ? String(parentRow.variation_theme) : null,
+        };
+      }
+    }
   }
 
-  const { data: product } = await sb
-    .from("products")
-    .select("code")
-    .eq("id", id)
-    .maybeSingle();
+  const code = product?.code ? String(product.code).trim() : "";
+  const crossParentSku = CROSS_PRODUCT_PARENT_SKU_BY_CODE[code] || "";
+  if (crossParentSku) {
+    const { data: crossParent } = await sb
+      .from("amazon_listing_drafts")
+      .select("id, seller_sku, product_type, variation_theme, draft_status, submission_status, variation_role, marketplace_id")
+      .eq("seller_sku", crossParentSku)
+      .eq("marketplace_id", marketplaceId)
+      .neq("draft_status", "archived")
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (crossParent && isParentVariationDraftRowClient(crossParent)) {
+      return {
+        parentDraft: crossParent,
+        parentSellerSku: crossParent.seller_sku ? String(crossParent.seller_sku) : crossParentSku,
+        parentProductType: crossParent.product_type ? String(crossParent.product_type) : null,
+        variationTheme: crossParent.variation_theme ? String(crossParent.variation_theme) : "COLOR_NAME",
+      };
+    }
+  }
 
-  const parentSku = product?.code ? `${String(product.code).trim()}-PARENT` : "";
+  const parentSku = code ? `${code}-PARENT` : "";
   if (!parentSku) return null;
 
   const { data: listing } = await sb

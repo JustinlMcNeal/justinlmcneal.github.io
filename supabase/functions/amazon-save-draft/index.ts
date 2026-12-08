@@ -377,7 +377,8 @@ Deno.serve(async (req) => {
       if (parentErr) {
         return json({ ok: false, error: "database_error" }, 500);
       }
-      if (!parentDraft || String(parentDraft.kk_product_id) !== String(kkProductId)) {
+      // Allow cross-product children under one parent (e.g. coin Bronze KK-0034 + Silver KK-0025).
+      if (!parentDraft) {
         return json({ ok: false, error: "invalid_request", reason: "parent_draft_not_found" }, 400);
       }
       if (!isParentVariationDraftRow(parentDraft)) {

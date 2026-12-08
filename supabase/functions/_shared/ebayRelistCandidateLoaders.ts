@@ -61,7 +61,7 @@ export async function loadProductForRelist(
   const { data, error } = await client
     .from("products")
     .select(
-      "id, code, name, price, weight_g, ebay_sku, ebay_offer_id, ebay_listing_id, ebay_status, ebay_category_id, ebay_price_cents, ebay_item_group_key, catalog_image_url, catalog_hover_url, primary_image_url, product_gallery_images(url, position, is_active)",
+      "id, code, name, price, weight_g, ebay_sku, ebay_offer_id, ebay_listing_id, ebay_status, ebay_do_not_list, ebay_category_id, ebay_price_cents, ebay_item_group_key, catalog_image_url, catalog_hover_url, primary_image_url, product_gallery_images(url, position, is_active)",
     )
     .eq("id", productId)
     .maybeSingle();

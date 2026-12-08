@@ -1,9 +1,11 @@
 // Phase 061B.3 — Enqueue sale sync after successful hold (no marketplace calls).
+// Phase 10AC — also fan out to live virtual bundle parents.
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { enqueueSaleSyncJob } from "./saleSyncQueue.ts";
 import { buildSalePushIdempotencyKey, type SaleSourceChannel } from "./saleChannelSyncTypes.ts";
 import type { SaleHoldBatchResult, SaleHoldLineResult } from "./marketplaceSaleHold.ts";
+import { listLiveVirtualBundleParentsForComponent } from "./virtualBundleChannelQty.ts";
 
 export type EnqueueSaleSyncAfterHoldInput = {
   supabase: SupabaseClient;
@@ -167,6 +169,28 @@ export async function enqueueSaleSyncAfterSuccessfulHold(
     );
   }
 
+  // Best-effort: also push live virtual parents whose capacity may have dropped.
+  try {
+    await enqueueLiveVirtualBundleParentsAfterComponentChange({
+      supabase: input.supabase,
+      sourceChannel: input.sourceChannel,
+      componentVariantId: input.variantId,
+      externalOrderId: input.externalOrderId,
+      externalLineId: input.externalLineId,
+      reservationId: input.reservationId ?? null,
+      holdActionId: input.holdActionId ?? null,
+      basePushKey: pushKey,
+      enqueueTrigger: "sale_hold_bundle_parent_10ac",
+      triggerSource: "sale",
+      metadata: input.metadata,
+    });
+  } catch (err) {
+    console.warn(
+      `[sale-sync-enqueue] bundle parent fan-out failed ${input.externalOrderId}/${input.externalLineId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
   return {
     enqueued: result.enqueued,
     idempotent: result.idempotent,
@@ -175,6 +199,78 @@ export async function enqueueSaleSyncAfterSuccessfulHold(
     skippedReason: result.skippedReason,
     availableQty: qty,
   };
+}
+
+/** Enqueue sale sync jobs for live virtual parents of a changed component. */
+export async function enqueueLiveVirtualBundleParentsAfterComponentChange(input: {
+  supabase: SupabaseClient;
+  sourceChannel: SaleSourceChannel;
+  componentVariantId: string;
+  externalOrderId: string;
+  externalLineId: string;
+  reservationId?: string | null;
+  holdActionId?: string | null;
+  basePushKey: string;
+  enqueueTrigger: string;
+  triggerSource: string;
+  metadata?: Record<string, unknown>;
+}): Promise<{ enqueued: number; idempotent: number; skipped: number }> {
+  const summary = { enqueued: 0, idempotent: 0, skipped: 0 };
+  const parents = await listLiveVirtualBundleParentsForComponent(
+    input.supabase,
+    input.componentVariantId,
+  );
+
+  for (const parent of parents) {
+    const parentKey = `${input.basePushKey}:bundle_parent_push:${parent.bundleVariantId}`;
+    const triggerRef = `${input.externalOrderId}:${input.externalLineId}:${parent.bundleVariantId}`;
+    try {
+      const parentResult = await enqueueSaleSyncJob({
+        supabase: input.supabase,
+        sourceChannel: input.sourceChannel,
+        productId: parent.productId,
+        variantId: parent.bundleVariantId,
+        availableQty: parent.virtualBundleAvailable,
+        externalOrderId: input.externalOrderId,
+        externalLineId: `${input.externalLineId}:bundle:${parent.bundleVariantId}`,
+        reservationId: input.reservationId ?? null,
+        holdActionId: input.holdActionId ?? null,
+        pushIdempotencyKey: parentKey,
+        syncContext: {
+          trigger_source: input.triggerSource,
+          trigger_reference_type: "virtual_bundle_parent",
+          trigger_reference_id: triggerRef,
+          stock_reservation_id: input.reservationId ?? null,
+          orchestration_id: parentKey,
+        },
+        metadata: {
+          ...(input.metadata ?? {}),
+          enqueue_trigger: input.enqueueTrigger,
+          component_variant_id: input.componentVariantId,
+          bundle_parent_sku: parent.sku,
+        },
+      });
+
+      if (parentResult.enqueued) {
+        summary.enqueued++;
+        console.log(
+          `[sale-sync-enqueue] Queued bundle parent ${parent.sku || parent.bundleVariantId} qty=${parent.virtualBundleAvailable}`,
+        );
+      } else if (parentResult.idempotent) {
+        summary.idempotent++;
+      } else {
+        summary.skipped++;
+      }
+    } catch (err) {
+      summary.skipped++;
+      console.warn(
+        `[sale-sync-enqueue] bundle parent enqueue failed ${parent.bundleVariantId}:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+
+  return summary;
 }
 
 /** Enqueue sale sync for all qualifying lines in a hold batch (non-fatal). */

@@ -77,13 +77,17 @@ export function buildSalePushTargetIdempotencyKey(
   return `${baseKey}:${targetChannel}`;
 }
 
+/**
+ * Align KK available to every marketplace listing.
+ *
+ * Source-channel auto-decrements only account for that channel's own sale.
+ * Other reservations (or multi-hold OOS) can leave the source qty too high,
+ * so we always reconcile Amazon + eBay — including the sale source.
+ */
 export function resolveSaleTargetChannels(
-  sourceChannel: SaleSourceChannel,
+  _sourceChannel: SaleSourceChannel,
 ): SaleTargetChannel[] {
-  if (sourceChannel === "kk") return ["amazon", "ebay"];
-  if (sourceChannel === "amazon") return ["ebay"];
-  if (sourceChannel === "ebay") return ["amazon"];
-  return [];
+  return ["amazon", "ebay"];
 }
 
 export function aggregateSaleSyncStatus(

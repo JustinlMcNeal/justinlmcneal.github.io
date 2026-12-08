@@ -6,6 +6,7 @@ import {
   buildListingCopyPatchOperations,
   buildListingImagePatchOperations,
   buildListingPatchOperations,
+  buildListingQualityPatchOperations,
   buildOfferRestorePutBody,
   isFbaManagedListing,
   listingNeedsOfferPut,
@@ -32,6 +33,13 @@ type PatchPayload = {
   title?: unknown;
   description?: unknown;
   bulletPoints?: unknown;
+  material?: unknown;
+  color?: unknown;
+  genericKeyword?: unknown;
+  plantOrAnimalProductType?: unknown;
+  recommendedUsesForProduct?: unknown;
+  specificUsesForProduct?: unknown;
+  itemDepthWidthHeight?: unknown;
   preview?: unknown;
 };
 
@@ -140,6 +148,13 @@ Deno.serve(async (req) => {
     title: parseOptionalText(body.title, 500),
     description: parseOptionalText(body.description, 8000),
     bulletPoints: parseBulletPoints(body.bulletPoints),
+    material: parseOptionalText(body.material, 100),
+    color: parseOptionalText(body.color, 80),
+    genericKeyword: parseOptionalText(body.genericKeyword, 250),
+    plantOrAnimalProductType: parseOptionalText(body.plantOrAnimalProductType, 80),
+    recommendedUsesForProduct: parseOptionalText(body.recommendedUsesForProduct, 80),
+    specificUsesForProduct: parseOptionalText(body.specificUsesForProduct, 80),
+    itemDepthWidthHeight: parseOptionalText(body.itemDepthWidthHeight, 80),
   });
 
   if (!parsedPatch.ok) {
@@ -212,6 +227,9 @@ Deno.serve(async (req) => {
         String(row.fulfillment_channel || "DEFAULT") || "DEFAULT",
       ),
       ...buildListingCopyPatchOperations(marketplaceId, copyPatch),
+      ...(parsedPatch.quality
+        ? buildListingQualityPatchOperations(marketplaceId, parsedPatch.quality)
+        : []),
       ...(parsedPatch.imageUrls?.length
         ? buildListingImagePatchOperations(
           marketplaceId,
@@ -224,7 +242,7 @@ Deno.serve(async (req) => {
       return json({ ok: false, error: "invalid_request" }, 400);
     }
 
-    // Offer PUT is for price/qty activation only — copy/image updates always use PATCH.
+    // Offer PUT is for price/qty activation only — copy/image/quality updates always use PATCH.
     const offerPatch = {
       price: parsedPatch.price,
       quantity: parsedPatch.quantity,
@@ -233,6 +251,7 @@ Deno.serve(async (req) => {
       && !parsedPatch.title
       && !parsedPatch.description
       && !parsedPatch.bulletPoints?.length
+      && !parsedPatch.quality
       && listingNeedsOfferPut(row, offerPatch);
     const offerRestoreBody = useOfferRestore
       ? buildOfferRestorePutBody(row, offerPatch)

@@ -12,11 +12,23 @@ export type ListingCopyPatchInput = {
   bulletPoints?: string[];
 };
 
+/** Optional catalog quality attrs (e.g. clear WARNING 18448). */
+export type ListingQualityPatchInput = {
+  material?: string;
+  color?: string;
+  genericKeyword?: string;
+  plantOrAnimalProductType?: string;
+  recommendedUsesForProduct?: string;
+  specificUsesForProduct?: string;
+  /** e.g. "8 x 6 x 4 in" */
+  itemDepthWidthHeight?: string;
+};
+
 export type ListingPatchInput = {
   price?: number | null;
   quantity?: number | null;
   imageUrls?: string[] | null;
-} & ListingCopyPatchInput;
+} & ListingCopyPatchInput & ListingQualityPatchInput;
 
 export type PatchOperation = {
   op: "replace" | "delete";
@@ -86,6 +98,111 @@ function hasCopyPatchInput(input: ListingCopyPatchInput): boolean {
   return false;
 }
 
+function hasQualityPatchInput(input: ListingQualityPatchInput): boolean {
+  return Boolean(
+    input.material ||
+      input.color ||
+      input.genericKeyword ||
+      input.plantOrAnimalProductType ||
+      input.recommendedUsesForProduct ||
+      input.specificUsesForProduct ||
+      input.itemDepthWidthHeight,
+  );
+}
+
+function parseDepthWidthHeightInches(
+  text: string,
+  marketplaceId: string,
+): Record<string, unknown>[] | null {
+  const numbers = String(text || "").match(/[\d.]+/g);
+  if (!numbers || numbers.length < 3) return null;
+  const depth = Number(numbers[0]);
+  const width = Number(numbers[1]);
+  const height = Number(numbers[2]);
+  if (![depth, width, height].every(Number.isFinite)) return null;
+  return [{
+    marketplace_id: marketplaceId,
+    depth: { value: depth, unit: "inches" },
+    width: { value: width, unit: "inches" },
+    height: { value: height, unit: "inches" },
+  }];
+}
+
+/** PATCH ops for missing recommended catalog attrs (18448 / enhance listing). */
+export function buildListingQualityPatchOperations(
+  marketplaceId: string,
+  quality: ListingQualityPatchInput,
+  languageTag = "en_US",
+): PatchOperation[] {
+  const patches: PatchOperation[] = [];
+  const langValue = (value: string) => [{
+    marketplace_id: marketplaceId,
+    language_tag: languageTag,
+    value,
+  }];
+  const marketValue = (value: string) => [{
+    marketplace_id: marketplaceId,
+    value,
+  }];
+
+  if (quality.material) {
+    patches.push({
+      op: "replace",
+      path: "/attributes/material",
+      value: langValue(quality.material),
+    });
+  }
+  if (quality.color) {
+    patches.push({
+      op: "replace",
+      path: "/attributes/color",
+      value: langValue(quality.color),
+    });
+  }
+  if (quality.genericKeyword) {
+    patches.push({
+      op: "replace",
+      path: "/attributes/generic_keyword",
+      value: langValue(quality.genericKeyword),
+    });
+  }
+  if (quality.plantOrAnimalProductType) {
+    patches.push({
+      op: "replace",
+      path: "/attributes/plant_or_animal_product_type",
+      value: marketValue(quality.plantOrAnimalProductType),
+    });
+  }
+  if (quality.recommendedUsesForProduct) {
+    patches.push({
+      op: "replace",
+      path: "/attributes/recommended_uses_for_product",
+      value: langValue(quality.recommendedUsesForProduct),
+    });
+  }
+  if (quality.specificUsesForProduct) {
+    patches.push({
+      op: "replace",
+      path: "/attributes/specific_uses_for_product",
+      value: langValue(quality.specificUsesForProduct),
+    });
+  }
+  if (quality.itemDepthWidthHeight) {
+    const dims = parseDepthWidthHeightInches(
+      quality.itemDepthWidthHeight,
+      marketplaceId,
+    );
+    if (dims) {
+      patches.push({
+        op: "replace",
+        path: "/attributes/item_depth_width_height",
+        value: dims,
+      });
+    }
+  }
+  return patches;
+}
+
 export function validateListingPatchInput(input: ListingPatchInput): {
   ok: true;
   price?: number;
@@ -94,13 +211,15 @@ export function validateListingPatchInput(input: ListingPatchInput): {
   title?: string;
   description?: string;
   bulletPoints?: string[];
+  quality?: ListingQualityPatchInput;
 } | { ok: false; error: string } {
   const hasPrice = input.price !== undefined && input.price !== null;
   const hasQty = input.quantity !== undefined && input.quantity !== null;
   const hasImages = input.imageUrls !== undefined && input.imageUrls !== null;
   const hasCopy = hasCopyPatchInput(input);
+  const hasQuality = hasQualityPatchInput(input);
 
-  if (!hasPrice && !hasQty && !hasImages && !hasCopy) {
+  if (!hasPrice && !hasQty && !hasImages && !hasCopy && !hasQuality) {
     return { ok: false, error: "invalid_request" };
   }
 
@@ -112,6 +231,7 @@ export function validateListingPatchInput(input: ListingPatchInput): {
     title?: string;
     description?: string;
     bulletPoints?: string[];
+    quality?: ListingQualityPatchInput;
   } = { ok: true };
 
   if (hasPrice) {
@@ -158,6 +278,31 @@ export function validateListingPatchInput(input: ListingPatchInput): {
       .slice(0, 10);
     if (!bullets.length) return { ok: false, error: "invalid_bullet_points" };
     result.bulletPoints = bullets;
+  }
+
+  if (hasQuality) {
+    const quality: ListingQualityPatchInput = {};
+    if (input.material) quality.material = String(input.material).trim();
+    if (input.color) quality.color = String(input.color).trim();
+    if (input.genericKeyword) {
+      quality.genericKeyword = String(input.genericKeyword).trim().slice(0, 250);
+    }
+    if (input.plantOrAnimalProductType) {
+      quality.plantOrAnimalProductType = String(input.plantOrAnimalProductType).trim();
+    }
+    if (input.recommendedUsesForProduct) {
+      quality.recommendedUsesForProduct = String(input.recommendedUsesForProduct).trim();
+    }
+    if (input.specificUsesForProduct) {
+      quality.specificUsesForProduct = String(input.specificUsesForProduct).trim();
+    }
+    if (input.itemDepthWidthHeight) {
+      quality.itemDepthWidthHeight = String(input.itemDepthWidthHeight).trim();
+      if (!parseDepthWidthHeightInches(quality.itemDepthWidthHeight, "x")) {
+        return { ok: false, error: "invalid_item_depth_width_height" };
+      }
+    }
+    result.quality = quality;
   }
 
   return result;
@@ -240,6 +385,7 @@ export function buildListingPatchOperations(
       op: "replace",
       path: "/attributes/purchasable_offer",
       value: [{
+        audience: "ALL",
         marketplace_id: marketplaceId,
         currency: currency || "USD",
         our_price: [{
@@ -256,6 +402,7 @@ export function buildListingPatchOperations(
       value: [{
         fulfillment_channel_code: channelCode,
         quantity: patch.quantity,
+        lead_time_to_ship_max_days: 2,
       }],
     });
   }
@@ -335,15 +482,29 @@ export function listingHasMissingOffer(listing: Record<string, unknown>): boolea
   return !Number.isFinite(price) || price <= 0;
 }
 
+function listingHasPurchasableOfferAttrs(listing: Record<string, unknown>): boolean {
+  const raw = listing.raw_listing && typeof listing.raw_listing === "object"
+    ? listing.raw_listing as Record<string, unknown>
+    : null;
+  const attrs = raw?.attributes && typeof raw.attributes === "object"
+    ? raw.attributes as Record<string, unknown>
+    : null;
+  return Array.isArray(attrs?.purchasable_offer) && attrs.purchasable_offer.length > 0;
+}
+
 /**
- * Use LISTING_OFFER_ONLY PUT instead of PATCH when:
- * - the seller offer is not buyable yet, or
- * - the live offer price (product page) still differs from the price being submitted.
+ * Use LISTING_OFFER_ONLY PUT only for true skeleton / missing-offer restores.
+ *
+ * Prefer PATCH when purchasable_offer attrs already exist — Amazon PUT fully
+ * replaces the listings item and can wipe catalog content (color, bullets, etc.).
  */
 export function listingNeedsOfferPut(
   listing: Record<string, unknown>,
   patch: { price?: number } = {},
 ): boolean {
+  if (listing.listing_status_buyable === true) return false;
+  if (listingHasPurchasableOfferAttrs(listing)) return false;
+
   const asin = String(listing.asin || "").trim();
   const marketplaceId = String(listing.marketplace_id || "").trim();
 
@@ -354,9 +515,8 @@ export function listingNeedsOfferPut(
     }
   }
 
-  if (listing.listing_status_buyable === true) return false;
   if (!asin) return listingHasMissingOffer(listing);
-  return true;
+  return listingHasMissingOffer(listing);
 }
 
 export function buildOfferRestorePutBody(
@@ -382,6 +542,7 @@ export function buildOfferRestorePutBody(
   const asin = String(listing.asin || listing.matched_asin || "").trim();
   const attributes: Record<string, unknown> = {
     purchasable_offer: [{
+      audience: "ALL",
       marketplace_id: marketplaceId,
       currency,
       our_price: [{
@@ -410,6 +571,7 @@ export function buildOfferRestorePutBody(
     attributes.fulfillment_availability = [{
       fulfillment_channel_code: channelCode,
       quantity,
+      lead_time_to_ship_max_days: 2,
     }];
   }
 

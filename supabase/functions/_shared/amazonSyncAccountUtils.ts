@@ -66,6 +66,14 @@ export async function resolveConnectedAccount(
   return (data?.[0] as SellerAccountRow | undefined) ?? null;
 }
 
+/** True when at least one seller account is active with an active token (SP-API usable). */
+export async function hasActiveAmazonSellerConnection(
+  client: ServiceClient,
+): Promise<boolean> {
+  const accounts = await loadActiveSellerAccounts(client, 3);
+  return accounts.some((a) => a.is_active && a.token_status === "active");
+}
+
 export async function loadActiveSellerAccounts(
   client: ServiceClient,
   limit: number,

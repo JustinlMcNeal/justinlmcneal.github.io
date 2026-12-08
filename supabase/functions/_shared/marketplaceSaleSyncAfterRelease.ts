@@ -1,4 +1,5 @@
 // Phase 061C.2 — Enqueue sale sync after successful release (no marketplace calls).
+// Phase 10AC — also fan out to live virtual bundle parents.
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { enqueueSaleSyncJob } from "./saleSyncQueue.ts";
@@ -6,7 +7,10 @@ import {
   buildSaleReleasePushIdempotencyKey,
   type SaleSourceChannel,
 } from "./saleChannelSyncTypes.ts";
-import { fetchVariantAvailableQtyAfterHold } from "./marketplaceSaleSyncAfterHold.ts";
+import {
+  enqueueLiveVirtualBundleParentsAfterComponentChange,
+  fetchVariantAvailableQtyAfterHold,
+} from "./marketplaceSaleSyncAfterHold.ts";
 import type { SaleReleaseBatchResult, SaleReleaseLineResult } from "./marketplaceSaleRelease.ts";
 
 export type EnqueueSaleSyncAfterReleaseInput = {
@@ -114,6 +118,27 @@ export async function enqueueSaleSyncAfterSuccessfulRelease(
   if (result.enqueued) {
     console.log(
       `[sale-sync-release-enqueue] Queued ${input.sourceChannel} ${input.externalOrderId}/${input.externalLineId} qty=${qty}`,
+    );
+  }
+
+  try {
+    await enqueueLiveVirtualBundleParentsAfterComponentChange({
+      supabase: input.supabase,
+      sourceChannel: input.sourceChannel,
+      componentVariantId: input.variantId,
+      externalOrderId: input.externalOrderId,
+      externalLineId: input.externalLineId,
+      reservationId: input.reservationId ?? null,
+      holdActionId: input.releaseActionId ?? null,
+      basePushKey: pushKey,
+      enqueueTrigger: "sale_release_bundle_parent_10ac",
+      triggerSource: "sale_release",
+      metadata: input.metadata,
+    });
+  } catch (err) {
+    console.warn(
+      `[sale-sync-release-enqueue] bundle parent fan-out failed ${input.externalOrderId}/${input.externalLineId}:`,
+      err instanceof Error ? err.message : String(err),
     );
   }
 

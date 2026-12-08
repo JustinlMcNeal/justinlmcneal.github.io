@@ -10,6 +10,17 @@ const corsHeaders = {
   "Content-Type": "application/json",
 };
 
+function decodeJwtRole(authHeader: string | null): string | null {
+  if (!authHeader?.startsWith("Bearer ")) return null;
+  try {
+    const payload = authHeader.slice(7).split(".")[1];
+    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
+    return JSON.parse(json)?.role ?? null;
+  } catch {
+    return null;
+  }
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -18,7 +29,57 @@ serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
     const supabase = createClient(supabaseUrl, serviceKey);
+
+    let statusOnly = false;
+    try {
+      const body = await req.json();
+      statusOnly = !!body?.statusOnly;
+    } catch {
+      /* empty body ok for refresh */
+    }
+
+    // Read-only connection status (no token secrets) — admin or service role
+    if (statusOnly) {
+      const authHeader = req.headers.get("authorization");
+      if (decodeJwtRole(authHeader) !== "service_role") {
+        const caller = createClient(supabaseUrl, anonKey, {
+          global: { headers: { Authorization: authHeader || "" } },
+        });
+        const { data: userData, error: userErr } = await caller.auth.getUser();
+        if (userErr || !userData?.user) {
+          return new Response(JSON.stringify({ success: false, error: "Unauthorized" }), {
+            status: 401,
+            headers: corsHeaders,
+          });
+        }
+        const { data: isAdmin, error: adminErr } = await caller.rpc("is_admin");
+        if (adminErr || !isAdmin) {
+          return new Response(JSON.stringify({ success: false, error: "Forbidden" }), {
+            status: 403,
+            headers: corsHeaders,
+          });
+        }
+      }
+
+      const { data: row } = await supabase
+        .from("marketplace_tokens")
+        .select("token_expires_at, updated_at, extra")
+        .eq("platform", "ebay")
+        .maybeSingle();
+
+      const connected = !!(row && (row.extra?.connected || row.token_expires_at));
+      return new Response(
+        JSON.stringify({
+          success: true,
+          connected,
+          expires_at: row?.token_expires_at || null,
+          updated_at: row?.updated_at || null,
+        }),
+        { headers: corsHeaders },
+      );
+    }
 
     // Get stored refresh token
     const { data: tokenRow, error: fetchErr } = await supabase
@@ -38,35 +99,58 @@ serve(async (req) => {
     const clientSecret = Deno.env.get("EBAY_CLIENT_SECRET") || "";
     const basicAuth = btoa(`${clientId}:${clientSecret}`);
 
-    const scopes = [
+    const baseScopes = [
       "https://api.ebay.com/oauth/api_scope",
       "https://api.ebay.com/oauth/api_scope/sell.fulfillment",
       "https://api.ebay.com/oauth/api_scope/sell.inventory",
       "https://api.ebay.com/oauth/api_scope/sell.finances",
       "https://api.ebay.com/oauth/api_scope/sell.account",
       "https://api.ebay.com/oauth/api_scope/sell.account.readonly",
-      "https://api.ebay.com/oauth/api_scope/sell.marketing",
-    ].join(" ");
+    ];
+    const marketingScope = "https://api.ebay.com/oauth/api_scope/sell.marketing";
+    const analyticsScope =
+      "https://api.ebay.com/oauth/api_scope/sell.analytics.readonly";
 
-    const tokenResp = await fetch(
-      "https://api.ebay.com/identity/v1/oauth2/token",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          Authorization: `Basic ${basicAuth}`,
+    async function refreshWithScopes(scopes: string[]) {
+      const tokenResp = await fetch(
+        "https://api.ebay.com/identity/v1/oauth2/token",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            Authorization: `Basic ${basicAuth}`,
+          },
+          body: new URLSearchParams({
+            grant_type: "refresh_token",
+            refresh_token: tokenRow.refresh_token,
+            scope: scopes.join(" "),
+          }),
         },
-        body: new URLSearchParams({
-          grant_type: "refresh_token",
-          refresh_token: tokenRow.refresh_token,
-          scope: scopes,
-        }),
-      }
-    );
+      );
+      const tokenData = await tokenResp.json();
+      return { ok: tokenResp.ok, tokenData };
+    }
 
-    const tokenData = await tokenResp.json();
+    // Prefer full scopes; fall back if the stored refresh token was minted without them.
+    const scopeAttempts = [
+      [...baseScopes, marketingScope, analyticsScope],
+      [...baseScopes, marketingScope],
+      baseScopes,
+    ];
+    let ok = false;
+    let tokenData: Record<string, unknown> = {};
+    for (const scopes of scopeAttempts) {
+      ({ ok, tokenData } = await refreshWithScopes(scopes));
+      if (ok && !tokenData.error) break;
+      const desc = String(tokenData.error_description || tokenData.error || "");
+      if (!/scope/i.test(desc)) break;
+      console.warn(
+        "[ebay-refresh] scope set rejected; retrying with fewer scopes:",
+        scopes.length,
+      );
+    }
 
-    if (!tokenResp.ok || tokenData.error) {
+    if (!ok || tokenData.error) {
       console.error("[ebay-refresh] Refresh failed:", JSON.stringify(tokenData));
       return new Response(
         JSON.stringify({

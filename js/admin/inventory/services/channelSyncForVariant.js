@@ -8,11 +8,71 @@ import { pushAmazonFbmInventory } from "../api/amazonSyncPushApi.js";
 import { resolveAmazonChannelStep } from "./adjustChannelNextSteps.js";
 import { resolveEbayBranch } from "./adjustChannelEbayBranch.js";
 import {
-  AMAZON_DRY_RUN_COPY,
   AMAZON_SYNC_FAILED_COPY,
 } from "./adjustOrchestratorSummary.js";
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "/js/config/env.js";
+import { getSupabaseClient } from "/js/shared/supabaseClient.js";
+import { requireAuthenticatedSession } from "../api/inventoryApi.js";
 
 /** @typedef {'skipped'|'success'|'failed'|'next_step'|'pending'|'manual'|'dry_run'} ChannelStepStatus */
+
+const AMAZON_PAUSED_SKIP_COPY =
+  "Amazon channel sync skipped (SP-API paused / live patch disabled). KK stock unchanged.";
+
+/** @returns {Promise<boolean>} true when Amazon SP-API is connected and usable */
+async function isAmazonSpApiConnected() {
+  try {
+    await requireAuthenticatedSession();
+    const sb = getSupabaseClient();
+    const {
+      data: { session },
+    } = await sb.auth.getSession();
+    if (!session?.access_token) return false;
+    const resp = await fetch(`${SUPABASE_URL}/functions/v1/amazon-auth-status`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+        apikey: SUPABASE_ANON_KEY,
+      },
+    });
+    if (!resp.ok) return false;
+    const data = await resp.json().catch(() => ({}));
+    return data?.ok === true && data?.connected === true && data?.tokenStatus === "active";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when Amazon edge refused live writes because SP-API is paused or the live gate is off.
+ * @param {unknown} err
+ * @param {Record<string, unknown>|null} [data]
+ */
+function isAmazonLiveGateOff(err, data = null) {
+  const code = String(
+    (err && typeof err === "object" && "code" in err ? err.code : "") ||
+      data?.error ||
+      "",
+  );
+  if (code === "live_patch_disabled" || code === "amazon_auth_paused") return true;
+  const hint = String(
+    (err && typeof err === "object" && "hint" in err ? err.hint : "") ||
+      data?.hint ||
+      "",
+  );
+  const msg = String(
+    (err instanceof Error ? err.message : "") || data?.message || data?.error || "",
+  );
+  const blob = `${hint} ${msg}`.toLowerCase();
+  return (
+    blob.includes("amazon_enable_live_patch") ||
+    blob.includes("live patch disabled") ||
+    blob.includes("live_patch_disabled") ||
+    blob.includes("amazon_auth_paused") ||
+    blob.includes("seller disconnected") ||
+    blob.includes("sp-api paused")
+  );
+}
 
 /**
  * @typedef {Object} ChannelStepResult
@@ -66,6 +126,16 @@ async function runAmazonUpdateQty(variantId, warnings, errors, syncContext) {
         runId,
       };
     }
+    const row = Array.isArray(data.results) ? data.results[0] : null;
+    if (row?.status === "dry_run" || data.mode === "dry_run" || isAmazonLiveGateOff(null, data)) {
+      return {
+        status: "skipped",
+        action,
+        message: AMAZON_PAUSED_SKIP_COPY,
+        nextStepUrl: null,
+        runId,
+      };
+    }
     const failMsg = data.message || "Amazon sync returned no successful updates.";
     warnings.push(failMsg);
     errors.push(`Amazon: ${failMsg}`);
@@ -77,6 +147,15 @@ async function runAmazonUpdateQty(variantId, warnings, errors, syncContext) {
       runId,
     };
   } catch (err) {
+    if (isAmazonLiveGateOff(err)) {
+      return {
+        status: "skipped",
+        action,
+        message: AMAZON_PAUSED_SKIP_COPY,
+        nextStepUrl: null,
+        runId: null,
+      };
+    }
     const message = err instanceof Error ? err.message : String(err);
     errors.push(`Amazon: ${message}`);
     return {
@@ -119,14 +198,13 @@ async function runAmazonInactiveRestock(variantId, warnings, errors, syncContext
       };
     }
 
-    if (innerStatus === "dry_run") {
-      const msg = row?.message || AMAZON_DRY_RUN_COPY;
-      warnings.push(msg);
+    if (innerStatus === "dry_run" || isAmazonLiveGateOff(null, data) || isAmazonLiveGateOff(null, row)) {
+      // Gate-off / pause: quiet skip so adjust/receive summaries stay clean.
       return {
-        status: "dry_run",
+        status: "skipped",
         action,
-        message: AMAZON_DRY_RUN_COPY,
-        nextStepUrl: "/pages/admin/inventory.html",
+        message: AMAZON_PAUSED_SKIP_COPY,
+        nextStepUrl: null,
         runId,
       };
     }
@@ -152,6 +230,15 @@ async function runAmazonInactiveRestock(variantId, warnings, errors, syncContext
       runId,
     };
   } catch (err) {
+    if (isAmazonLiveGateOff(err)) {
+      return {
+        status: "skipped",
+        action,
+        message: AMAZON_PAUSED_SKIP_COPY,
+        nextStepUrl: null,
+        runId: null,
+      };
+    }
     const message = err instanceof Error ? err.message : String(err);
     errors.push(`Amazon: ${message}`);
     return {
@@ -181,6 +268,18 @@ export async function resolveAmazonBranch(
   syncContext,
 ) {
   const action = candidate?.amazon_sync_action ?? null;
+  if (action === "update_qty" || action === "inactive_can_update") {
+    const connected = await isAmazonSpApiConnected();
+    if (!connected) {
+      return {
+        status: "skipped",
+        action,
+        message: AMAZON_PAUSED_SKIP_COPY,
+        nextStepUrl: null,
+        runId: null,
+      };
+    }
+  }
   if (action === "update_qty") {
     return runAmazonUpdateQty(variantId, warnings, errors, syncContext);
   }
@@ -200,6 +299,7 @@ export async function resolveAmazonBranch(
  * @param {number} [params.reservedQty] reserved units; falls back to candidate.reserved_qty
  * @param {string} [params.productCodeHint]
  * @param {Record<string, string>|null} [params.syncContext]
+ * @param {boolean} [params.skipVirtualParentFanout] when true, do not sync live virtual parents
  * @returns {Promise<ChannelSyncForVariantResult>}
  */
 export async function runChannelSyncForVariant({
@@ -208,6 +308,7 @@ export async function runChannelSyncForVariant({
   reservedQty = null,
   productCodeHint = "",
   syncContext = null,
+  skipVirtualParentFanout = false,
 }) {
   const id = String(variantId || "").trim();
   const warnings = [];
@@ -289,6 +390,30 @@ export async function runChannelSyncForVariant({
     syncContext,
     { relist, availableQty },
   );
+
+  if (!skipVirtualParentFanout) {
+    try {
+      const { syncLiveVirtualBundleParentsForComponent } = await import(
+        "./virtualBundleParentChannelSync.js"
+      );
+      const fanout = await syncLiveVirtualBundleParentsForComponent({
+        componentVariantId: id,
+        syncContext,
+      });
+      for (const msg of fanout.messages || []) warnings.push(msg);
+      for (const parent of fanout.parents || []) {
+        if (parent.error) {
+          errors.push(`Bundle parent ${parent.sku || parent.bundleVariantId}: ${parent.error}`);
+        }
+        for (const pe of parent.sync?.errors || []) {
+          errors.push(`Bundle parent ${parent.sku || parent.bundleVariantId}: ${pe}`);
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      warnings.push(`Virtual bundle parent fan-out failed: ${message}`);
+    }
+  }
 
   return base;
 }

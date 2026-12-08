@@ -89,18 +89,16 @@ async function fetchParentDraftForChild(
       .eq("id", parentDraftId)
       .maybeSingle();
     if (error) throw new Error("database_error");
-    if (
-      data
-      && String(data.kk_product_id) === kkProductId
-      && isParentVariationDraftRow(data)
-    ) {
+    // Allow cross-product children (e.g. KK-0025 Silver under KK-0034-PARENT).
+    if (data && isParentVariationDraftRow(data)) {
       return data as Record<string, unknown>;
     }
   }
 
-  if (!parentSellerSku || !kkProductId) return null;
+  if (!parentSellerSku) return null;
 
-  const { data, error } = await client
+  // Prefer same-product parent, then any non-archived parent with that seller SKU.
+  const { data: sameProductRows, error: sameErr } = await client
     .from("amazon_listing_drafts")
     .select(PARENT_DRAFT_SELECT)
     .eq("kk_product_id", kkProductId)
@@ -108,10 +106,22 @@ async function fetchParentDraftForChild(
     .neq("draft_status", "archived")
     .order("updated_at", { ascending: false })
     .limit(10);
+  if (sameErr) throw new Error("database_error");
+  for (const row of sameProductRows || []) {
+    if (isParentVariationDraftRow(row)) {
+      return row as Record<string, unknown>;
+    }
+  }
 
-  if (error) throw new Error("database_error");
-
-  for (const row of data || []) {
+  const { data: crossRows, error: crossErr } = await client
+    .from("amazon_listing_drafts")
+    .select(PARENT_DRAFT_SELECT)
+    .eq("seller_sku", parentSellerSku)
+    .neq("draft_status", "archived")
+    .order("updated_at", { ascending: false })
+    .limit(10);
+  if (crossErr) throw new Error("database_error");
+  for (const row of crossRows || []) {
     if (isParentVariationDraftRow(row)) {
       return row as Record<string, unknown>;
     }

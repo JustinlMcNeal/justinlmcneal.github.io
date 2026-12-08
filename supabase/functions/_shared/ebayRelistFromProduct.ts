@@ -133,6 +133,17 @@ export async function handleEbayRelistFromProduct(params: HandleRelistParams): P
   if (!product) {
     return finish(buildResponse({ status: "manual", productId, variantId, quantity: reqQty, message: "Product not found.", errors: ["product_not_found"], syncContext: syncCtx }));
   }
+  if (product.ebay_do_not_list === true) {
+    return finish(buildResponse({
+      status: "skipped",
+      productId,
+      variantId,
+      quantity: reqQty,
+      message: "eBay do-not-list — relist blocked for this product.",
+      errors: ["ebay_do_not_list"],
+      syncContext: syncCtx,
+    }));
+  }
 
   const localStatus = String(product.ebay_status || "").toLowerCase();
   const localOfferId = String(product.ebay_offer_id || "").trim();

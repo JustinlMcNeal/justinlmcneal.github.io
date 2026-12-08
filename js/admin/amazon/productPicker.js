@@ -25,6 +25,7 @@ function pickerWarnings(product, readyRow) {
   if (readyRow) return normalizeWarnings(readyRow.eligibility_warnings);
 
   const warnings = [];
+  if (product?.is_active === false) warnings.push("Marketplace-only (hidden on website)");
   const stock = Number(product?.stock);
   const price = Number(product?.price);
   if (!Number.isFinite(stock) || stock <= 0) warnings.push("Missing stock");

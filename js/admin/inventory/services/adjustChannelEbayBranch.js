@@ -17,6 +17,7 @@ import {
   EBAY_RELIST_FAILED_COPY,
   EBAY_RELIST_MANUAL_COPY,
 } from "./adjustOrchestratorSummary.js";
+import { getSupabaseClient } from "/js/shared/supabaseClient.js";
 
 /** @typedef {'skipped'|'success'|'failed'|'next_step'|'pending'|'manual'|'dry_run'} ChannelStepStatus */
 
@@ -369,6 +370,22 @@ export async function resolveEbayBranch(
     opts.availableQty ?? candidate?.available_qty ?? 0,
   );
   const action = candidate?.ebay_sync_action ?? null;
+  const productId = String(candidate?.product_id || "").trim();
+  if (productId) {
+    try {
+      const sb = getSupabaseClient();
+      const { data } = await sb
+        .from("products")
+        .select("ebay_do_not_list")
+        .eq("id", productId)
+        .maybeSingle();
+      if (data?.ebay_do_not_list) {
+        return skippedChannel("eBay do-not-list — skipped for this product.", "do_not_list");
+      }
+    } catch {
+      // Fall through to normal branch if the flag cannot be read.
+    }
+  }
 
   if (isEbayVariationListing(candidate)) {
     const variationResult = await resolveEbayVariationBranch({

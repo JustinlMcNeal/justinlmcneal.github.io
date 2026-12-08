@@ -28,6 +28,7 @@ import {
   marketplaceAssistBlocksRestock,
 } from "./bundleReturnRestockMarketplaceAssist.js";
 import { fetchMarketplaceRestockAssistMap } from "../api/marketplaceRestockAssistApi.js";
+import { notifyRestockChannelSyncFollowup } from "../services/restockChannelSyncFollowup.js";
 import {
   logMarketplaceRestockAssistAction,
   STALE_OBSERVATION_HOURS,
@@ -283,6 +284,8 @@ async function performRestock(wrap, qty, reservationId, reload, section, assist,
     _checklistVisible = true;
 
     showInventoryToast("Component stock restored.", { variant: "success" });
+    await notifyRestockChannelSyncFollowup(result);
+
     showPostRestockChecklist(section, {
       componentSku: wrap.getAttribute("data-component-sku") || undefined,
       parentBundleVariantId: wrap.getAttribute("data-parent-bundle") || null,

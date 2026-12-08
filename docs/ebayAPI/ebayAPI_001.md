@@ -324,6 +324,23 @@ Unified handler — accepts `{ action, ...params }`:
 | `get_volume_discount` | `GET /item_promotion/{id}` (Marketing API) | promotionId | `{ promotion }` | ✅ Built |
 | `update_volume_discount` | `PUT /item_promotion/{id}` (Marketing API) | promotionId + tiers | `{ promotionId }` | ✅ Built |
 | `delete_volume_discount` | `DELETE /item_promotion/{id}` (Marketing API) | promotionId | `{ deleted }` | ✅ Built |
+| `sync_listing_markdown` | `GET /promotion` + `GET /item_price_markdown/{id}` | `{ listingId, productCode? }` | `{ inSale, promotionId, percentOff, endDate, owned, … }` | ✅ Built |
+| `set_listing_markdown` | `POST`/`PUT /item_price_markdown` | `{ listingId, productCode, percentOff, endDate }` | `{ promotionId, percentOff, endDate }` | ✅ Built |
+| `remove_listing_markdown` | `PUT`/`DELETE /item_price_markdown` | `{ listingId, productCode? }` | `{ removed, clearedOwned }` | ✅ Built |
+
+**Markdown sale vs other Marketing API tools**
+
+| Feature | API | Buyer-facing effect | Admin control |
+|---------|-----|---------------------|---------------|
+| Sale event (markdown) | `item_price_markdown` | % off + strikethrough “was” price; can lock price increases (25019) | Edit modal → Sale event |
+| Volume discount | `item_promotion` | Multi-buy tiers (e.g. buy 2 save %) | Edit modal → Volume pricing |
+| Promoted Listings (CPS) | `ebay-manage-ads` campaign/ads | Seller ad fee on sale; not a buyer discount | Edit modal → Promote |
+
+**Markdown implementation notes**
+
+- Create uses `promotionStatus: "SCHEDULED"` with a near-future `startDate` (~45s) so remove/delete works before the promo flips to `RUNNING`.
+- `RUNNING` value-based markdowns often ignore inventory removals on PUT; KK-owned promos are ended early (`endDate` ≥ start+24h) then deleted when ENDED. Shared store sales that refuse removal surface a Seller Hub error.
+- Columns: `products.ebay_markdown_promo_id`, `ebay_markdown_pct`, `ebay_markdown_ends_at`.
 
 #### `ebay-migrate-listings` — ✅ DEPLOYED
 Migration + scan handler:
@@ -1297,11 +1314,15 @@ Job: ebay-sync-inventory-reconcile
 
 ## 5. Phase 4 — Promoted Listings (Marketing API)
 
-> **Priority:** 🔵 LATER — revenue growth, gated on eBay volume
-> **Prerequisite:** Phase 1 (listings must be API-managed), Phase 3 (inventory must be accurate)
-> **Scope note:** `sell.marketing` is already added; this phase is still gated on eBay sales volume and conversion maturity.
+> **Status (MVP):** ✅ **Shipped** — Promoted Listings General (CPS) create/ensure campaign, add/remove listing ads, update bid %, edit-modal UI, live rate in Est Profit.  
+> **Still later:** revenue budget cap, daily ROAS CRON, full campaign dashboard, Priority/CPC.  
+> **Ops note:** `ad_campaign` requires app + user `sell.marketing`. If calls return 403 ACCESS, enable the scope on the eBay developer keyset and **reconnect eBay** in Admin → Settings. Token refresh falls back without marketing so core listing ops keep working.
 
-> ⚠️ **Gate:** Only proceed with this phase if eBay is already producing meaningful sales volume and listings are converting well. Promoted Listings amplifies what you already have — if listing quality, category mapping, or pricing aren't dialed in, you're paying to amplify problems. Review eBay conversion rates and revenue trends before investing here.
+> **Priority:** 🔵 LATER for remaining Phase 4 pieces (budget/ROAS dashboard)
+> **Prerequisite:** Phase 1 (listings must be API-managed), Phase 3 (inventory must be accurate)
+> **Scope note:** Consent URL includes `sell.marketing`; the developer app must also allow that scope.
+
+> ⚠️ **Gate (remaining features):** Budget auto-pause / ROAS dashboard still gated on meaningful volume. MVP ad-rate control is available now once OAuth marketing access is granted.
 
 ### 5.1 Goal
 

@@ -437,8 +437,148 @@ export function createEditModalContext({
         document.getElementById("editStatus").textContent = `\u26a0\ufe0f ${variantFetchSummary.failures.length} variant eBay detail lookup(s) failed. Fallback image/qty controls are shown where available; you can still edit and save.`;
       }
 
-      document.getElementById("editAdRate").value = String(deps.getAdRatePct());
-      refreshEditPreview(p);
+      // Sale event (buyer markdown) — sync live from Marketing API
+      const saleEnabled = document.getElementById("editSaleEnabled");
+      const saleFields = document.getElementById("editSaleFields");
+      const salePct = document.getElementById("editSalePct");
+      const saleEnd = document.getElementById("editSaleEnd");
+      const saleStatus = document.getElementById("editSaleStatus");
+      const listingIdForSale = currentActiveListingId(p._linkCheck) || p.ebay_listing_id;
+      p._ebayMarkdownPromoId = p.ebay_markdown_promo_id || null;
+      p._ebayMarkdownPct = p.ebay_markdown_pct != null ? Number(p.ebay_markdown_pct) : null;
+      p._ebayMarkdownEndsAt = p.ebay_markdown_ends_at || null;
+      p._ebayMarkdownShared = false;
+      const defaultSaleEnd = () => {
+        const d = new Date();
+        d.setDate(d.getDate() + 30);
+        return d.toISOString().slice(0, 10);
+      };
+      const applySaleUi = (inSale, percentOff, endDate, note, meta = {}) => {
+        p._ebayMarkdownPromoId = meta.promotionId || (inSale ? p._ebayMarkdownPromoId : null);
+        p._ebayMarkdownPct = inSale && percentOff != null ? Number(percentOff) : null;
+        p._ebayMarkdownEndsAt = inSale && endDate ? endDate : null;
+        p._ebayMarkdownShared = !!meta.shared;
+        if (saleEnabled) saleEnabled.checked = !!inSale;
+        if (saleFields) saleFields.classList.toggle("hidden", !inSale);
+        if (salePct) {
+          salePct.value = String(inSale && percentOff != null ? Number(percentOff) : 10);
+        }
+        if (saleEnd) {
+          const iso = endDate || null;
+          saleEnd.value = iso ? String(iso).slice(0, 10) : defaultSaleEnd();
+        }
+        if (saleStatus) saleStatus.textContent = note || "";
+      };
+
+      if (listingIdForSale && p.ebay_status === "active") {
+        if (saleStatus) saleStatus.textContent = "Syncing sale event…";
+        try {
+          const saleSync = await callEdge("ebay-manage-listing", {
+            action: "sync_listing_markdown",
+            listingId: String(listingIdForSale),
+            productCode: p.code,
+          });
+          if (saleSync?.success) {
+            const endNote = saleSync.endDate
+              ? ` until ${new Date(saleSync.endDate).toLocaleDateString()}`
+              : "";
+            const sharedNote = saleSync.shared ? " (shared store sale)" : "";
+            applySaleUi(
+              !!saleSync.inSale,
+              saleSync.percentOff,
+              saleSync.endDate,
+              saleSync.inSale
+                ? `In sale: ${saleSync.percentOff}% off${endNote}${sharedNote}`
+                : "Not in a sale event",
+              {
+                promotionId: saleSync.promotionId,
+                shared: !!saleSync.shared,
+              },
+            );
+          } else {
+            applySaleUi(
+              !!p.ebay_markdown_promo_id || p.ebay_markdown_pct != null,
+              p.ebay_markdown_pct,
+              p.ebay_markdown_ends_at,
+              saleSync?.error ? `Sale sync failed: ${saleSync.error}` : "Sale sync unavailable",
+            );
+          }
+        } catch (saleErr) {
+          console.warn("Sale event sync failed:", saleErr);
+          applySaleUi(
+            !!p.ebay_markdown_promo_id || p.ebay_markdown_pct != null,
+            p.ebay_markdown_pct,
+            p.ebay_markdown_ends_at,
+            `Sale sync failed: ${saleErr.message || saleErr}`,
+          );
+        }
+      } else {
+        applySaleUi(false, null, null, listingIdForSale ? "" : "Publish listing before adding a sale event");
+      }
+
+      // Promoted Listings General — sync live ad from Marketing API
+      const promoteEnabled = document.getElementById("editPromoteEnabled");
+      const promoteFields = document.getElementById("editPromoteFields");
+      const promoteRate = document.getElementById("editPromoteRate");
+      const promoteStatus = document.getElementById("editPromoteStatus");
+      const listingIdForAd = currentActiveListingId(p._linkCheck) || p.ebay_listing_id;
+      p._ebayAdId = p.ebay_ad_id || null;
+      p._ebayAdRatePct = p.ebay_ad_rate_pct != null ? Number(p.ebay_ad_rate_pct) : null;
+      const applyPromoteUi = (promoted, bidPct, adId, note) => {
+        p._ebayAdId = adId || null;
+        p._ebayAdRatePct = promoted && bidPct != null ? Number(bidPct) : null;
+        if (promoteEnabled) promoteEnabled.checked = !!promoted;
+        if (promoteFields) promoteFields.classList.toggle("hidden", !promoted);
+        if (promoteRate) {
+          promoteRate.value = String(
+            promoted && bidPct != null ? Number(bidPct) : (deps.getAdRatePct() || 2),
+          );
+        }
+        if (promoteStatus) promoteStatus.textContent = note || "";
+        document.getElementById("editAdRate").value = String(
+          promoted && bidPct != null ? Math.round(Number(bidPct)) : deps.getAdRatePct(),
+        );
+        refreshEditPreview(p);
+      };
+
+      if (listingIdForAd && p.ebay_status === "active") {
+        if (promoteStatus) promoteStatus.textContent = "Syncing promoted listing…";
+        try {
+          const adSync = await callEdge("ebay-manage-ads", {
+            action: "sync_listing_ad",
+            listingId: String(listingIdForAd),
+            productCode: p.code,
+          });
+          if (adSync?.success) {
+            applyPromoteUi(
+              !!adSync.promoted,
+              adSync.bidPercentage,
+              adSync.adId,
+              adSync.promoted
+                ? `Live promo rate: ${adSync.bidPercentage}%`
+                : "Not currently promoted",
+            );
+          } else {
+            applyPromoteUi(
+              !!p.ebay_ad_id,
+              p.ebay_ad_rate_pct,
+              p.ebay_ad_id,
+              adSync?.error ? `Promo sync failed: ${adSync.error}` : "Promo sync unavailable",
+            );
+          }
+        } catch (adErr) {
+          console.warn("Promoted listing sync failed:", adErr);
+          applyPromoteUi(
+            !!p.ebay_ad_id,
+            p.ebay_ad_rate_pct,
+            p.ebay_ad_id,
+            `Promo sync failed: ${adErr.message || adErr}`,
+          );
+        }
+      } else {
+        applyPromoteUi(false, null, null, listingIdForAd ? "" : "Publish listing before promoting");
+      }
+
       state.editSalesMetrics = null;
       loadAndRenderPriceRef("editPriceRef", p, "editPrice",
         m => { state.editSalesMetrics = m; deps.syncBack(state); },

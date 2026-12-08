@@ -245,7 +245,7 @@ export function offerUpdateErrorMessage(result, fallback) {
   }
   if (result?.code === "PRICE_LOCKED_BY_SALE") {
     return result.message
-      || "eBay blocked offer updates because this listing is in an active markdown/sale. End or remove that sale in Seller Hub → Marketing, then Save again to change category/policies/price.";
+      || "eBay blocked offer updates because this listing is in an active Sale event. Uncheck Sale event (buyer discount) in this Edit modal and Save, then Save your other edits again.";
   }
   return result?.message || result?.error || fallback;
 }

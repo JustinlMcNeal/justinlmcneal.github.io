@@ -22,16 +22,16 @@ function checklistItems(c) {
   const items = [
     `Component stock updated (+${c.restockedQty} units${c.stockAfter != null ? `, on-hand ${c.stockAfter}` : ""})`,
     c.virtualBundleAvailableAfter != null
-      ? `Live virtual bundle availability may now be ${c.virtualBundleAvailableAfter} — review if bundle is live`
-      : "Review live virtual bundle availability if parent bundle uses virtual BOM",
+      ? `Live virtual bundle availability is ${c.virtualBundleAvailableAfter} — parent marketplace qty sync is requested automatically when live`
+      : "Live virtual parent marketplace qty sync runs automatically when the parent is live-enabled",
     c.amazonMappingStatus === "mapped_fbm"
-      ? "Amazon FBM mapping exists — review quantity candidate in Sync Channels"
+      ? "Amazon FBM mapping exists — component/parent qty sync was requested after restock"
       : c.amazonMappingStatus === "mapped_afn"
         ? "Amazon AFN/FBA mapped — marketplace qty sync not applicable locally"
         : "No Amazon FBM mapping for component/bundle",
     c.ebayMappingStatus === "not_mapped"
       ? "No mapped eBay listing quantity to sync"
-      : `eBay mapping (${c.ebayMappingStatus.replace("_", " ")}) — review quantity or relist if needed`,
+      : `eBay mapping (${c.ebayMappingStatus.replace("_", " ")}) — component/parent qty sync was requested after restock`,
     c.kkAvailableAfter != null ? `KK component available qty is now ${c.kkAvailableAfter}` : null,
   ];
   return items.filter(Boolean);
@@ -83,7 +83,7 @@ function wireChecklist(wrap, c) {
     void openSyncDryRunModal({
       highlightVariantId: c.componentVariantId,
       highlightSku: c.componentSku,
-      contextNote: `Post-restock follow-up for ${c.componentSku} — review channel quantities manually. Sync is not run automatically.`,
+      contextNote: `Post-restock follow-up for ${c.componentSku} — component/parent channel sync is requested automatically for live virtual bundles; use Sync Channels to review.`,
     });
   });
 
@@ -119,7 +119,7 @@ function renderChecklistHtml(c) {
         <button type="button" data-followup-sync-not-needed class="border border-gray-500 px-2 py-1 text-[9px] font-black uppercase">Sync Not Needed</button>
         <button type="button" data-followup-sync-completed class="border border-emerald-700 text-emerald-900 px-2 py-1 text-[9px] font-black uppercase">Sync Completed</button>
       </div>
-      <p class="text-[9px] text-green-800">Channel sync is not run automatically after restock.</p>
+      <p class="text-[9px] text-green-800">Live virtual bundle parents are auto-synced after restock; confirm marketplace qty if needed.</p>
     </div>`;
 }
 

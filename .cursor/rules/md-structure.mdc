@@ -1,0 +1,109 @@
+---
+description: Markdown docs — checkboxes, status tags, writing/verification standards
+globs: docs/**/*.md
+alwaysApply: false
+---
+
+# Markdown Structure Rules
+
+Required formatting for audit, progression, to-do, implementation, bug, and security docs. Templates: `.cursor/rules/md-templates.mdc`.
+
+## Core formatting
+
+- Clear headings, short sections, action-focused wording
+- Prefer checklists over long paragraphs
+- Do not mix completed and incomplete items without clear labels
+- Every task describes a specific action or outcome (no “fix stuff”)
+
+## Checkboxes
+
+```md
+- [ ] Task description here
+- [x] Completed task
+```
+
+Invalid: `-[ ]`, `-[X]`, `- []`, `- [done]`
+
+Optional tags:
+
+```md
+- [ ] [BLOCKED] Waiting on another issue
+- [ ] [IN PROGRESS] Started
+- [ ] [VERIFY] Needs testing
+- [x] [DONE] Complete and verified
+```
+
+Tags: `TODO`, `IN PROGRESS`, `VERIFY`, `BLOCKED`, `DONE`, `DEFERRED`, `NEEDS REVIEW`, `RISK`, `BUG`, `SECURITY`, `DATABASE`, `FRONTEND`, `BACKEND`, `API`, `TESTING`, `DOCS`
+
+## Standard layout
+
+```md
+# Document Title
+
+## Summary
+## Current Status
+## Scope
+## Out of Scope
+## Checklist
+## Implementation Notes
+## Verification Steps
+## Risks / Concerns
+## Final Status
+```
+
+## Writing rules for AI
+
+- Start with clear `# Title`; `##` major sections; `###` subsections
+- Checkbox lists for actions, verification, bugs, follow-ups
+- Include verification for technical work; security checks for auth/payments/PII/Amazon/admin
+- Include completion criteria for implementation docs
+- Do not mark complete unless user or tool output confirms; do not invent completed work
+- Do not remove unfinished tasks unless instructed
+- Preserve previous completed checklist items when updating
+- Add new tasks under the correct section
+
+## Task standards
+
+Good: `- [ ] Add RLS policy to block non-admin access to Amazon order PII.`  
+Bad: `- [ ] Fix Amazon` / `Update stuff` / `Make better`
+
+Each task answers: what, where, how we know it’s done.
+
+## Verification checklist (recommended)
+
+- [ ] Feature works in expected workflow
+- [ ] Unauthorized users blocked from restricted data
+- [ ] No secrets in client-side code
+- [ ] No PII in logs
+- [ ] Database writes correct
+- [ ] Errors handled clearly
+- [ ] Mobile/responsive if applicable
+
+## Completion standards
+
+Do not mark complete unless required tasks + verification done, no critical/high risks remain, limitations documented, Final Status updated.
+
+## Update rules
+
+- Preserve `- [x]` items; do not revert unless instructed
+- Add tasks under the most relevant section
+- Keep heading style; add Update Log for major changes
+- Do not delete history unless asked
+- Move to Completed only if the doc already uses that pattern
+
+```md
+## Update Log
+
+### YYYY-MM-DD
+
+- [x] Added findings / checklist / verification
+```
+
+## File naming
+
+Prefer kebab-case: `amazon-spapi-audit.md`, `shippo-label-implementation.md`  
+Avoid: `notes.md`, `stuff.md`, `todo.md`, `fixes.md`
+
+## Final rule
+
+When in doubt: Summary → Scope → Checklist → Implementation Notes → Verification → Final Status, with `- [ ]` / `- [x]` for all actionable work.

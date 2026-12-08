@@ -14,6 +14,7 @@ import {
   parseInventorySyncRunContext,
   targetQtyFromAvailable,
 } from "./inventoryAmazonSyncUtils.ts";
+import { loadEbayDoNotListProductIds } from "./ebayDoNotList.ts";
 
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 export const INVENTORY_EBAY_SYNC_DEFAULT_LIMIT = 25;
@@ -177,7 +178,15 @@ export async function loadEbaySyncCandidates(
   const { data, error } = await query.limit(cap * 2);
   if (error) throw new Error("database_error");
 
-  const enriched = await enrichCandidatesWithCacheOfferIds(client, (data || []) as EbaySyncCandidate[]);
+  const rows = (data || []) as EbaySyncCandidate[];
+  const blocked = await loadEbayDoNotListProductIds(
+    client,
+    rows.map((row) => row.product_id),
+  );
+  const enriched = await enrichCandidatesWithCacheOfferIds(
+    client,
+    rows.filter((row) => !blocked.has(String(row.product_id))),
+  );
   return enriched
     .filter(isEligibleCandidate)
     .slice(0, cap);
@@ -270,7 +279,7 @@ function bestBulkResponseStatus(responses: unknown[]): {
 async function validateOfferActive(
   accessToken: string,
   item: EbayQuantityPatchItem,
-): Promise<{ ok: boolean; error?: string; errorCode?: string }> {
+): Promise<{ ok: boolean; error?: string; errorCode?: string; liveQty?: number | null; alreadyMatched?: boolean }> {
   if (!item.offerId) {
     return { ok: false, error: "missing_offer_id", errorCode: "missing_offer_id" };
   }
@@ -312,7 +321,14 @@ async function validateOfferActive(
     return { ok: false, error: "sku_mismatch", errorCode: "stale_mapping" };
   }
 
-  return { ok: true };
+  const liveQtyRaw = offerRes.data.availableQuantity;
+  const liveQty = Number.isFinite(Number(liveQtyRaw)) ? Math.max(0, Math.trunc(Number(liveQtyRaw))) : null;
+  // Stale local cache often disagrees with live eBay; treat live match as success.
+  if (liveQty != null && liveQty === item.targetQty) {
+    return { ok: true, liveQty, alreadyMatched: true };
+  }
+
+  return { ok: true, liveQty };
 }
 
 async function postBulkQtyUpdate(
@@ -453,6 +469,21 @@ export async function processEbayQuantityPatches(params: {
       continue;
     }
 
+    if (validation.alreadyMatched) {
+      if (!params.preview) {
+        await updateEbayCacheQtyAfterPush(params.client, item, params.now);
+      }
+      succeeded += 1;
+      results.push({
+        ...base,
+        status: "success",
+        previousQty: validation.liveQty ?? item.previousQty,
+        responseRef: "live_already_matched",
+      });
+      if (i < params.items.length - 1) await sleep(EBAY_CACHE_DELAY_MS);
+      continue;
+    }
+
     if (params.preview) {
       succeeded += 1;
       results.push({ ...base, status: "success", responseRef: "preview" });
@@ -462,13 +493,26 @@ export async function processEbayQuantityPatches(params: {
 
     const patch = await patchEbayQuantityLive(params.accessToken, item);
     if (!patch.ok) {
-      failed += 1;
-      results.push({
-        ...base,
-        status: "failed",
-        error: patch.error,
-        errorCode: patch.errorCode,
-      });
+      // Race: eBay may already be at target (e.g. sold to OOS) while cache was stale.
+      const recheck = await validateOfferActive(params.accessToken, item);
+      if (recheck.ok && recheck.alreadyMatched) {
+        await updateEbayCacheQtyAfterPush(params.client, item, params.now);
+        succeeded += 1;
+        results.push({
+          ...base,
+          status: "success",
+          previousQty: recheck.liveQty ?? item.previousQty,
+          responseRef: "live_already_matched_after_error",
+        });
+      } else {
+        failed += 1;
+        results.push({
+          ...base,
+          status: "failed",
+          error: patch.error,
+          errorCode: patch.errorCode,
+        });
+      }
     } else {
       await updateEbayCacheQtyAfterPush(params.client, item, params.now);
       succeeded += 1;

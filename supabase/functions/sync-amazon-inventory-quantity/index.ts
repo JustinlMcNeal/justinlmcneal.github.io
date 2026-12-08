@@ -28,7 +28,7 @@ import {
 
 } from "../_shared/inventoryAmazonSyncUtils.ts";
 
-import { readSyncEnvConfig } from "../_shared/amazonSyncAccountUtils.ts";
+import { hasActiveAmazonSellerConnection, readSyncEnvConfig } from "../_shared/amazonSyncAccountUtils.ts";
 
 
 
@@ -212,7 +212,15 @@ Deno.serve(async (req) => {
 
   const requestedBy = admin.userId ?? null;
 
+  const amazonConnected = await hasActiveAmazonSellerConnection(serviceClient);
 
+  if (!amazonConnected && !wantsPreview) {
+    return json({
+      ok: false,
+      error: "amazon_auth_paused",
+      hint: "Amazon SP-API is paused (seller disconnected). Reconnect after renewing Professional, or use preview:true.",
+    }, 403);
+  }
 
   try {
 

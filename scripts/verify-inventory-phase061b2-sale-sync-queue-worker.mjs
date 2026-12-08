@@ -226,20 +226,17 @@ function verifyMockedMatrix() {
 
   const types = readText("supabase/functions/_shared/saleChannelSyncTypes.ts");
 
-  const matrix = [
-    { fn: "resolveSaleTargetChannels", kk: ["amazon", "ebay"], amazon: ["ebay"], ebay: ["amazon"] },
-  ];
-
-  if (!types.includes('if (sourceChannel === "kk") return ["amazon", "ebay"]')) {
-    errors.push("KK → Amazon + eBay target rule missing");
+  // All marketplace sales align Amazon + eBay (including sale source) to KK available.
+  if (!types.includes('return ["amazon", "ebay"]')) {
+    errors.push("Sale sync must always target Amazon + eBay");
   }
-  if (!types.includes('if (sourceChannel === "amazon") return ["ebay"]')) {
-    errors.push("Amazon → eBay only rule missing");
+  if (types.includes('if (sourceChannel === "ebay") return ["amazon"]')) {
+    errors.push("Stale eBay→Amazon-only rule still present (oversell risk)");
   }
-  if (!types.includes('if (sourceChannel === "ebay") return ["amazon"]')) {
-    errors.push("eBay → Amazon only rule missing");
+  if (types.includes('if (sourceChannel === "amazon") return ["ebay"]')) {
+    errors.push("Stale Amazon→eBay-only rule still present (oversell risk)");
   }
-  notes.push("Source-channel target rules in types module");
+  notes.push("Sale sync always targets Amazon + eBay (incl. source channel)");
 
   if (!types.includes("buildSalePushTargetIdempotencyKey")) {
     errors.push("Per-target idempotency key helper missing");
@@ -267,7 +264,10 @@ function verifyMockedMatrix() {
   if (!ebay.includes("sale_sync_gate_off")) errors.push("eBay gate-off dry_run hint missing");
   const amazon = readText("supabase/functions/_shared/saleChannelSyncAmazonTarget.ts");
   if (!amazon.includes("sale_sync_gate_off")) errors.push("Amazon gate-off dry_run hint missing");
-  notes.push("Gate-off dry_run behavior");
+  if (!amazon.includes("inactive_can_update")) {
+    errors.push("Amazon sale sync must align inactive_can_update qty (OOS)");
+  }
+  notes.push("Gate-off dry_run behavior + inactive qty align");
 
   if (!orch.includes("rollback") && !queue.includes("rollback")) {
     notes.push("No stock rollback in sale sync runtime");

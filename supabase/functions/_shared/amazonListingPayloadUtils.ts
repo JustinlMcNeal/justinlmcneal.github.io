@@ -155,6 +155,7 @@ const LANGUAGE_TAG_ATTRIBUTES = new Set([
   "special_feature",
   "style",
   "strap_type",
+  "handbag_silhouette",
 ]);
 
 /** Browse-tree codes and similar attrs use marketplace_id only (no language_tag). */
@@ -192,6 +193,8 @@ const NUMERIC_ATTRIBUTES = new Set([
   "manufacturer_maximum_age",
   "number_of_items",
   "number_of_compartments",
+  "model_year",
+  "item_package_quantity",
 ]);
 
 const PRODUCT_TYPE_EXCLUDED_ATTRIBUTES: Record<string, Set<string>> = {
@@ -1276,6 +1279,7 @@ function buildOfferOnlyListingsItemRequestBody(
   const price = numericValue(draftPayload.price);
   if (price !== null && price >= 0) {
     attributes.purchasable_offer = [{
+      audience: "ALL",
       marketplace_id: marketplaceId,
       currency: "USD",
       our_price: [{
@@ -1297,6 +1301,7 @@ function buildOfferOnlyListingsItemRequestBody(
     attributes.fulfillment_availability = [{
       fulfillment_channel_code: fulfillmentChannel,
       quantity,
+      lead_time_to_ship_max_days: 2,
     }];
   }
 
@@ -1371,6 +1376,7 @@ export function buildListingsItemRequestBody(
   const price = numericValue(draftPayload.price);
   if (price !== null && price >= 0) {
     attributes.purchasable_offer = [{
+      audience: "ALL",
       marketplace_id: marketplaceId,
       currency: "USD",
       our_price: [{
@@ -1392,6 +1398,7 @@ export function buildListingsItemRequestBody(
     attributes.fulfillment_availability = [{
       fulfillment_channel_code: fulfillmentChannel,
       quantity,
+      lead_time_to_ship_max_days: 2,
     }];
   }
 

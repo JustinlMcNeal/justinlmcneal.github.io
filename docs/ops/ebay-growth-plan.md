@@ -3,6 +3,8 @@
 **Goal:** $500 eBay revenue per month (~36 sales at ~$14 average).
 **Started:** Nov 10, 2026
 
+**Active execution (bundles / 2-packs):** [`../plans/ebay/01-bundles/`](../plans/ebay/01-bundles/) — this file stays historical ops context and checklists; new phased work runs under `docs/plans/`. Multi-item follow-up (~2–3 weeks after 2026-12-05 go-live): [`../plans/ebay/01-bundles/FOLLOWUP.md`](../plans/ebay/01-bundles/FOLLOWUP.md) (baseline [`BASELINE.md`](../plans/ebay/01-bundles/BASELINE.md)).
+
 ---
 
 ## Where we are
@@ -74,9 +76,33 @@ The report uses data from before the Nov 10 fixes, so it still shows 3-day handl
   - **12%:** hats (KK-0001, KK-0016) and the balaclava (KK-0070)
   - **10%:** Cat Ear Beanie (KK-0017; thin margin at $13.99) and the keychains/charms (KK_0066, KK-0008, KK-0013, KK-0023, KK-0059, KK-0071, KK-0072, KK-0073)
   - Everything else stays at 8%.
-- [x] **KK-0039 Cherry Pendant was showing out of stock on eBay** even though 3 red ones are in stock. The website lists it in 3 colors but the eBay listing only sells Red, and the Blue and Green stock (0) kept overwriting the eBay quantity. Restored eBay to 3 and tied the listing to the Red variant.
+- [x] **KK-0039 Cherry Pendant was showing out of stock on eBay** even though 3 red ones are in stock. The website lists it in 3 colors but the eBay listing only sells Red, and the Blue and Green stock (0) kept overwriting the eBay quantity. Restored eBay to 3 and tied the listing to the Red variant. The eBay cache refresh now keeps that link (deployed and tested), so it can't happen again.
 
 Scripts: `ebay-growth-quick-wins.mjs` (ads, handling, price, discount), `sync-ebay-photos-from-site.mjs`, `set-main-photo.mjs`, `apply-ebay-listing-fixes.mjs` (titles, item specifics), `ebay-holiday-ad-rates.mjs` (all in `scripts/supabase/`).
+
+## Sales push with what we have (Nov 10)
+
+No buying until the KK account covers the next parcel (about $187; it has about $50). The parcel stays planned in Admin → Parcels.
+
+**What the numbers showed.** In 30 days the 20 live listings got about 220 views in total, and 7 listings got 4 or fewer. Our prices are at or under what sells on eBay, so the problem is being seen, not price. About 115 buyers are watching our items, most of them on the beanies (KK-0001 27, KK-0017 19), the 8-ball (22) and the yogurt charm (14).
+
+- [x] **Black Friday / Cyber Monday sale, now until Dec 1** (strikethrough price; eBay alerts watchers to price drops). Every listing gets the biggest of 20/15/10% off that still leaves at least $2.50 profit after fees, ads, the free-shipping label and landed cost. Listings with only 1–2 units left get at most 10%.
+
+  | Off | Listings |
+  |---|---|
+  | 20% | KK-0002 tote $15.98, KK-0010 Celtic bracelet $15.19, KK-0016 fuzzy beanie $11.99, KK-0023 starry bear $11.19, KK-0069 koi coin $11.19, KK-0070 balaclava $15.99 |
+  | 15% | KK_0066 8-ball $11.04, KK-0067 elephant coin $11.04 |
+  | 10% | KK-0001 earflap beanie $17.99 (2 left), KK-0006 celestial bag $22.47 (1 left), KK-0013 cherry charm $11.69 |
+  | none (too little profit) | KK-0008, KK-0017, KK-0028, KK-0032, KK-0039, KK-0059, KK-0071, KK-0072, KK-0073 |
+
+  Check: `node scripts/supabase/ebay-holiday-sale.mjs --status`. It ends by itself on Dec 1; `--end --apply` ends it early.
+- [x] **Ad rates raised to eBay's suggested rate** where the sale price still leaves room: tote, celestial bag and Celtic bracelet 8% → 12%, balaclava 12% → 13%. The Dec 15 revert puts them back to 8% too.
+- [x] Checked "buy 2+ save 10%": every listing is already in one of the three order discounts (beanies, charms, mix & match).
+- [ ] **Offers to watchers don't work for us.** We sent 36 this year (8-ball 19, pear charm 11, others) and none were accepted. eBay doesn't count the variation listings (the beanies, which have most of the watchers) as eligible for offers. The sale reaches those watchers instead. `send-ebay-watcher-offers.mjs` checks eligibility and sends 15% offers if new watchers become eligible.
+- [ ] **KK-0022 Leopard Beanie** shows "Out of stock" on eBay but has 1 Khaki in the admin. Push it to eBay only if that Khaki isn't also listed on Amazon, so it can't sell twice.
+- [x] **KK_0064 Blue Bell charm relisted** as a single listing ([377636426744](https://www.ebay.com/itm/377636426744)): "Lily of the Valley Keychain Pink Purple Flower Bag Charm…", $10.99 free shipping, 4 in stock, Best Offer (auto-accept $9.49), 10% ad. It uses only the purple photo, because the other site photos show the sold-out white and silver ones. Stock sync is tied to the Purple/Gold variant (`relist-kk0064-single.mjs`).
+- **KK-0058 Halloween bracelet** (6 left) stays ended; it's out of season.
+- [ ] **Nov 24:** compare views and sales against these numbers. If the 20% items still have no views, the problem is search placement (titles and categories), not price.
 
 ---
 
@@ -123,9 +149,75 @@ To copy website photos onto eBay again later: `node scripts/supabase/sync-ebay-p
 ### Grow the catalog (the biggest lever)
 
 - [ ] Get to **60+ active listings**. We have 23. More listings means more chances to show up in search.
-- [ ] Add **10–15 novelty items per parcel**: charms, keychains, lucky coins, gift-y items that are unusual on eBay US. Avoid plain commodity items (basic beanies, basic jewelry).
+- [ ] Add **10–15 new items per parcel**. Start with the Terapeak shortlist below. Charms and keychains turned out to be brand-dominated or priced under $5.
 - [ ] Look for compliant replacements for the coins and the Trader Joe's bag. Same buyers, but no trademarks or adult wording.
 - [ ] Before buying, check eBay **sold** listings (Seller Hub → Research / Terapeak): we want items that sell several times a week at $10+ where US sellers don't dominate.
+
+### Terapeak research (Nov 10): what to buy next
+
+Source: eBay sold listings, last 90 days, new condition, about 90 searches. "Sales/week" counts only **unbranded** listings that sold for **$10+ including shipping** (the slice we can actually compete in), across the top 50 listings for that search.
+
+**What doesn't work:**
+- Bag charms, food keychains, Y2K keychains, and boba or matcha charms are mostly Jellycat, Coach, Sanrio or Dior.
+- Unbranded charms, funny pins, bow clips and fidget clickers sell at $0.20–$5 with free shipping from China sellers, which is below our label cost.
+- Lucky coins are already blocked.
+
+**Shortlist (ranked):**
+
+| # | Item | Sales/week | Price that sells | Competition | Fits with |
+|---|---|---|---|---|---|
+| 1 | Touchscreen thermal waterproof winter gloves | ~18 | $14–16 | One seller has 40% of sales | New category |
+| 2 | Crystal or copper energy bead bracelets (citrine, tiger eye, evil eye triple protection) | ~17 | $10–12 | Spread out (top listing 12%) | KK-0010 bracelets |
+| 3 | Cable knit beanie (cuffless or braided) | ~12 | $11 | Spread out | Beanie line |
+| 4 | Faux fur earflap trapper hat (aviator or ushanka style) | ~11 | $12–14 | Very spread out (top listing 9%) | KK-0001 earflap beanie |
+| 5 | Fuzzy socks multipack (3 pairs, knee high or striped) | ~10 | $14–18 | Spread out | Gift bundles |
+| 6 | Fleece-lined tights (translucent "fake skin" style) | ~8 | $12–13 | Top listing 27% | New category |
+| 7 | 3-in-1 balaclava hat and neck warmer (women's knit version) | ~8 | $12–23 | Women's knit version has only 5 sellers | Beanie line |
+| 8 | Satin-lined or fleece-lined slouchy beanie | ~7 | $12–17 | Very spread out | Beanie line |
+| 9 | Rhinestone hair claw clip (butterfly or Christmas) | ~6 | $10–15 | Spread out | Hair accessories |
+| 10 | Rhinestone Christmas brooch (Santa, wreath, sleigh) | ~6, rising into Dec | $11–12 | One seller has 28% of sales | Pins (KK-0032) |
+| 11 | Faux fur headband ear warmer | ~5 | $10–22 | Very spread out | Winter accessories |
+| 12 | Mood ring (stainless band or adjustable heart) | ~3.5 | $11–14 | Spread out | Novelty jewelry |
+| 13 | Red cherry earrings | ~3 | $10–12 | Spread out | KK-0039 cherry necklace (bundle) |
+
+**Optional, but batteries:** rechargeable hand warmers 2-pack (~8/week at $11–15) and heated gloves (~27/week, many around $11.50). Both sell well, but lithium batteries may not be allowed in our China parcel. Ask the forwarder first.
+
+**Rough profit check:**
+- Gloves at $14.99 with free shipping: about $3 profit per sale. That assumes eBay fees of about $2.40 (13.25% + $0.40), an 8% ad of $1.20, a label of about $5.30, and about $3 for the item plus its share of freight.
+- Bracelets at $11.99: also about $3 per sale, because they ship at the $4.85 label rate.
+- Rule of thumb: don't list anything that has to sell below $10.
+
+**In the parcel planner (Nov 10):**
+- Suppliers were picked without a 1688 login. Web search finds 1688 product pages, and product pages open without logging in (only 1688 search requires one).
+- "Sold" is the 1688 lifetime count. Profit per sale comes from the planner math and our shipping history.
+
+| Item | 1688 offer | ¥/unit | Weight | Sold | eBay price | Profit per sale |
+|---|---|---|---|---|---|---|
+| Touchscreen waterproof ski gloves | [991437413653](https://detail.1688.com/offer/991437413653.html) | 4.50 | 100 g | 17,487 | $14.99 | $4.87 |
+| Cute women's touchscreen gloves | [814067890974](https://detail.1688.com/offer/814067890974.html) | 10.50 | 85 g | 23,340 | $14.99 | $4.20 |
+| Tiger eye / citrine bead bracelet | [940121203853](https://detail.1688.com/offer/940121203853.html) | 2.60 | 18 g | 1,475 | $11.99 | $3.64 |
+| Coral fleece socks, 3-pack | [735088595991](https://detail.1688.com/offer/735088595991.html) | 3.75 | 300 g | 273,452 | $15.99 | $2.74 |
+| Faux fur trapper hat | [842937911177](https://detail.1688.com/offer/842937911177.html) | 10.43 | 210 g | 978 | $14.99 | $2.43 |
+| Bear ear knit hood with scarf | [683320388334](https://detail.1688.com/offer/683320388334.html) | 18.00 | 195 g | 9,614 | $15.99 | $2.33 |
+| Foldable plush earmuffs (replaces the fur headband) | [737989669390](https://detail.1688.com/offer/737989669390.html) | 3.90 | 120 g | 44,267 | $11.99 | $1.93 |
+
+- Removed the cable knit and satin-lined beanies. There was no good 1688 source: the satin one needs a 1,000-unit order, and the cable ones cost ¥13+. Restocking our existing beanies instead.
+- Restocks added:
+
+| Product | Qty | Colors |
+|---|---|---|
+| KK-0001 | 8 | Cream 3, Pink 3, Black 2 |
+| KK-0035 | 4 | Black 4 |
+| KK-0022 | 4 | Brown 2, White 2 (relist on eBay when it arrives) |
+| KK-0012 | 8 | Black 3, Gold 2, Silver 3 (¥6 is an estimate; check the 1688 page) |
+
+- Raised quantities on the best performers: ski gloves 16, bracelets 20, cute gloves 8.
+- **The whole parcel:** about 92 units, 13 kg, about $187 including shipping. If everything sells, about $373 profit.
+- **Planner readiness:** it shows "getting close" because shipping is about 56% of the cost. These items are cheap, so ordering more barely lowers that share (138 units only gets it to 52%). Judge this parcel on profit per dollar instead.
+
+- Fleece-lined tights were removed. They weigh about 250 g, so profit is about $0.04 at the $13.99 price that sells.
+
+**Timing:** a parcel ordered now lands in early December. Winter items (1–8, 11) keep selling through February. Christmas-only items (10, and the Christmas claw clips) only pay off if they arrive by about Dec 5. Otherwise skip them until next year.
 
 ---
 

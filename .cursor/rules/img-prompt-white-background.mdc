@@ -1,0 +1,18 @@
+---
+description: Amazon/main product image prompt — white background, no branding, 1:1
+alwaysApply: false
+---
+
+# Image Prompt: White Background (Main)
+
+Use this prompt when generating or editing an Amazon/main marketplace product image.
+
+Create a clean Amazon product main image using the provided product photo as the exact reference. Show only the product on a pure white background (#FFFFFF). Keep the full item visible with no cropping, centered, and filling about 85% of the image frame.
+
+Place the product at a natural slight diagonal angle, similar to a professional e-commerce flat lay. Use bright, soft, even lighting with minimal natural shadow. Preserve the product’s real shape, colors, materials, proportions, and details exactly as shown in the reference image.
+
+Match KARRY KRAZE catalog photography quality: sharp, realistic, fashion-forward, and trustworthy — the same clean, shoppable look as product cards on the Karry Kraze storefront, but without any on-image branding because this is a marketplace main image.
+
+The final image should look like a high-resolution professional marketplace product photo: sharp, realistic, clean, and ready for an Amazon listing.
+
+Do not add text, logos, badges, props, hands, packaging, decorative backgrounds, borders, brand colors, pink/peach accents, or extra objects. Do not alter the product design, color, layout, or included parts. Use a square 1:1 composition.

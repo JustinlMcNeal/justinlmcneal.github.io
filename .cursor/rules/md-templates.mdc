@@ -1,0 +1,135 @@
+---
+description: Full Markdown templates for audit, progression, todo, feature, bug, security docs
+globs: docs/**/*.md
+alwaysApply: false
+---
+
+# Markdown Document Templates
+
+Use with `.cursor/rules/md-structure.mdc`. Pick the matching template.
+
+## 1. Audit
+
+```md
+# Audit: [Area Name]
+
+## Summary
+## Audit Status
+- [ ] Not started / In progress / Findings documented / Fixes planned / Fixes completed / Verified
+
+## Areas Reviewed
+- [ ] Frontend / Backend / Database / Authentication / Authorization / API / Logs / Security / UX / Docs
+
+## Findings
+
+### Finding 1: [Title]
+**Severity:** Low / Medium / High / Critical
+**Status:** Open / In Progress / Fixed / Verified
+**Issue:** …
+**Impact:** …
+**Recommended Fix:** …
+**Tasks:**
+- [ ] Fix / verify / document
+
+## Fix Checklist
+## Verification Checklist
+## Final Notes
+```
+
+## 2. Progression
+
+```md
+# Progression: [Project Name]
+
+## Summary
+## Overall Status
+- [ ] Planning / In progress / Testing / Blocked / Complete
+
+## Phase Progress
+
+### Phase 1: [Name]
+**Goal:** …
+**Status:** - [ ] Not started / In progress / Ready for testing / Complete
+**Tasks:** - [ ] …
+**Verification:** - [ ] …
+
+## Blockers
+## Next Steps
+## Completion Criteria
+- [ ] All phases complete
+- [ ] All verification complete
+- [ ] No critical bugs
+- [ ] Documentation updated
+```
+
+## 3. To-Do
+
+```md
+# To-Do: [Topic]
+
+## Priority Tasks
+## Secondary Tasks
+## Bugs
+## Verification
+## Completed
+- [x] …
+```
+
+## 4. Feature Implementation
+
+```md
+# Feature Implementation: [Feature Name]
+
+## Summary
+## Goal
+## Scope
+## Out of Scope
+## Requirements
+## Database Changes
+## Backend Changes
+## Frontend Changes
+## Security / Access Control
+## Testing Checklist
+## Deployment Checklist
+## Completion Criteria
+```
+
+Include typical checklist items for migrations, RLS, edge functions, loading/empty/error states, auth, no secrets client-side, happy path + unauthorized tests, smoke test, rollback plan.
+
+## 5. Bug Fix
+
+```md
+# Bug Fix: [Bug Name]
+
+## Summary
+## Current Behavior
+## Expected Behavior
+## Affected Areas
+## Reproduction Steps
+## Root Cause
+## Fix Plan
+## Verification Steps
+## Final Status
+- [ ] Open / Fixed / Verified
+```
+
+## 6. Security / Compliance
+
+```md
+# Security / Compliance: [Topic]
+
+## Summary
+## Systems In Scope
+## Data Types In Scope
+## Required Controls
+## Findings
+### Finding 1: [Title]
+**Severity:** … **Status:** …
+**Issue:** … **Fix Required:** … **Tasks:** - [ ] …
+## Verification
+- [ ] Unauthorized blocked
+- [ ] Secrets not exposed
+- [ ] No PII in logs
+- [ ] Owner/admin-only where required
+- [ ] Retention/deletion rules exist
+```
