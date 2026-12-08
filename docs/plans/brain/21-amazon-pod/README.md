@@ -8,8 +8,9 @@
 
 **Auto-chain:** off
 **Gated phases:** 11, 12
+**Auto-run-gated:** off
 
-Gated phases are run by Auto with the owner's go. Workers write docs, code, and SQL files only. They do not re-enable the subscription, deploy, resume crons, or call Amazon.
+Phases 11-12 re-enable a paid subscription and write Amazon qty. Standing go does not cover spend or that write.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · end game [`../ENDGAME.md`](../ENDGAME.md) · pause [`../../../ops/amazon-sp-api-pause.md`](../../../ops/amazon-sp-api-pause.md) · profit [`../01-foundation/PROFIT-SOT.md`](../01-foundation/PROFIT-SOT.md) · fiscal [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · channels [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · do-not-list [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md) · scores [`../01-foundation/SKU-SCORE.md`](../01-foundation/SKU-SCORE.md)
 
@@ -34,7 +35,7 @@ Amazon code is already in the repo and the Professional subscription is paused. 
 | Profit SOT | `v_order_summary_plus.profit_cents` via the Orders KPI path in `js/admin/lineItemsOrders/api.js`. The unfiltered path re-sums the latest 500 rows. If the window has 500 rows, sum per-platform (limit 10,000) and add those slices. Do not invent a second profit figure. |
 | Subscription | Re-enable only with the pause-doc checklist (Seller Central Professional, `amazon-auth-start`, live-patch secrets, `scripts/supabase/resume-amazon-crons.mjs`). |
 | Acts | Lower-only FBM qty, confirm each, undo, through `sync-amazon-inventory-quantity`. Same seatbelts as plan 04 plus plan 09 settings. |
-| Do-not-list | `products.ebay_do_not_list = true` stays off Amazon until the owner writes a per-SKU allow. Coins are untested on Amazon (DO-NOT-LIST.md). |
+| Do-not-list | Fail closed unless `ebay_do_not_list === false`. A per-SKU Amazon allow is a written owner exception. Coins are untested on Amazon (DO-NOT-LIST.md). |
 | Backorder | Site-only SKUs never reach Amazon. |
 | Ban risk | Official SP-API and first-party tables only. Pulse reads caches. It does not call SP-API. |
 | End listing | Always human. `amazon-delete-listing` is not a Brain act. |
@@ -72,13 +73,31 @@ NOT: this plan's brain-ebay-pulse or brain.html edits beside plan 22's wire or B
 NOT: solo beside anything; a fourth chat
 ```
 
+## Execution locks
+
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Proof is Node 24: `node scripts/brain/21-amazon-pod-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
+- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
+- Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- `insertDecision` only with status `proposed` or `approved`. Later statuses use the plan 05 transition helper: `approved` to `acted`, `approved` to `inconclusive`, `acted` to `reverted`. No self-transition. Experiment outcome `keep` leaves an acted decision acted. `revert` transitions only when undo runs. `inconclusive` transitions a decision only from `approved` when the act never applied. Do not DELETE `brain_decisions`.
+- Every new `brain_notifications` row stamps `decision_id` and an idempotent `dedupe_key`. No bell with a null `decision_id`. New themes are added to `PulseItem["theme"]` and `THEME_LEVERS` in `brainPulseUtils.ts`. If this plan does not edit `js/shared/adminNav.js`, do not edit `BELL_THEME_PAGES` (plan 10 owns it).
+- Smoke rows set `payload.is_test` true. Score, profit, and cover queries skip them.
+- Fail closed unless `ebay_do_not_list === false`. Never auto-end a listing.
+- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `amazonAuthUtils.ts`, and `js/shared/adminNav.js`. Do not edit one of those beside another plan that touches it. Serialize pulse edits and pulse deploys with any neighbor that touches pulse. Keep modes `preview`, `send`, and `store`. Branch a special mode before `runAllSensors` when that mode must not scan.
+- A scan, dry run, or preview that finds nothing writes zero rows.
+- Fail closed unless `ebay_do_not_list === false`. `amazon-delete-listing` is not a Brain act.
+- Amazon qty comes from `v_inventory_channel_sync_candidates` by `product_id`. Do not sum a code column.
+- `amazonAuthUtils.ts` is solo. Re-enable follows `docs/ops/amazon-sp-api-pause.md` and `scripts/supabase/resume-amazon-crons.mjs`. Do not edit auth utils unless that doc names a change.
+- Gate profit is Orders-page `profit_cents` for `complete` and `estimated_no_ad_fee`, not revenue. Tools stay outside the number.
+- New Amazon modes on pulse branch before `runAllSensors` when they do not need an eBay scan. Keep `preview`, `send`, and `store`.
+
 ## How to execute
 
-1. Leave Auto-chain off until the owner promotes the plan.
-2. Phase 1 refuses to mark the plan Active when plan 20 is not Done or the profit gate fails, unless the owner overrides in writing.
-3. One phase per chat. Paste the block from PROMPTS.md.
-4. Phases 11 and 12 are Auto plus owner go.
-5. Close updates this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`.
+1. Leave **Auto-chain:** off until promote. Promote (phase 1, once Depends are Done) sets Status Active and **Auto-chain:** on, and leaves **Auto-run-gated** as written here.
+2. After promote, one command: tell Smojo `complete plan brain/amazon-pod`. Smojo runs each eligible phase as its own job until the plan is Done or a phase is Blocked.
+3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
+4. **Auto-run-gated:** off. Smojo stops at each gated phase and waits for owner go in that chat. Standing go does not cover it. After the go, run the local CLI in the PROMPTS block. Do not invent `supabase db push`.
+5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.
 
 ## ENDGAME notes
 
