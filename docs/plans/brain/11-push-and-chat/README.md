@@ -1,75 +1,96 @@
 # KK Brain — push and chat
 
-**Goal:** Push action-level Brain items to Justin's admin devices, with a per-theme switch, and add an in-app chat that can read Brain data and file proposals without ever writing to a marketplace.
+**Goal:** Deliver action-level Brain items to Justin's admin devices through the existing Web Push stack (per-theme switch, fail-closed), add an admin-only in-app Brain chat that reads Brain tables and files proposals without marketplace writes, and retire Pulse email after one live admin push proves out.
 
-**Done when:** An action-level item can reach an admin push subscription when that theme is enabled; info items do not push; chat answers from Brain tables, can insert a proposal and a bell row, and refuses when weekly usage is missing or at least 70%; chat cannot call act or marketplace functions; one live admin push is recorded; `email_fallback` follows the owner default after that proof; plan 02's README says the honest delivery status.
+**Done when:** `brain_push_prefs` is live (ten themes seeded enabled, admin SELECT, anon revoked); `send-push-notification` refuses unauthenticated callers and forged unsigned `service_role` JWTs (`401`) while still accepting Stripe's real service-role order push and admin JWT / cron-secret Brain pushes; a successful `mode:"store"` run emits **at most one** admin digest push covering newly written `severity = 'action'` items whose themes are enabled (info/warn never push; prefs unread → skip themed push; cron/themed calls force `target:"admin"`); `mode:"chat"` on `brain-ebay-pulse` is admin JWT only, pauses when `usage_week_pct` is null/`>= 70`, reads an allowlisted Brain column set, can insert one `proposed` decision + one `warn` bell row, and never imports act/marketplace clients; Brain UI mounts through Plan 10's `index.js` pattern (`#chat` + Usage prefs subsection — no extra `brain.html` script tags); `email_fallback` lands on `brain_settings` (default `true`), flips to `false` via `settings_update` **only when smoke `sent >= 1`**, and gates `mode:"send"` only; push+chat smoke sit in `EVIDENCE.md`; plan 02 README states the honest delivery status.
 
 **Status:** Not started
 
 **Auto-chain:** off
-**Gated phases:** 9, 10
 
-Phase 9 deploys and applies SQL. Phase 10 sends one admin push. Workers do not run them.
+**Auto-run-gated:** on
 
-**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · usage [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md) · email path [`../02-ebay-pulse/EMAIL-PATH.md`](../02-ebay-pulse/EMAIL-PATH.md) · page [`../10-brain-page/README.md`](../10-brain-page/README.md)
+**Gated phases:** 10, 11
+
+Gated phases are internal apply/deploy/401 and one **admin-only** smoke push + chat (zero marketplace writes, zero spend, zero customer email/push, zero push to `main`). Smojo runs them sequentially under owner standing go via local CLI.
+
+**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · usage [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md) · email path [`../02-ebay-pulse/EMAIL-PATH.md`](../02-ebay-pulse/EMAIL-PATH.md) · page [`../10-brain-page/README.md`](../10-brain-page/README.md) · seatbelts [`../09-trust-and-seatbelts/README.md`](../09-trust-and-seatbelts/README.md) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
 
 ## Why
 
-`send-push-notification` already sends Web Push (`push_subscriptions`, VAPID). `stripe-webhook` calls it with the service-role bearer for new orders. The admin settings page calls it with the signed-in session. The function body does not check the caller, and `supabase/config.toml` has no `[functions.send-push-notification]` block. `sw.js` already opens `data.url` on click, so this plan does not need to change `js/shared/pwa.js` unless phase 1 finds the click path broken. Pulse email still goes out through Resend in `brainPulseUtils.ts` (`sendPulseEmail`). Plan 02 is Parked for email.
+`send-push-notification` already sends Web Push (`push_subscriptions`, VAPID) and is called by `stripe-webhook` (service-role bearer, `target:"admin"`, no theme) and by `pages/admin/settings.html` (currently `Authorization: Bearer ${""}` behind `PRIVILEGED_ADMIN_ACTIONS_DISABLED = true`). The function body does **not** check the caller, and `supabase/config.toml` has no `[functions.send-push-notification]` block. `sw.js` already opens `data.url` on `notificationclick`. Pulse email still goes through Resend in `brainPulseUtils.ts` (`mode:"send"` + `confirm:true`); plan 02 is Parked for email. The project sits at the ~100 Edge Function cap (HTTP `402` on 2026-12-05; ~101 local function folders), so chat must be a new `mode:` on `brain-ebay-pulse`.
+
+## What the 2026-12-07 audit fixed
+
+| Gap in the first draft | Fix in this version |
+|---|---|
+| Allowed a new `brain-chat` function "if room" while local folders already sit at ~101 and ENDGAME says **no plan adds a function**. | Locked chat home to `mode:"chat"` on `brain-ebay-pulse` (admin JWT only, no cron, no new `config.toml` function entry). |
+| Wired push + `email_fallback` on the **store** path, but `sendPulseEmail` only runs on `mode:"send"`. | Push digest runs after successful **store** (newly written action rows only). `email_fallback` gates **`mode:"send"`** only. |
+| One push per action item → morning spam when Pulse writes many `action` rows. | **One digest push per store run** (`tag = brain-action-<created_for_date>`), only for newly written `severity = 'action'` rows whose `brain_push_prefs.enabled` is true. |
+| Auth hardening would break `settings.html` (`Bearer ${""}`) and left prefs writes oddly coupled without extending Plan 09's `settings_update`. | In-code auth accepts real service-role bearer / admin JWT / `x-cron-secret` and rejects forged unsigned `service_role` JWTs. Phase 3 fixes `settings.html` Bearer. `email_fallback` is an `ALTER` + Plan 09 `settings_update` / governor extension. Prefs toggles use admin `mode:"prefs"` on `send-push-notification` (**service_role upsert** inside the function — table still has zero authenticated writes). |
+| Assumed raw `<script>` tags on `brain.html`, which fights Plan 10's **only** `index.js` + `pwa.js` shell. | Mount through Plan 10: add `#chat` panel + `index.js` lazy import; mount push prefs as a Usage-tab subsection via `usage.js` importing `push-prefs.js`. No extra script tags. |
+| Could retire email after a smoke with `sent: 0` (no admin `push_subscriptions` row). | Flip `email_fallback` to `false` only when smoke `sent >= 1`. `sent: 0` / push error leaves email on and is recorded as incomplete proof. |
+| `brain-ebay-pulse` runs `runAllSensors` before every mode today — a naive `chat` branch would scrape Pulse sensors on every question. | `mode:"chat"` branches **before** `runAllSensors` (same early-return pattern as Plan 09 `heartbeat`), after admin JWT auth + heavy governor check. |
+| No Waves / Parallel letters, required `deno` "type check", and no SQL self-test / rollback / live chat smoke. | Wave table + `Parallel = A/B`, Node/`node --check` only, `brain-push-{selftest,check,rollback}.sql`, gated apply → deploy → push+chat smoke into `EVIDENCE.md`. |
+| Gated phases waited on Cursor Auto; PROMPTS chained via `next.ps1 -Send`; prefs seed omitted Plan 07 `experiment` theme. | `**Auto-run-gated:** on` (Smojo CLI for 10–11); every phase uses `mark-phase.ps1 -Chain`; seed includes `experiment`. |
 
 ## Not this plan
 
-- Building the Brain page shell (plan 10). This plan adds two modules and their script tags.
-- Buyer replies (plan 12). Chat must not send buyer messages.
-- Qty, price, ads, title, or bundle writes. Chat must not call `brain-safe-act` or any marketplace function.
-- A new paid model vendor. Chat uses read-only queries plus proposal inserts. It does not call `ai-generate` (that function is social captions on OpenAI).
-- Order pushes. Stripe's existing order push stays, with auth added so that caller still works.
+- Building the Brain page shell (plan 10). This plan adds `push-prefs.js` + `chat.js` and wires them through Plan 10's `index.js` / `usage.js` / `#chat` panel only.
+- Buyer replies (plan 12). Chat must not send buyer messages or select buyer PII.
+- Qty, price, ads, title, or bundle writes. Chat must not call `brain-safe-act` act modes or any marketplace function.
+- A new paid model vendor or `ai-generate` call. Chat builds replies from read tools + proposal inserts (deterministic; **heavy** class for the governor).
+- Order pushes. Stripe's existing order push stays; auth must keep accepting its service-role bearer shape.
+- Quiet hours (none — `AUTONOMY.md`).
 
 ## Decisions / locked
 
 | Topic | Decision |
 |---|---|
-| Depends | Plan 10 Done (page exists). Plan 09's governor and settings table are already live. |
-| Who gets Brain pushes | `target:"admin"` only. Customers are never the audience for Brain items. |
-| What pushes | Severity `action` only. Info stays on the bell and the Today tab. |
-| Prefs | Table `brain_push_prefs`, one row per theme (`stock_sync`, `multi_buy`, `listing_health`, `ads`, `soft_profit`, `revive`, `velocity`, `support`, `health`). Default enabled. A disabled theme does not push. If the prefs table cannot be read, themed Brain pushes do not send (fail closed). Order pushes have no theme and still send after auth. |
-| Auth | In-code auth on `send-push-notification`: service-role bearer (stripe-webhook), admin JWT (settings page and Brain), or `x-cron-secret`. Add the `config.toml` block with `verify_jwt = false` only together with that in-code auth. |
-| Chat home | Phase 1 counts deployed functions. A new `brain-chat` function is allowed only if that count is safely under the cap. If the cap is unknown, add `mode:"chat"` on `brain-ebay-pulse` instead. Auto's 402 on 2026-12-05 is why. |
-| Chat tools | Read: notifications, decisions, act log, settings, push prefs, and score/experiment tables only if they exist. Write: a `brain_decisions` row with status `proposed` via `brainLog.ts`, and a `brain_notifications` row. Nothing else. |
-| Chat cost | Heavy. If `usage_week_pct` is null or >= 70, chat returns `usage_heavy_paused` and does not call a model. |
-| Email | Column `email_fallback` on `brain_settings`, default true until phase 10. Default if Justin shrugs: turn it off after the push smoke succeeds. Do not delete `sendPulseEmail`. |
-| Plan 02 | Phase 11 updates `docs/plans/brain/02-ebay-pulse/README.md` to the honest status. It stays Parked if push did not prove out. It is not marked Done just because email is off. |
-| Quiet hours | None (AUTONOMY). |
+| Depends | Plan **10** Status starts with `Done` (page + mounts exist). Plan **09** Status starts with `Done` (`brain_settings`, `brainGovernor*.ts`, `settings_update` live). Phase 1 stops otherwise. |
+| Migration | `supabase/migrations/20261223_brain_push_prefs.sql` (after Plan 09's `brain_settings`): table `public.brain_push_prefs` (`theme text unique`, `enabled boolean not null default true`) seeded with `stock_sync`, `multi_buy`, `listing_health`, `ads`, `soft_profit`, `revive`, `velocity`, `support`, `health`, `experiment` (all enabled); RLS copied from `20261117_brain_act_log.sql` (admin SELECT only, anon/PUBLIC revoked, service_role all — **zero** authenticated writes; prefs upserts go through the Edge function as `service_role`). `ALTER TABLE public.brain_settings ADD COLUMN IF NOT EXISTS email_fallback boolean not null default true`. |
+| Who / what pushes | `target:"admin"` only for Brain. Severity **`action` only** (info/warn stay on bell + Today). Themes match the seed list; unknown theme → skip push (fail closed). |
+| Digest | After store upsert (`ignoreDuplicates: true`), take the returned `dedupe_key` rows as `writtenKeys`, then `freshAction = rows.filter(r => writtenKeys.has(r.dedupe_key) && r.severity === 'action')` (re-runs write 0 keys → 0 pushes). If any survive the prefs gate, send **one** digest (`title` like `KK Brain — N action item(s)`, `url` `/pages/admin/brain.html#today`, `tag` `brain-action-<created_for_date>`, `themes: string[]` of enabled matched themes). Cron/themed Brain calls **force** `target:"admin"` (never `customers`/`all`). Await the push so JSON can include `push_error`; never fail the store on push failure. Light class. |
+| Prefs fail-closed | Themed Brain push skipped when `brain_push_prefs` cannot be read or every matched theme is disabled. Order pushes (no theme / no themes list) still send after auth. |
+| Auth | In-code on `send-push-notification`: real service-role bearer only (constant-time vs `SUPABASE_SERVICE_ROLE_KEY` — forged unsigned `{"role":"service_role"}` JWTs → `401`), admin JWT (settings + Brain prefs), or `x-cron-secret` (pulse). Add `[functions.send-push-notification] verify_jwt = false` in the same change. CORS allow-headers include `x-cron-secret`. Fix `pages/admin/settings.html` to send the signed-in session access token (leave `PRIVILEGED_ADMIN_ACTIONS_DISABLED` as-is). |
+| Chat home | **`mode:"chat"` on `brain-ebay-pulse` only** — never a new Edge Function. Extend `Mode` with `"chat"` (preserve `preview`/`send`/`store` and any `score`/`evaluate`/`heartbeat`/`revive` modes already present). After top-level auth, if `mode === "chat"`: require admin JWT (cron secret → `403`/`401`), run `isHeavyAllowed`, handle tools, **return before `runAllSensors`** (Plan 09 heartbeat pattern). No cron entry. |
+| Chat tools | Read allowlist only: `brain_notifications` (`id, theme, severity, sku, title, detail, propose, created_for_date, dismissed_at, acted_at`), `brain_decisions` / `v_brain_decisions_recent` (non-test), `brain_act_log` (no buyer PII columns), `brain_settings`, `brain_push_prefs`, plus score/experiment/revive views if present (fail open). **Never** select order/customer/reviewer PII. Write: one `proposed` decision via `brainLog.ts` (`actor: "chat"`, `usage_class: "heavy"`, optional `is_test`) and one linked bell row (`severity: "warn"`, `created_for_date` set — warn so chat proposals never enter the action digest). Refuse marketplace / `brain-safe-act` act imports. |
+| Chat cost | **Heavy.** If governor says heavy paused (`usage_week_pct` null/unreadable/`>= 70`), return `usage_heavy_paused` and write nothing (still before sensors). |
+| UI mounts | Honor Plan 10: `brain.html` keeps **only** `index.js` + `pwa.js` script tags. Add `#chat` tab/panel; `index.js` lazy-imports `chat.js`. Push prefs mount inside Usage via `usage.js` importing `push-prefs.js` (email_fallback toggle can sit beside it and call `settings_update`). |
+| Email | `email_fallback` on `brain_settings` (default `true`). Extend Plan 09 `validateAndMergeSettingsPatch` + `settings_update` to accept `email_fallback?: boolean`. `mode:"send"` skips `sendPulseEmail` when false. Do not delete `sendPulseEmail`. Default if Justin shrugs: set false only after phase 11 smoke returns `sent >= 1`. |
+| Plan 02 | Phase 12 updates `02-ebay-pulse/README.md` to the honest status. Stays Parked if push did not prove out (`sent < 1` or error). Never marked Done just because email is off. |
+| Isolation | Workers never send a push, never deploy, never print VAPID / cron / service-role secrets. |
 
-## Constraints
+## Constraints & Security callouts
 
-- Workers never send a push, never deploy, never print VAPID keys or the cron secret.
-- Do not edit `brainPulseSensors.ts`, `brain-safe-act`, `adminNav.js`, `ebay-manage-listing`, or `ebay-manage-ads`.
-- Do not edit `pwa.js` or `sw.js` if phase 1 confirms notification click already navigates to `data.url`.
-- Brain pushes that fail must not fail the Pulse store.
-- Chat is admin-only. No cron entry for chat.
+- Touches `send-push-notification/index.ts`, `supabase/config.toml` (one block), `brain-ebay-pulse/index.ts`, `brain-safe-act/index.ts` + `_shared/brainGovernorCore.ts` (`email_fallback` only), `pages/admin/settings.html` (Bearer fix only), `pages/admin/brain.html` (`#chat` panel only — no new script tags), `js/admin/brain/index.js` (register `#chat`), `js/admin/brain/usage.js` (mount prefs subsection), `js/admin/brain/push-prefs.js`, `js/admin/brain/chat.js`, migration `20261223_brain_push_prefs.sql`, SQL scripts, and plan docs.
+- Does **not** edit `brainPulseSensors.ts`, `adminNav.js`, `pwa.js`, `sw.js` (click path already navigates), `ebay-manage-listing`, or `ebay-manage-ads`.
+- Do not run Phases 5–7 or 10 beside another plan editing `brain-safe-act` / `brain-ebay-pulse` / `send-push-notification` / `index.js` / `usage.js` / `brain.html`.
+- **Rollout order (gated, `Auto-run-gated: on`):** apply prefs migration + SQL self-test + RLS (10) → deploy three functions + 401 probes → admin smoke push + chat smoke + conditional `email_fallback` flip (11).
 
 ## Open owner questions
 
 | Question | Default if owner shrugs |
 |---|---|
-| Keep email as fallback or retire it? | Retire email after the phase 10 push smoke succeeds (`email_fallback` false). Keep the code |
-| New `brain-chat` function or a mode on `brain-ebay-pulse`? | Mode on `brain-ebay-pulse` when the function cap is unknown. New function only if phase 1 shows room under the cap |
-
-## Shared files
-
-This plan edits `supabase/functions/send-push-notification/index.ts`, `supabase/config.toml` (one block), `supabase/functions/brain-ebay-pulse/index.ts`, and `pages/admin/brain.html` (script tags only). It adds `js/admin/brain/push-prefs.js` and `js/admin/brain/chat.js`. It does not edit `js/shared/pwa.js`, `js/shared/adminNav.js`, `brainPulseSensors.ts`, `brain-safe-act`, `ebay-manage-listing`, or `ebay-manage-ads` unless phase 1 records that `sw.js` does not open the push URL.
+| Keep email as fallback or retire it? | Retire after phase 11 push smoke succeeds (`email_fallback = false`). Keep `sendPulseEmail` in repo |
+| New `brain-chat` function? | **No** — `mode:"chat"` on `brain-ebay-pulse` (function cap) |
 
 ## Parallel chats
 
 ```text
-OK:   Phase 2 (D) is alone in its letter. Phase 7 (chat.js) starts only after phase 6.
-NOT:  solo beside anything; two chats editing send-push-notification, brain-ebay-pulse, or brain.html
+OK:   Wave 3 (Parallel A): phases 3 + 4 together (2 chats)
+OK:   Wave 5 (Parallel B): phases 8 + 9 together (2 chats)
+NOT:  solo beside anything; two chats editing send-push-notification, brain-ebay-pulse, brain-safe-act, index.js, usage.js, or brain.html
 ```
 
 ## How to execute
 
-1. Leave Auto-chain off until Justin promotes the plan.
-2. `Do KK brain/push-and-chat phase N` — one phase per chat.
-3. Phases 9 and 10 wait for Justin's go.
-4. Close sets Status Done (date) here, in both plan indexes, and on the roadmap row.
+1. Wait until plans **09** and **10** are `Done`. Leave Auto-chain off until promoted.
+2. **One-command start (`Smojo`):** tell Smojo `"complete plan 11-push-and-chat"`. Smojo verifies 09+10 are `Done` and no conflicting shared-file plan is `Active`, sets `**Status:** Active`, `**Auto-chain:** on`, and `**Auto-run-gated:** on` across this README and indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
+3. Chat slug: `Do KK brain/push-and-chat phase N` (one phase per chat; Waves 3 & 5 update `PHASES.md` atomically via `mark-phase.ps1`).
+4. Phases 1–9 write files + Node/`node --check`; Phases 10–11 run sequentially (`solo`) using `brain-exec-sql.mjs`, `supabase functions deploy`, and admin smoke invokes, recording proofs in `EVIDENCE.md`.
+5. Phase 14 sets Status `Done (YYYY-MM-DD)` and `**Auto-chain:** off` here, plus `Done (YYYY-MM-DD)` in `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#11-push-and-chat`](../INSPIRATION.md#11-push-and-chat). Sources: [`../inspiration/`](../inspiration/).

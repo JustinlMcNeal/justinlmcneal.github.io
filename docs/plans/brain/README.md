@@ -2,7 +2,7 @@
 
 Cross-channel “KK Brain” — automation foundation, channel pods, fiscal gates, SKU scoring, and ops dashboards. Not tied to a single marketplace.
 
-Top index: [`../README.md`](../README.md). Roadmap: [`../roadmap.md`](../roadmap.md). **Start-to-finish map: [`ENDGAME.md`](ENDGAME.md)** (what "100% done" means, autonomy levels, dependencies, owner decisions).
+Top index: [`../README.md`](../README.md). Roadmap: [`../roadmap.md`](../roadmap.md). **Start-to-finish map: [`ENDGAME.md`](ENDGAME.md)** (what "100% done" means, autonomy levels, dependencies, owner decisions). **UI/org inspiration for plans 07+: [`INSPIRATION.md`](INSPIRATION.md)** (soft notes; images in [`inspiration/`](inspiration/)).
 
 New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote it, or `next.ps1 -Send` will dispatch its phase 1.
 
@@ -12,12 +12,12 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`01b-dispatch-bridge/`](01b-dispatch-bridge/) | Done (2026-12-05) | Cursor ↔ **Smojo** webhook bridge (KK Crew) · [`SETUP.md`](01b-dispatch-bridge/SETUP.md) · [`SMOKE.md`](01b-dispatch-bridge/SMOKE.md) |
 | [`02-ebay-pulse/`](02-ebay-pulse/) | Parked (email) | eBay/Brain Pulse v1 — [`RUNBOOK.md`](02-ebay-pulse/RUNBOOK.md) · `brain-ebay-pulse` deployed; preview verified; delivery waits for web-app notifications |
 | [`03-notifications/`](03-notifications/) | Done (2026-12-06) | Web-app notifications (admin bell) for Pulse items · [`EVIDENCE.md`](03-notifications/EVIDENCE.md) · 7 AM ET cron + signed-in bell check verified |
-| [`04-safe-acts/`](04-safe-acts/) | Active | Safe acts from the bell: lower-only eBay qty sync with Confirm, audit log, Undo, 10/day cap · phases 6-7 gated for owner |
-| [`05-decision-log/`](05-decision-log/) | Not started | One decision log for every proposal, act and experiment |
-| [`06-sku-score/`](06-sku-score/) | Not started | Overall + per-platform SKU scores, nightly |
-| [`07-learning-loop/`](07-learning-loop/) | Not started | One-lever experiments: keep / revert / inconclusive |
-| [`08-revive-workflow/`](08-revive-workflow/) | Not started | Revive checklist state machine, propose-end package |
-| [`09-trust-and-seatbelts/`](09-trust-and-seatbelts/) | Not started | Kill switch, caps config, health monitor, usage governor, security audit |
+| [`04-safe-acts/`](04-safe-acts/) | Done (2026-12-07) | Safe acts from the bell: lower-only eBay qty sync with Confirm, audit log, Undo, 10/day cap · live smoke passed · [`EVIDENCE.md`](04-safe-acts/EVIDENCE.md) |
+| [`05-decision-log/`](05-decision-log/) | Done (2026-12-07) | One decision log for every proposal, act and experiment |
+| [`06-sku-score/`](06-sku-score/) | Done (2026-12-07) | Overall + per-platform SKU scores, nightly |
+| [`07-learning-loop/`](07-learning-loop/) | Done (2026-12-07) | One-lever experiments: keep / revert / inconclusive |
+| [`08-revive-workflow/`](08-revive-workflow/) | Done (2026-12-07) | Revive checklist state machine, propose-end package |
+| [`09-trust-and-seatbelts/`](09-trust-and-seatbelts/) | Active | Kill switch, caps config, health monitor, usage governor, security audit |
 | [`10-brain-page/`](10-brain-page/) | Not started | Admin Brain page (decisions, scores, experiments, acts, gates) |
 | [`11-push-and-chat/`](11-push-and-chat/) | Not started | Push alerts + in-app Brain chat; settles email and parked plan 02 |
 | [`12-support-drafts/`](12-support-drafts/) | Not started | Buyer-message drafts + approval queue |

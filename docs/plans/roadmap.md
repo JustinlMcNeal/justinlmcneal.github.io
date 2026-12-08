@@ -9,12 +9,12 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 2b | brain | [`01b-dispatch-bridge`](brain/01b-dispatch-bridge/) | Done (2026-12-05) | Cursor ↔ Smojo webhook bridge so Auto can dispatch KK Crew |
 | 3 | brain | [`02-ebay-pulse`](brain/02-ebay-pulse/) | Parked (email) | eBay/Brain Pulse v1 — deployed; admin preview verified; email delivery waits for web-app notifications (owner decision 2026-12-05) |
 | 4 | brain | [`03-notifications`](brain/03-notifications/) | Done (2026-12-06) | Admin bell for daily Pulse items (replaces parked email). First 7 AM ET cron run and signed-in bell check verified 2026-12-06 |
-| 5 | brain | [`04-safe-acts`](brain/04-safe-acts/) | Active | Approve lower-only eBay qty fixes from the bell (audit + undo + cap). Phases 1-6 and 9 Done; live in prod; waiting on Justin to run the phase 7 live smoke (KK-0010), then close |
-| 6 | brain | [`05-decision-log`](brain/05-decision-log/) | Not started | One decision log for every proposal, act and experiment |
-| 7 | brain | [`06-sku-score`](brain/06-sku-score/) | Not started | Overall + per-platform SKU scores |
-| 8 | brain | [`07-learning-loop`](brain/07-learning-loop/) | Not started | One-lever experiments, keep / revert / inconclusive |
-| 9 | brain | [`08-revive-workflow`](brain/08-revive-workflow/) | Not started | Revive checklist state machine, propose-end |
-| 10 | brain | [`09-trust-and-seatbelts`](brain/09-trust-and-seatbelts/) | Not started | Kill switch, caps, health, usage governor, security audit (before any new write acts) |
+| 5 | brain | [`04-safe-acts`](brain/04-safe-acts/) | Done (2026-12-07) | Approve lower-only eBay qty fixes from the bell (audit + undo + cap). Live smoke passed on KK-0002-GREEN (applied lower + applied undo, both logged); evidence in EVIDENCE.md |
+| 6 | brain | [`05-decision-log`](brain/05-decision-log/) | Done (2026-12-07) | One decision log for every proposal, act and experiment |
+| 7 | brain | [`06-sku-score`](brain/06-sku-score/) | Done (2026-12-07) | Overall + per-platform SKU scores |
+| 8 | brain | [`07-learning-loop`](brain/07-learning-loop/) | Done (2026-12-07) | One-lever experiments, keep / revert / inconclusive |
+| 9 | brain | [`08-revive-workflow`](brain/08-revive-workflow/) | Done (2026-12-07) | Revive checklist state machine, propose-end |
+| 10 | brain | [`09-trust-and-seatbelts`](brain/09-trust-and-seatbelts/) | Active | Kill switch, caps, health, usage governor, security audit (before any new write acts) |
 | 11 | brain | [`10-brain-page`](brain/10-brain-page/) | Not started | Admin Brain page |
 | 12 | brain | [`11-push-and-chat`](brain/11-push-and-chat/) | Not started | Push + in-app chat; settles email and parked plan 02 |
 | 13 | brain | [`12-support-drafts`](brain/12-support-drafts/) | Not started | Buyer-message drafts + approval queue |
@@ -49,8 +49,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 
 ## Active now
 
-- brain: [`03-notifications`](brain/03-notifications/) — Done (2026-12-06); evidence in [`EVIDENCE.md`](brain/03-notifications/EVIDENCE.md). [`02-ebay-pulse`](brain/02-ebay-pulse/) stays parked (email).
-- brain: [`04-safe-acts`](brain/04-safe-acts/) — Active; live, waiting on the phase 7 smoke. Full start-to-finish map for the rest of the Brain: [rain/ENDGAME.md](brain/ENDGAME.md) (plans 05-40, all Not started).
+- [`06-sku-score`](brain/06-sku-score/) is Done (2026-12-07) (Auto-chain off; nightly cron `brain-sku-score-nightly` live). `03-notifications` (Done 2026-12-06), `04-safe-acts` (Done 2026-12-07), and `05-decision-log` (Done 2026-12-07) are complete (`02-ebay-pulse` stays Parked). Full start-to-finish map: [brain/ENDGAME.md](brain/ENDGAME.md).
 
 ## Later (not folders yet)
 

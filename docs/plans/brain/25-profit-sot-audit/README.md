@@ -103,3 +103,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 ## ENDGAME notes
 
 The map's gate for 25 is "apply + deploy". This README also gates the live sample and the drift bell, per the corrections section (live evidence is gated). The phase-count paragraph in ENDGAME still stops at plan 24. Plan 24 is not the final close (plan 40 is). This plan does not edit ENDGAME.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#25-profit-sot-audit`](../INSPIRATION.md#25-profit-sot-audit). Sources: [`../inspiration/`](../inspiration/).

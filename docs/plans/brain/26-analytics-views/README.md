@@ -98,3 +98,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 ## ENDGAME notes
 
 The map says plan 26's gate is "apply". Deploy of `brain-ebay-pulse` is also required because the sensors ship inside that function, and the live EXPLAIN is gated per the corrections section. Plan 13 builds its own cover function; this plan does not delete it. ENDGAME's phase-count paragraph still stops at plan 24. Plan 24 is not the final close.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [../INSPIRATION.md#26-analytics-views](../INSPIRATION.md#26-analytics-views). Sources: [../inspiration/](../inspiration/).

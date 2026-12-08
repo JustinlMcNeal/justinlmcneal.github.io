@@ -103,3 +103,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 ## ENDGAME notes
 
 Depends in the map are 14, 15, and 27. Price still needs plan 16's module; this plan refuses rather than inventing a floor, and it does not add 16 as a hard Depends. The map's gate is marketplace writes. This README also gates the view apply and the `brain-safe-act` deploy. Plan 24 is not the final close. ENDGAME's phase-count paragraph still stops at plan 24.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#28-listing-creation-pipeline`](../INSPIRATION.md#28-listing-creation-pipeline). Sources: [`../inspiration/`](../inspiration/).

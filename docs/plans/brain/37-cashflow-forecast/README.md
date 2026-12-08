@@ -102,3 +102,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 ## Phase 1 findings
 
 Not filled yet.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#37-cashflow-forecast`](../INSPIRATION.md#37-cashflow-forecast). Sources: [`../inspiration/`](../inspiration/).

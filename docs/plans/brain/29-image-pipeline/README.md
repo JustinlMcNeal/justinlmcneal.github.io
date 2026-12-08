@@ -107,3 +107,7 @@ Up to 3 chats. Do not run beside another plan that is editing those three files.
 ## Phase 1 findings
 
 Filled by phase 1. Empty until then.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#29-image-pipeline`](../INSPIRATION.md#29-image-pipeline). Sources: [`../inspiration/`](../inspiration/).

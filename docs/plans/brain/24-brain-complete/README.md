@@ -95,3 +95,7 @@ NOT: solo beside anything
 ## ENDGAME notes
 
 ENDGAME says Brain 2.0 (all channels accepted) depends on 20-23 and that a skipped pod is recorded, not left open. It also says close updates `brain/README.md` and the roadmap. This plan does that in phase 11, after sign-off. Plan 20 remains the Brain 1.0 acceptance; this plan does not reopen it.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#24-brain-complete`](../INSPIRATION.md#24-brain-complete). Sources: [`../inspiration/`](../inspiration/).

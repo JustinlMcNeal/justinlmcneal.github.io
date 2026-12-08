@@ -38,7 +38,7 @@ ORG.md already locks one shared department set and Smojo as CEO. The work still 
 | Bots | Smojo remains the only bot until Justin names a template. Workers never call the Grok bot API. |
 | Routing | Smojo routes. Examples: qty lower -> Inventory + `brain-safe-act`; title -> Listings + plan 14; parcel -> Inventory + plan 13 theme `restock`; price/ads -> Merch + plan 16; buyer reply -> Support + plan 12; cash question -> plan 37; weekly digest -> Advisor dispatch task. |
 | Standing orders | Each department: may read, may propose, may act, never. Never includes end-listing, do-not-list, backorder on marketplaces, spend, and gate raises. |
-| Scoreboard | View `v_brain_dept_scoreboard` counts `brain_decisions` by the lever map in ROUTING.md (proposed, approved, acted, reverted). Dismissed bell rows count as dismissed. |
+| Scoreboard | View `v_brain_dept_scoreboard` counts `brain_decisions` by the lever map in ROUTING.md (proposed, approved, acted, reverted, inconclusive, dismissed, failed, expired), excluding `is_test` rows. `dismissed` comes from the decision log (plan 05 triggers). |
 | Phone | Touch targets big enough for a thumb. "What needs me" is a short list of open action bell rows. Confirm still uses the existing preview-then-confirm path. |
 | Push actions | `sw.js` already shows `data.actions` and treats `dismiss` as close. Approve and Undo append `action` and the notification id to the page URL. The service worker does not call `brain-safe-act`. |
 | Offline retry | A failed confirm stores the notification id in localStorage key `kk-brain-retry` and retries on `online`. The retry still hits `brain-safe-act`. No success without a 200 from that function. |
@@ -103,3 +103,7 @@ Up to 3 chats.
 ## Phase 1 findings
 
 Not filled yet.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#38-crew-bots-and-mobile`](../INSPIRATION.md#38-crew-bots-and-mobile). Sources: [`../inspiration/`](../inspiration/).

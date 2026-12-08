@@ -104,3 +104,7 @@ Not filled yet.
 ## Window start
 
 Not set. Phase 5 writes the ISO date here.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#40-brain-end-game`](../INSPIRATION.md#40-brain-end-game). Sources: [`../inspiration/`](../inspiration/).

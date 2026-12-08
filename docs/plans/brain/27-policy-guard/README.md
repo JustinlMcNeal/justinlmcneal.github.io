@@ -99,3 +99,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 ## ENDGAME notes
 
 The map says apply + deploy. This README also gates the paste smoke and the official read. `ebay-compliance-check` stays unbuilt because of the function cap. Plan 24 is not the final close. ENDGAME's phase-count paragraph still stops at plan 24.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#27-policy-guard`](../INSPIRATION.md#27-policy-guard). Sources: [`../inspiration/`](../inspiration/).

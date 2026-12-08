@@ -34,7 +34,7 @@ On 2026-12-05 the stock sensor flagged ended listings and virtual packs (KK-0012
 | Golden cases | Table `brain_golden_cases`: slug, sensor, sku, expected_actionable, expected_item_prefix, frozen_input jsonb, notes. Seed the five false positives, the four real SKUs, and do-not-list SKUs KK-0025, KK-0034, KK-0034B, KK-0054, KK-0033 as never actionable. |
 | Frozen input | The case row holds the inputs (sellable, eBay qty, listing status, do-not-list). Replay does not call eBay. Rule matches plan 04: `v_inventory_channel_sync_candidates` idea, actionable only when sellable is below known eBay qty, listing active, not do-not-list. |
 | Runs | Table `brain_eval_runs`: id, started_at, kind (golden, quality, preflight), act_type, passed, result jsonb. Service role writes. Admin read. |
-| Quality | View `v_brain_decision_quality`: counts of `brain_decisions.status` (proposed, approved, acted, reverted, inconclusive) and dismissed `brain_notifications`. |
+| Quality | View `v_brain_decision_quality`: counts of `brain_decisions.status` (proposed, approved, acted, reverted, inconclusive, dismissed, failed, expired), excluding `is_test` rows. Dismissals come from the decision log (plan 05 triggers), not a bell join. |
 | False positives | View `v_brain_sensor_false_positives`: stock_sync notifications whose sku is a golden case with expected_actionable false. Historical seeds do not insert notifications. |
 | Preflight | `settings_update` may set `ebay_qty_lower` as plan 09 seeded it. Any other act type flips to true only when the newest `brain_eval_runs` row for that act_type has kind preflight and passed true. Otherwise refuse `preflight_required`. This plan never inserts a passing row for a new act type. |
 | Weekly | `mode:"eval_weekly"` on `brain-ebay-pulse`. Light SQL rollup. One bell theme `eval` and one decision lever `eval_weekly`, status proposed. No new cron. A Smojo weekly task calls the mode. Advisor narration stays heavy in plan 18. |
@@ -98,3 +98,7 @@ Up to 3 chats.
 ## Phase 1 findings
 
 Not filled yet.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#39-brain-evals`](../INSPIRATION.md#39-brain-evals). Sources: [`../inspiration/`](../inspiration/).

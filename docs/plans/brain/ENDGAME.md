@@ -47,7 +47,7 @@ Never auto, at any level: end listings, supplier switches, spend, gate raises, a
 | 10 | [`brain-page`](10-brain-page/) | Operator | 05-09 | deploy (push) | Admin Brain page |
 | 11 | [`push-and-chat`](11-push-and-chat/) | Operator | 10 | deploy + push send | push alerts, in-app chat, email decision |
 | 12 | [`support-drafts`](12-support-drafts/) | Operate | 10, 11 | marketplace send | buyer-message drafts + approval queue |
-| 13 | [`restock-parcel`](13-restock-parcel/) | Operate | 06 | none (read/propose) | days-of-cover, parcel order list |
+| 13 | [`restock-parcel`](13-restock-parcel/) | Operate | 06 | apply + deploy + smoke | days-of-cover, parcel order list |
 | 14 | [`listing-acts`](14-listing-acts/) | Act L3 | 07, 09 | marketplace writes | approved title/description/image changes |
 | 15 | [`bundles-engine`](15-bundles-engine/) | Act L3 | 07, 09 | marketplace writes | bundle detection + approved push |
 | 16 | [`pricing-ads-acts`](16-pricing-ads-acts/) | Act L4 | 07, 09, 14 | marketplace writes + trust milestone | ads, Best Offer, price inside floors |
@@ -94,8 +94,8 @@ Safe to run side by side (different files, different tables): 08 with 09; 13 wit
 
 ## Rules that apply to every plan below
 
-- **Auto-chain starts off.** `next.ps1` dispatches phase 1 of any plan whose README says `Auto-chain: on`. Flip a plan to `on` only when you promote it. Leaving all 20 on would launch them together.
-- **Gated phases** (live DB apply, deploy, cron, marketplace writes, spend, push or email sending) are run by Auto with Justin's go, never by Smojo workers.
+- **Auto-chain starts off.** `next.ps1` dispatches phase 1 of any plan whose README says `Auto-chain: on`. Flip a plan to `on` only when you promote it (or tell Smojo `complete plan <X>`). Leaving all 20 on would launch them together.
+- **Gated phases** (live DB apply, deploy, cron, marketplace writes, spend, push or email sending) wait for owner go (`WAITING ON OWNER`) unless a plan's README explicitly carries `**Auto-run-gated:** on` (only permitted for internal DB/Edge/cron plans with zero marketplace writes, spend, customer email/push, or `git push` to `main`, such as `06-sku-score`).
 - Admin stock is the SOT. Orders-page profit is the profit SOT. Never invent a second one.
 - Ban risk is the #1 fear: official APIs and first-party data only. No scrape-to-reprice. Any gray-area tool needs a written risk accept first.
 - Every write goes through the decision log (from 05 on), has a daily cap, respects the kill switch (from 09 on), and has a checkable undo or an explicit "no undo" note.
@@ -105,7 +105,7 @@ Safe to run side by side (different files, different tables): 08 with 09; 13 wit
 
 ## Plan summaries (contract each folder expands)
 
-**05 decision-log.** `brain_decisions` (id, ts, actor, sku, platform, lever, proposal, rationale, status proposed/approved/acted/reverted/inconclusive, metrics_before/after, policy_flags, usage_class), `brain_metric_snapshots`, shared helper `_shared/brainLog.ts`. Backfill from `brain_notifications` + `brain_act_log`. From here every proposal and act writes a decision row. Read API for admins. RLS admin read, service write.
+**05 decision-log.** `brain_decisions` (id, ts, actor, sku, platform, lever, proposal, rationale, status proposed/approved/acted/reverted/inconclusive/dismissed/failed/expired, metrics_before/after, policy_flags, usage_class, plus dedupe_key, issue_key, is_test), `brain_decision_events` (append-only status history), `brain_metric_snapshots`, shared helpers `_shared/brainLogCore.ts` and `_shared/brainLog.ts`. Backfill from `brain_notifications` + `brain_act_log`. Bell dismiss and Act-link move a decision through DB triggers. From here every proposal and act writes a decision row: proposals fail open, marketplace writes fail closed. Read API for admins (`v_brain_decisions_recent`, `v_brain_decisions_open`; test rows excluded). RLS admin read, service write.
 
 **06 sku-score.** `brain_sku_scores` + history. Inputs and weight order from [`01-foundation/SKU-SCORE.md`](01-foundation/SKU-SCORE.md): profit, velocity, listing health, stock health, cross-channel upside. Overall + per platform, with a why-JSON. Nightly compute function + cron. Feeds Pulse ranking. Do-not-list items excluded from marketplace scores. Coefficients are tuned and recorded, not guessed once.
 
@@ -121,7 +121,7 @@ Safe to run side by side (different files, different tables): 08 with 09; 13 wit
 
 **12 support-drafts.** Ingest buyer messages through an official API, draft a reply with order context in the chill-but-professional voice, approval queue (Brain page + push), send only after Justin approves, PII handled per owner lock, every message notifies. If the API cannot send, fall back to copy-to-clipboard. Never auto-send.
 
-**13 restock-parcel.** Days-of-cover from 30d velocity (90d secondary), low-stock list that is velocity-aware, parcel generator extending Parcel Planner math (`parcelPlanMath.js`): hard cap 8.5 kg physical or charged, soft cap ~$500 and ~50% of last 30d profit, ~$50 trial slot, seasonal weighting. Output is an order list proposal. Never orders anything.
+**13 restock-parcel.** Days-of-cover from 30d velocity (90d secondary) via sellable qty, parcel generator extending Parcel Planner math (`parcelPlanMath.js`): hard cap 8.5 kg physical or charged, soft cap ~$500 and ~50% of last 30d profit, ~$50 trial slot, seasonal weighting, Plan 08 `stop_restocking` seatbelt. `mode:"restock"` calibrates compute-only; daily `sensorRestockParcel` + `mode:"store"` writes the `restock` bell + decision. Never orders anything.
 
 **14 listing-acts.** Title / description / specifics rewrite drafts and image-gap proposals, approve then apply through the existing eBay listing update path, one lever, logged as an experiment. Image improvement is heavy work behind the creative decision. Do-not-list and policy sniff before any draft.
 

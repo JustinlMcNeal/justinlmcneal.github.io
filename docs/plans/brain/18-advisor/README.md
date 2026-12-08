@@ -86,3 +86,7 @@ NOT:  editing pulse files, adminNav.js, or brain.html. solo phases run alone.
 3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
 4. Gated phases run under **Auto-run-gated:** on — owner standing go 2026-12-07. Smojo uses the local CLI in that PROMPTS block. No marketplace write, no spend, no customer email or push, and no push to main.
 5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [../INSPIRATION.md#18-advisor](../INSPIRATION.md#18-advisor). Sources: [../inspiration/](../inspiration/).

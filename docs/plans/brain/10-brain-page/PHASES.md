@@ -1,44 +1,59 @@
 # KK Brain brain page — phases
 
-**One phase per job.** Auto-chain is off until this plan is promoted. Gated phase 13 (git push of the page) is run by Auto with Justin's go. Authoring bar: [`../../../plan-authoring.md`](../../../plan-authoring.md).
+**One-and-done.** Auto-chain starts off until promoted. `**Auto-run-gated:** off` — gated phase **13** pushes `main` and waits for Justin's hand dispatch (`WAITING ON OWNER`). Authoring: [`../../../plan-authoring.md`](../../../plan-authoring.md).
+
+**Parallel:** up to 3 chats where the `Parallel` token matches (`A` / `B` / `C`) — `next.ps1` batches matching tokens (and Waves membership) because tab files do not overlap. Shared shell / nav / close are `solo`. Phases update `PHASES.md` via `mark-phase.ps1` so parallel chats never overwrite each other.
 
 | Parallel | Meaning |
 |---|---|
-| `P` | Prep / findings |
-| `D` | Database files |
-| `F` | Edge function code |
-| `U` | Admin UI |
+| `A` | Wave 3: Today + Decisions + Experiments (`today.js`, `decisions.js`, `experiments.js`) |
+| `B` | Wave 4: Scores + Revive + Acts (`scores.js`, `revive.js`, `acts.js`) |
+| `C` | Wave 5: Gate + Usage (`gate.js`, `usage.js`) |
 | `X` | Docs / runbook |
-| `solo` | Shared files, live steps, close |
+| `solo` | Shell, nav, mobile pass, gated push, close |
 
-Tab phases 3-10 each own one file under `js/admin/brain/` and do not edit `pages/admin/brain.html` or `page_inserts/admin-nav.html`. The shell (phase 2) already includes their script tags.
+Tab phases 3–10 each own one file under `js/admin/brain/` and do not edit `brain.html`, `index.js`, `admin-nav.html`, or `adminNav.js`. Phase 2 already includes their script tags / mounts.
+
+## Waves
+
+| Wave | Phases | Why |
+|---|---|---|
+| Wave 1 | Phase 1 | Gate check (05 + 09 Done), column/view inventory, promote (`solo`) |
+| Wave 2 | Phase 2 | Shell, `index.js`, shared helpers, nav links, BELL_THEME_PAGES (`solo`) |
+| Wave 3 | Phases 3, 4, 5 | Disjoint tab modules (`Parallel = A`, 3 chats) |
+| Wave 4 | Phases 6, 7, 8 | Disjoint tab modules (`Parallel = B`, 3 chats) |
+| Wave 5 | Phases 9, 10 | Disjoint tab modules (`Parallel = C`, 2 chats) |
+| Wave 6 | Phase 11 | Phone / PWA pass on `brain.html` only (`solo`) |
+| Wave 7 | Phase 12 | Runbook (`X`) |
+| Wave 8 | Phase 13 | Gated push to `main` (`solo`, owner go — Auto-run-gated off) |
+| Wave 9 | Phase 14 | Indexes + plan close (`solo`) |
 
 | # | Phase | Status | Depends | Parallel | Do | Exit | Do not |
 |---|---|---|---|---|---|---|---|
-| 1 | Promote + findings | Not started | - | solo | Require plans 05 and 09 Done (`brain_decisions`, `brain_settings`, `brainLog.ts`, `settings_update`). Record real columns for notifications, decisions, act log, and settings. Record whether score, experiment, and revive tables exist. Record `fetchOrderKpis` in `js/admin/lineItemsOrders/api.js` (view `v_order_summary_plus`, unfiltered profit re-sum limited to 500). Mark indexes Active | README Phase 1 findings list columns and which tabs must degrade; indexes Active; phase 1 Done | Promote if 05 or 09 is not Done; invent columns; edit the Orders page |
-| 2 | Shell and nav link | Not started | 1 | solo | Add `pages/admin/brain.html` on the reviews.html pattern (`kkAdminNavMount`, Tailwind, viewport, manifest, admin auth). Eight tab buttons and empty panels: Today, Decisions, Experiments, Scores, Revive, Acts, Gate, Usage. Script tags for the eight modules plus a shared `js/admin/brain/empty.js` helper. Add a Brain link in both the desktop and mobile lists in `page_inserts/admin-nav.html`. Do not remove other links | Page and both nav links exist; `node --check` not required for HTML; tags balance; phase 2 Done | Edit `adminNav.js`; deploy; push; call an act endpoint |
-| 3 | Today tab | Not started | 2 | U | Fill `js/admin/brain/today.js` only. Read `brain_notifications` for the current America/New_York date, open items first. Dismiss uses the existing admin update policy. Missing table shows the empty state, no throw | `node --check` passes; empty state path exists; phase 3 Done | Edit `brain.html` or the nav; change bell code in `adminNav.js` |
-| 4 | Decisions tab | Not started | 2 | U | Fill `js/admin/brain/decisions.js` only. List `brain_decisions` with the columns phase 1 recorded (status, lever, sku, rationale). Filters are client-side. Missing table degrades | `node --check` passes; phase 4 Done | Invent columns; edit other tab files |
-| 5 | Experiments tab | Not started | 2 | U | Fill `js/admin/brain/experiments.js` only. If phase 1 found no experiments table, render "Waits on plan 07" and do not query. If it exists, list one row per active experiment using recorded columns | `node --check` passes; degrade path exists; phase 5 Done | Create the experiments table; edit other tab files |
-| 6 | Scores tab | Not started | 2 | U | Fill `js/admin/brain/scores.js` only. Heat list from the scores table phase 1 named, or "Waits on plan 06". Do-not-list rows stay visible as excluded, never as a marketplace action | `node --check` passes; phase 6 Done | Compute new scores; edit sensors |
-| 7 | Revive tab | Not started | 2 | U | Fill `js/admin/brain/revive.js` only. Board from the revive table phase 1 named, or "Waits on plan 08". No end-listing button | `node --check` passes; phase 7 Done | End a listing; edit other tab files |
-| 8 | Acts and Undo tab | Not started | 2 | U | Fill `js/admin/brain/acts.js` only. Read `brain_act_log` (hide `previewed`). Undo calls existing `brain-safe-act` `mode:"undo"` and shows the refusal in plain words. This phase must not click Undo against live data | `node --check` passes; phase 8 Done | Call eBay; invoke undo while building; edit `brain-safe-act` |
-| 9 | Gate and profit tab | Not started | 2 | U | Fill `js/admin/brain/gate.js` only. Call `fetchOrderKpis` for the trailing 30 days and show `profit_cents` against $100 / $150 / $200. Note tools are not subtracted. If the unfiltered path returns 500 rows, show the undercount warning from PROFIT-SOT. eBay slice uses the platform-filtered path. No second formula | `node --check` passes; the tab imports the Orders helper; phase 9 Done | Recompute profit another way; write orders |
-| 10 | Usage and settings tab | Not started | 2 | U | Fill `js/admin/brain/usage.js` only. Read `brain_settings` (admin select). Save via `brain-safe-act` `settings_update`: kill switch, per-act flags, caps, `usage_week_pct`. Show heavy-paused when the number is null or >= 70. This phase must not save against live | `node --check` passes; phase 10 Done | Flip the live switch; deploy; edit the governor |
-| 11 | Mobile and PWA pass | Not started | 3, 4, 5, 6, 7, 8, 9, 10 | solo | In `brain.html` only, fix overflow, 44px targets, and 16px inputs for a phone width. Confirm the manifest link and viewport match reviews.html. Click through each tab locally, including a missing-table degrade. Operator browser is Edge. Write what you clicked in the README | README has the click-through note; layout fixes are in `brain.html`; phase 11 Done | Push; flip settings; call undo; edit tab modules unless a tab is unusable on a phone, and then only that file |
-| 12 | Page runbook | Not started | 11 | X | Write `RUNBOOK.md`: how to open the page, what each tab reads, the 500-row profit warning, and which plans fill the degrading tabs | Runbook exists; phase 12 Done | Push; change queries |
-| 13 | Ship the page | Not started | 11, 12 | solo | Auto, owner go: commit and push only the Brain page, the eight tab modules, the empty helper, and the nav link. Confirm the live admin nav shows Brain and the page loads signed out to login | Those files are on main; page loads; phase 13 Done | Push unrelated files; run an act |
-| 14 | Indexes + plan close | Not started | 13 | solo | Confirm every earlier row is Done. Set Status Done (date) in this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and the roadmap row | All four statuses are Done (date); phase 14 Done | Mark Done if the page was not pushed; start plan 11 code |
+| 1 | Promote + findings | Not started | - | solo | Require plans **05** and **09** Status start with `Done` (else leave Not started). Record real columns/views: `brain_notifications`, `v_brain_decisions_recent`/`open` + `brain_decisions`, `brain_act_log`, `brain_settings` + `settings_update` body, `fetchOrderKpis` (unfiltered 500 profit re-sum; platform path 10k), and whether `v_brain_sku_scores_heat`, `v_brain_experiments_active`, `v_brain_revive_board` exist. Append `## Phase 1 findings`. Mark indexes Active only if 05+09 Done (set `**Auto-chain:** on`, keep `**Auto-run-gated:** off`) | Findings list columns, degrade tabs, and 500-row rule; indexes Active iff 05+09 Done; phase 1 Done | Promote if 05 or 09 not Done; invent columns; edit Orders KPI code |
+| 2 | Shell, nav, bell links | Not started | 1 | solo | Add `pages/admin/brain.html` (reviews head + phone CSS; **only** script tags: `index.js` + `pwa.js`). `index.js`: `requireAdmin` → if `!check.ok` redirect login with `?next=`; `initAdminNav('Brain')`; hash tabs for the eight ids; lazy `mount(panel)`. `empty.js` (`renderEmpty`). `client.js`: `escHtml`, `easternDateKey`, `getSb` (alias of `getSupabaseClient`), `isMissingRelation`, `invokeSafeAct` (plain refusals incl. `kill_switch_off`, `settings_unavailable`, `invalid_settings_payload`, `decision_log_failed`, `settings_write_failed`). Stub eight `mount` modules. Brain links after Inventory in both nav lists. `BELL_THEME_PAGES` only: `health→#usage`, `experiment→#experiments`, `revive→#revive` | Signed-out hits login with `next`; both nav links exist; `#gate` selects Gate; `node --check` on new JS passes; phase 2 Done | Edit Confirm/Undo; push; call settings_update/undo; fill tab queries; add per-tab script tags |
+| 3 | Today tab | Not started | 2 | A | Fill `today.js` only. ET `created_for_date`, open first, `.limit(200)`. Dismiss → `dismissed_at` only (no Confirm/preview). `isMissingRelation` → waits empty; zero rows → friendly empty. Escape text | `node --check js/admin/brain/today.js` passes; both empty paths present; phase 3 Done | Edit brain.html / nav / other tabs; add Confirm; change bell Confirm/Undo |
+| 4 | Decisions tab | Not started | 2 | A | Fill `decisions.js` only. Prefer `v_brain_decisions_recent` (fallback table + `is_test = false`). Newest first, `.limit(200)`, client status filter. Missing → waits; zero → friendly empty | `node --check` passes; phase 4 Done | Invent columns; edit other tabs |
+| 5 | Experiments tab | Not started | 2 | A | Fill `experiments.js` only. Query `v_brain_experiments_active` (`.limit(200)`) or degrade via `isMissingRelation` → `Waits on plan 07`. No end-listing control | `node --check` passes; runtime degrade path in file; phase 5 Done | Create experiments table; edit other tabs |
+| 6 | Scores tab | Not started | 2 | B | Fill `scores.js` only. `v_brain_sku_scores_heat` ordered `overall_score ASC NULLS LAST` (`.limit(500)`), using exact `*_score/*_state/...` columns from findings. Excluded labeled; zero act buttons. Missing → `Waits on plan 06` | `node --check` passes; phase 6 Done | Invent column names; compute scores; edit sensors |
+| 7 | Revive tab | Not started | 2 | B | Fill `revive.js` only. `v_brain_revive_board` (`.limit(200)`), or `Waits on plan 08`. Use Plan 08 names: `current_step`, `current_lever`, `current_status`, `current_outcome`, `next_action`, `tried_count`, `skipped_count`, `package`. **No** end-listing button | `node --check` passes; phase 7 Done | End a listing; invent a revive table; invent `step`/`lever` aliases; edit other tabs |
+| 8 | Acts + Undo tab | Not started | 2 | B | Fill `acts.js` only. `brain_act_log` newest first; hide `previewed`; `.limit(100)`. Undo button only if `applied && act_type !== 'undo' && !undo_of` → `invokeSafeAct({ mode:'undo', act_log_id })`. Do not invoke while building | `node --check` passes; phase 8 Done | Invoke undo live; call eBay; edit `brain-safe-act` |
+| 9 | Gate tab | Not started | 2 | C | Fill `gate.js` only. Import `fetchOrderKpis` (no profit fork). Trailing 30 inclusive ET `YYYY-MM-DD` dates; bars $100/$150/$200; tools note; warn if unfiltered `orders_count > 500`; eBay slice `platform:'ebay'` and warn if that slice `orders_count > 10000` | `node --check` passes; file imports `fetchOrderKpis`; phase 9 Done | Recompute profit; edit Orders api.js; write orders |
+| 10 | Usage tab | Not started | 2 | C | Fill `usage.js` only. `SELECT` `brain_settings` id=1. Show kill switch, flags, caps, streak, usage, heavy-paused, usageStale. Save posts **changed keys only** via `settings_update`. Do not save live. Missing → `Waits on plan 09` | `node --check` passes; phase 10 Done | Flip live switch; wipe jsonb maps; deploy; edit governor |
+| 11 | Mobile + PWA pass | Not started | 3, 4, 5, 6, 7, 8, 9, 10 | solo | In `brain.html` only: wrap tabs, ≥44px targets, 16px inputs <640px; viewport/manifest match reviews. Edge click-through desktop + ~390px each tab (incl. one degrade). Record note in README. No save / no Undo click | README click-through note present; phase 11 Done | Push; edit tab modules unless a tab is unusable on phone |
+| 12 | Page runbook | Not started | 11 | X | Write `RUNBOOK.md`: open path, each tab's source view/helper, 500-row warning, degrade plan numbers, settings_update shape, hash list, BELL_THEME_PAGES deep-links | Runbook exists; phase 12 Done | Push; change queries |
+| 13 | Ship the page (GATED — owner go) | Not started | 11, 12 | solo | Owner go (Auto-run-gated off): commit + push only `pages/admin/brain.html`, `js/admin/brain/*`, Brain links in `admin-nav.html`, and the `BELL_THEME_PAGES` lines in `adminNav.js`. Confirm live nav shows Brain; signed-out hits login | Those files on main; page loads; phase 13 Done | Push unrelated files; run an act; Smojo auto-push without Justin's go |
+| 14 | Indexes + close | Not started | 13 | solo | Confirm 1–13 Done. Set Status `Done (YYYY-MM-DD)` and `**Auto-chain:** off` on this README; `Done (YYYY-MM-DD)` on `docs/plans/README.md`, `docs/plans/brain/README.md`, and roadmap row | Four statuses Done (date); Auto-chain off; phase 14 Done | Mark Done if push skipped; start Plan 11 code |
 
-## Suggested three-chat sets
+## Suggested multi-chat sets
 
-| Chat 1 | Chat 2 | Chat 3 |
+| Set | Phases | Notes |
 |---|---|---|
-| Phase 3 Today | Phase 4 Decisions | Phase 5 Experiments |
-| Phase 6 Scores | Phase 7 Revive | Phase 8 Acts |
-| Phase 9 Gate | Phase 10 Usage | (wait) |
+| Wave 3 (`A`) | 3 + 4 + 5 | `today.js` / `decisions.js` / `experiments.js` |
+| Wave 4 (`B`) | 6 + 7 + 8 | `scores.js` / `revive.js` / `acts.js` |
+| Wave 5 (`C`) | 9 + 10 | `gate.js` / `usage.js` |
 
-**Solo:** 1, 2, 11, 13, 14
+**Solo:** 1, 2, 11, 13, 14. **Docs:** 12.
 
 ## Status values
 

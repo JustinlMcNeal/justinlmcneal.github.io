@@ -102,3 +102,7 @@ NOT: solo beside anything; a fourth chat
 ## ENDGAME notes
 
 Owner (2026-12-06): the real Amazon cost is probably ~$40/mo (Professional, per `docs/ops/amazon-sp-api-pause.md`), so plan with $40, not the earlier ~$25. Confirm in Seller Central before paying. The $150 profit gate is unchanged; with ~$40 of tooling the gate leaves less margin, which phase 2 should state.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#21-amazon-pod`](../INSPIRATION.md#21-amazon-pod). Sources: [`../inspiration/`](../inspiration/).

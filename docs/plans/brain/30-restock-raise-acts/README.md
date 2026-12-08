@@ -107,3 +107,7 @@ Up to 3 chats. Not beside plan 13 if that plan is still editing `brain-ebay-puls
 ## Phase 1 findings
 
 Filled by phase 1. Empty until then.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#30-restock-raise-acts`](../INSPIRATION.md#30-restock-raise-acts). Sources: [`../inspiration/`](../inspiration/).

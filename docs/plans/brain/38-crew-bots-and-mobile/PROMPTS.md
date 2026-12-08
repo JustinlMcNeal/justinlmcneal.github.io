@@ -79,7 +79,7 @@ Do KK brain/crew-bots-and-mobile phase 5.
 
 Read: ROUTING.md lever names; PHASES phase 5; supabase/migrations/20261117_brain_act_log.sql.
 
-Do: Add one migration creating security invoker view v_brain_dept_scoreboard. Group brain_decisions by the lever-to-department map. Counts: proposed, approved, acted, reverted, inconclusive. Revoke anon and public. Grant authenticated SELECT only. Do not invent bot actor names.
+Do: Add one migration creating security invoker view v_brain_dept_scoreboard. Group brain_decisions by the lever-to-department map. Counts: proposed, approved, acted, reverted, inconclusive, dismissed, failed, expired. Exclude is_test rows. Revoke anon and public. Grant authenticated SELECT only. Do not invent bot actor names.
 
 Exit when: the file matches that; phase 5 is Done.
 Do not: apply it; do another phase.

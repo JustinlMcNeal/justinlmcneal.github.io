@@ -104,3 +104,7 @@ NOT: two chats in auto-queue; solo beside anything
 ## ENDGAME notes
 
 ENDGAME's social row matches this gate and the Higgsfield lean. It does not set a monthly creative dollar cap. That cap stays an owner number. No Higgsfield client exists in the repo today (search hits are docs only).
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#22-social-creative-pod`](../INSPIRATION.md#22-social-creative-pod). Sources: [`../inspiration/`](../inspiration/).

@@ -102,3 +102,7 @@ Up to 3 chats.
 ## Phase 1 findings
 
 Filled by phase 1. Empty until then.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#32-seasonal-engine`](../INSPIRATION.md#32-seasonal-engine). Sources: [`../inspiration/`](../inspiration/).

@@ -79,7 +79,7 @@ Do KK brain/brain-evals phase 5.
 
 Read: PHASES phase 5; brain_decisions and brain_notifications column names from plans 05 and 03.
 
-Do: Add one migration creating security invoker views v_brain_decision_quality (counts by status proposed, approved, acted, reverted, inconclusive, plus dismissed notifications) and v_brain_sensor_false_positives (stock_sync rows whose sku is a golden case with expected_actionable false). Revoke anon and public. Grant authenticated SELECT only.
+Do: Add one migration creating security invoker views v_brain_decision_quality (counts by status proposed, approved, acted, reverted, inconclusive, dismissed, failed, expired from brain_decisions, excluding is_test rows) and v_brain_sensor_false_positives (stock_sync rows whose sku is a golden case with expected_actionable false). Revoke anon and public. Grant authenticated SELECT only.
 
 Exit when: both views are in the file; phase 5 is Done.
 Do not: apply it; edit brain_decisions; do another phase.

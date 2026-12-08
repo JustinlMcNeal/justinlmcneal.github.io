@@ -98,3 +98,7 @@ NOT:  phases 6-9 beside anything; this plan beside 14 or 15
 3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
 4. **Auto-run-gated:** off. Smojo stops at each gated phase and waits for owner go in that chat. Standing go does not cover it. After the go, run the local CLI in the PROMPTS block. Do not invent `supabase db push`.
 5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [../INSPIRATION.md#16-pricing-ads-acts](../INSPIRATION.md#16-pricing-ads-acts). Sources: [../inspiration/](../inspiration/).

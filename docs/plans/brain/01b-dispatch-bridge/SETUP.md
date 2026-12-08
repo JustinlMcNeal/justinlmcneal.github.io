@@ -7,6 +7,15 @@
 3. Paste the full contents of [`SMOJO-STANDING.md`](SMOJO-STANDING.md) and ask him to remember it as standing rules.
 4. Confirm the bot’s computer/workspace can open the KK repo (`justinlmcneal.github.io`).
 
+### Optional — temp Plan Polish bot (authoring only)
+
+For batch-improving remaining brain plans (Improve → Sweep ×2 → Apply), create a **separate** temp bot (not Smojo):
+
+1. **New Bot** → name **`Plan Polish`** (or delete when the queue is empty).
+2. Paste the full contents of [`PLAN-POLISH-STANDING.md`](PLAN-POLISH-STANDING.md) as standing rules.
+3. Kickoff examples: `polish remaining` · `polish plans 14-20` · `polish plan 14` · `pause polish` · `status polish`.
+4. No webhook / `bots.json` registration needed unless you want Auto to dispatch polish jobs later.
+
 ## 2. Create webhook routine
 
 In Smojo’s chat (or bot details → Routines):

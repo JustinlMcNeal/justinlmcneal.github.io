@@ -98,3 +98,7 @@ NOT: solo beside anything
 ## ENDGAME notes
 
 ENDGAME gates this pod on "21 stable" and "owner go", not on a dollar figure. The $150 and $200 gates belong to plans 21 and 22. This plan still reads the Orders profit SOT so the number is on paper. Nothing in the functions tree implements TikTok Shop today.
+
+## Inspiration
+
+Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#23-tiktok-shop`](../INSPIRATION.md#23-tiktok-shop). Sources: [`../inspiration/`](../inspiration/).
