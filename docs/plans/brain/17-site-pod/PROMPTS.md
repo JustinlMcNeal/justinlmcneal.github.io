@@ -3,7 +3,7 @@
 **Every** PHASES row has a block. Chat slug: `Do KK brain/site-pod phase N`.
 One phase per job. Authoring: [`../../../plan-authoring.md`](../../../plan-authoring.md).
 
-Hard rules for every block: never call eBay, Amazon, TikTok, or social APIs, never apply migrations or deploy, never spend money, never commit or push to main, never print secrets. Phases 9 and 10 are gated. Workers do not run them.
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Prove behavior with `node scripts/brain/17-site-pod-pN-selftest.mjs`.
 
 ---
 
@@ -19,8 +19,10 @@ Do: If 06 or 10 is not Done, write the blocker and stop without going Active. If
 Exit when: findings are in the README; Active only if 06 and 10 are Done; phase 1 Done.
 Do not: change code; call a marketplace; apply SQL; create a function.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
 ```
 
 ## Phase 2 - Site sensor module
@@ -32,11 +34,13 @@ Read: README findings + PHASES phase 2; brainPulseSensors.ts for the PulseItem s
 
 Do: Add supabase/functions/_shared/brainSiteSensors.ts with runSiteSensors. Light, read-only, proposeOnly true. site_profit uses v_order_summary_plus.profit_cents and the session-id filter from findings (analytics_daily website units may be detail only). site_coupon reads promotions.usage_count and notes if direct15 is missing. site_review counts pending reviews and ratings at or below 2. site_cta summarizes cta_label_scans for 30 days by order_source and label_type and proposes a 15% copy rotation plus a packing-insert note. Fire-sale candidates propose only when the findings cost column still clears about $2 after the default 20% / 14 days. Backorder parcel pings return no items if the column is not there, and they do not throw.
 
-Exit when: the file exports runSiteSensors; deno check passes; phase 2 Done.
+Exit when: the file exports runSiteSensors; `node scripts/brain/17-site-pod-p2-selftest.mjs` exits 0; phase 2 Done.
 Do not: deploy; write rows; edit brain-ebay-pulse or brainPulseSensors.ts; create direct15.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 2 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 3 - Wire site sensors into Pulse
@@ -48,11 +52,13 @@ Read: README + PHASES phase 3; brainPulseUtils.ts; brainPulseSensors.ts runAllSe
 
 Do: Add themes site_profit, site_coupon, site_review, and site_cta to the PulseItem union. Call runSiteSensors from runAllSensors. Leave existing eBay sensors as they are.
 
-Exit when: deno check passes on both edited files; phase 3 Done.
+Exit when: `node scripts/brain/17-site-pod-p3-selftest.mjs` exits 0 on both edited files; phase 3 Done.
 Do not: deploy; send email; change stock or ads logic.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 3 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 4 - Backorder flag migration file
@@ -67,7 +73,7 @@ Do: Add one migration file that adds products.site_only_backorder boolean not nu
 Exit when: the file exists and a search finds site_only_backorder; phase 4 Done.
 Do not: apply it; add another flag.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 4 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -80,11 +86,13 @@ Read: README + PHASES phase 5; ebayDoNotList.ts for fail-closed style.
 
 Do: Add supabase/functions/_shared/siteBackorderGuard.ts. If the flag read errors, refuse. If true, refuse relist and refuse a qty raise. A lower toward 0 is allowed. Do not end listings.
 
-Exit when: deno check passes; phase 5 Done.
+Exit when: `node scripts/brain/17-site-pod-p5-selftest.mjs` exits 0; phase 5 Done.
 Do not: wire callers yet; call eBay or Amazon.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 6 - Wire guard into relist and qty
@@ -96,11 +104,13 @@ Read: README findings (file names) + PHASES phase 6; siteBackorderGuard.ts; ebay
 
 Do: Call the guard next to existing do-not-list refuses on the eBay relist path, the eBay qty push, and the Amazon qty or listing push. Skip a file phase 1 did not name, and say so in the README.
 
-Exit when: the named paths call the helper; deno check passes; phase 6 Done.
+Exit when: the named paths call the helper; `node scripts/brain/17-site-pod-p6-selftest.mjs` exits 0; phase 6 Done.
 Do not: deploy; end a listing; edit virtualBundleChannelQty.ts.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 7 - Fire-sale and flag modes
@@ -112,11 +122,13 @@ Read: README + PHASES phase 7; brain-ebay-pulse/index.ts; plan 05 brainLog helpe
 
 Do: Add admin-only modes site_fire_sale_preview, site_fire_sale_confirm, site_fire_sale_undo, and site_backorder_flag. Preview is read-only. Confirm inserts one promotions row (percentage, scope product, default 20 percent, 14 days) only when the soft bar still clears, then writes a decision row. Undo sets that row is_active false. Flag-on refuses when an eBay or Amazon listing is active and tells Justin ending is human. If the kill switch or caps cannot be read, refuse. Cron and mode send stay unchanged.
 
-Exit when: deno check passes; a missing admin JWT is refused; phase 7 Done.
+Exit when: `node scripts/brain/17-site-pod-p7-selftest.mjs` exits 0; a missing admin JWT is refused; phase 7 Done.
 Do not: deploy; create direct15; call Stripe; send email or push; set ebay markdown columns.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 7 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 8 - Brain Site panel
@@ -131,13 +143,15 @@ Do: Add js/admin/brainSite.js and a Site mount on brain.html. Buttons call previ
 Exit when: node --check passes; brain.html contains the Site mount; phase 8 Done.
 Do not: edit adminNav.js; commit; call live APIs.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
 ## Phase 9 - Apply column and redeploy (GATED)
 
 ```text
+Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
+
 Do KK brain/site-pod phase 9. SOLO.
 Run by Auto with owner go. Workers do not run this phase.
 
@@ -147,11 +161,26 @@ Do: Apply the column. Redeploy brain-ebay-pulse and any already-deployed functio
 
 Exit when: information_schema shows site_only_backorder; 401 is confirmed; count is unchanged; phase 9 Done.
 Do not: run a fire sale; create a new function; print secrets.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 9 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 9 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 10 - Live site smoke (GATED)
 
 ```text
+Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
+
 Do KK brain/site-pod phase 10. SOLO.
 Run by Auto with owner go. Workers do not run this phase.
 
@@ -161,6 +190,19 @@ Do: Justin picks one site SKU. Preview, confirm, and undo one fire sale. Record 
 
 Exit when: the README records both ids and the undo; phase 10 Done.
 Do not: touch a second listing; end a listing; send SMS.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 10 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 11 - Site runbook
@@ -175,7 +217,7 @@ Do: Write docs/ops/brain-site-pod.md covering sensors, the flag, fire sale, CTA 
 Exit when: the file exists and the README links it; phase 11 Done.
 Do not: change runtime code.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -190,5 +232,10 @@ Do: Confirm phases 1-11 are Done. Set Status Done (date) on this README, the top
 
 Exit when: those four say Done; phase 12 Done.
 Do not: start plan 18 or 19 code.
+Then stop.
+
+Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/17-site-pod -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
