@@ -2,7 +2,7 @@
 
 **Every** PHASES row has a block. Chat slug: `Do KK brain/brain-complete phase N`.
 
-Hard rules for every block: never call eBay, Amazon, TikTok, or social APIs; never apply migrations or deploy; never spend money; never commit or push to main; never print secrets. Phases 5, 6, 8, and 10 are gated: Auto runs them with owner go. Workers do not run them. Phase 4 stays Not started until its evidence end date.
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Prove behavior with `node scripts/brain/24-brain-complete-pN-selftest.mjs`.
 
 ---
 
@@ -18,8 +18,10 @@ Do: List each pod status in this README. Promote this plan, the brain index, the
 Exit when: the status list and pass or fail are in the README; phase 1 Done.
 Do not: edit pod function code; mark a pod Done from here.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/24-brain-complete -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
 ```
 
 ## Phase 2 - Pod acceptance matrix
@@ -34,7 +36,7 @@ Do: Write ACCEPTANCE.md. One row per capability (Senses, Remembers, Acts safely,
 Exit when: ACCEPTANCE.md has those rows; phase 2 Done.
 Do not: change pod statuses; call a marketplace.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/24-brain-complete -Phase 2 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -50,7 +52,7 @@ Do: Write EVIDENCE-QUERIES.md. SQL is read-only. It counts marketplace writes af
 Exit when: the file contains the SQL and one calendar end date; phase 3 Done.
 Do not: run the SQL on live in this phase; call a marketplace.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/24-brain-complete -Phase 3 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -66,7 +68,9 @@ Do: If today's date is before the end date in the query file, stop and leave thi
 Exit when: EVIDENCE.md shows the end date and zero unaudited writes; phase 4 Done.
 Do not: mark Done early; update listings; print secrets.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job (phase 5 is gated, so expect to wait on the owner).
+Then stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/24-brain-complete -Phase 4 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -76,6 +80,9 @@ Then stop.
 Do KK brain/brain-complete phase 5. SOLO.
 
 Gated. Auto runs this with the owner's go. Workers do not run this block. Using the plan 09 kill switch, turn acts off, prove each shipped pod actuator refuses (Amazon qty, social queue, TikTok sync — skip a pod the owner skipped), turn acts back on, and confirm a read still works. Record off, refuse, and on in EVIDENCE.md with a decision row for the drill. Do not leave the switch off. Do not send push or email.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/24-brain-complete -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 6 - Restore drill
@@ -84,6 +91,9 @@ Gated. Auto runs this with the owner's go. Workers do not run this block. Using 
 Do KK brain/brain-complete phase 6. SOLO.
 
 Gated. Auto runs this with the owner's go. Workers do not run this block. Repeat the plan 09 backup and restore drill for brain tables, including any table plans 21-23 actually created. Record row counts before and after in EVIDENCE.md. Do not restore unrelated schemas. Do not print secrets. Run only after phase 5 left the kill switch on.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/24-brain-complete -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 7 - Parked and orphan list
@@ -98,7 +108,9 @@ Do: Write RETIRE.md. Plan 02 must show the settlement plan 11 recorded; if it is
 Exit when: RETIRE.md exists and plan 02 is settled; phase 7 Done.
 Do not: unschedule; delete; deploy.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job (phase 8 is gated, so expect to wait on the owner).
+Then stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/24-brain-complete -Phase 7 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -108,6 +120,9 @@ Then stop.
 Do KK brain/brain-complete phase 8. SOLO.
 
 Gated. Auto runs this with the owner's go. Workers do not run this block. Unschedule or archive only RETIRE.md rows the owner confirmed. If none are confirmed, write "none" in the README and stop. Do not delete a function the owner did not name. Do not change live listings.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/24-brain-complete -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 9 - Handoff and runbook
@@ -122,7 +137,9 @@ Do: Write HANDOFF.md. Daily: bell, kill switch, stock traps. Weekly: usage numbe
 Exit when: HANDOFF.md is linked from this README; phase 9 Done.
 Do not: change code or crons.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job (phase 10 is gated, so expect to wait on the owner).
+Then stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/24-brain-complete -Phase 9 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -132,6 +149,9 @@ Then stop.
 Do KK brain/brain-complete phase 10. SOLO.
 
 Gated. Auto runs this with the owner. Workers do not run this block. Justin writes an accept sentence and the date on this plan README, including any skipped pods. Do not type the accept on the owner's behalf. Do not set index Status to Done in this phase (phase 11 does that).
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/24-brain-complete -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 11 - Indexes + plan close (solo)
@@ -146,4 +166,9 @@ Do: Confirm phases 1-10 are Done and no pod among 21, 22, 23 is still Not starte
 Exit when: those four say Done (date) and Brain 2.0 (all channels accepted); phase 11 Done.
 Do not: mark complete while a pod is Not started; add another channel in this chat.
 Stop.
+
+Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/24-brain-complete -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
