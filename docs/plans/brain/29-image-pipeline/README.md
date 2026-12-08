@@ -8,8 +8,9 @@
 
 **Auto-chain:** off
 **Gated phases:** 13, 14
+**Auto-run-gated:** off
 
-Gated phases apply SQL, deploy, push the admin page, or write one listing's images. Workers write files only. Auto runs 13 and 14 with Justin's go.
+Phase 13 pushes admin files to main, and phase 14 writes imageUrls on one live listing.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../14-listing-acts/`](../14-listing-acts/) · [`../07-learning-loop/`](../07-learning-loop/) · [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md) · [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md)
 
@@ -36,7 +37,7 @@ Plan 14 may propose an image gap and must not send `imageUrls`. `buildImageUrlsF
 | Roles | `lifestyle`, `scale`, `variant`, `other` are requested job labels a person sets. The gap view reports missing primary, catalog, hover, variant preview, and active gallery count. It does not invent a shot type. |
 | Apply | Act type `ebay_image_set`. One listing per confirm. `update_item` with `imageUrls` only. Variation groups use `update_item_group` and are out of the smoke unless Justin names one. |
 | Flag | Seed `act_type_enabled.ebay_image_set` false. Unreadable `brain_settings` refuses. Smoke may turn it on for one act, then back off. |
-| Experiment | One lever `image`, window 7-10 days, through plan 07 when `brain_experiments` exists. No second open experiment on that SKU. |
+| Experiment | One lever `image`. Days come only from plan 07 `windowFor('image')` when `brain_experiments` exists. No second open experiment on that SKU. |
 | Usage | A generator on the Super pool is heavy and stays off. A separate-budget tool needs a name and a max cents in `IMAGE-TOOLS.md`. Manual upload is the path until then. |
 | Decision log | Stage, approve, apply, undo, and reject write a decision (`lever` `image`). A failed log write does not apply. |
 | Do-not-list | `products.ebay_do_not_list = true` never gets a draft or an apply. |
@@ -77,14 +78,31 @@ NOT:  solo beside anything; two phases editing brain-safe-act, brain-ebay-pulse,
 
 Up to 3 chats. Do not run beside another plan that is editing those three files.
 
+## Execution locks
+
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Proof is Node 24: `node scripts/brain/29-image-pipeline-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
+- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
+- Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- `insertDecision` only with status `proposed` or `approved`. Later statuses use the plan 05 transition helper: `approved` to `acted`, `approved` to `inconclusive`, `acted` to `reverted`. No self-transition. Experiment outcome `keep` leaves an acted decision acted. `revert` transitions only when undo runs. `inconclusive` transitions a decision only from `approved` when the act never applied. Do not DELETE `brain_decisions`.
+- Every new `brain_notifications` row stamps `decision_id` and an idempotent `dedupe_key`. No bell with a null `decision_id`. New themes are added to `PulseItem["theme"]` and `THEME_LEVERS` in `brainPulseUtils.ts`. If this plan does not edit `js/shared/adminNav.js`, do not edit `BELL_THEME_PAGES` (plan 10 owns it).
+- Smoke rows set `payload.is_test` true. Score, profit, and cover queries skip them.
+- Fail closed unless `ebay_do_not_list === false`. Never auto-end a listing.
+- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `amazonAuthUtils.ts`, and `js/shared/adminNav.js`. Do not edit one of those beside another plan that touches it. Serialize pulse edits and pulse deploys with any neighbor that touches pulse. Keep modes `preview`, `send`, and `store`. Branch a special mode before `runAllSensors` when that mode must not scan.
+- A scan, dry run, or preview that finds nothing writes zero rows.
+- Reserved migration prefix `20270216`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
+- Experiment lever `image` uses `windowFor('image')` only. Do not hardcode 7 or 10. Missing `brain_experiments` returns `blocked_no_experiments`.
+- No generator call unless `IMAGE-TOOLS.md` names a tool and a max cents, and the owner go for phase 14 repeats that cap. Otherwise spend is zero.
+- Theme `image_gap` goes on `PulseItem["theme"]` and `THEME_LEVERS`. Gap scan skips unless `ebay_do_not_list === false`. Confirm sends `imageUrls` only, never title, price, or ads.
+- `ebay_image_set` stays false after the smoke. Reserved migration prefix `20270214`.
+
 ## How to execute
 
-1. Leave Auto-chain off until Justin promotes the plan.
-2. `Do KK brain/image-pipeline phase N` — one phase per chat, from [`PROMPTS.md`](PROMPTS.md).
-3. Mark a PHASES row Done only when its Exit is true.
-4. Phases 13 and 14 wait for Justin's go and are run by Auto.
-5. Phase 1 writes a "Phase 1 findings" section in this README. Later phases use those names and stop if a named table or column is missing. Do not invent it.
-6. The close phase sets Status Done (date) here, in `docs/plans/README.md`, in `docs/plans/brain/README.md`, and on the roadmap row.
+1. Leave **Auto-chain:** off until promote. Promote (phase 1, once Depends are Done) sets Status Active and **Auto-chain:** on, and leaves **Auto-run-gated** as written here.
+2. After promote, one command: tell Smojo `complete plan brain/image-pipeline`. Smojo runs each eligible phase as its own job until the plan is Done or a phase is Blocked.
+3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
+4. **Auto-run-gated:** off. Smojo stops at each gated phase and waits for owner go in that chat. Standing go does not cover it. After the go, run the local CLI in the PROMPTS block. Do not invent `supabase db push`.
+5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.
 
 ## Phase 1 findings
 
