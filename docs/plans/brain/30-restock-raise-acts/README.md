@@ -8,8 +8,9 @@
 
 **Auto-chain:** off
 **Gated phases:** 12, 13, 14
+**Auto-run-gated:** off
 
-Gated phases apply SQL, deploy, push admin JS, write one eBay quantity, or insert a live bell row. Workers write files only. Auto runs 12-14 with Justin's go.
+Phase 12 pushes admin files to main, and phase 13 raises live eBay qty.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../04-safe-acts/`](../04-safe-acts/) · [`../09-trust-and-seatbelts/`](../09-trust-and-seatbelts/) · [`../13-restock-parcel/`](../13-restock-parcel/) · [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md)
 
@@ -36,7 +37,7 @@ Plan 04 only lowers. In `brain-safe-act`, `afterQty > cache` returns `raise_not_
 | Undo | Same as plan 04: live qty must still equal `after_qty`, then `processEbayQuantityPatches` with `targetQty` = `before_qty`. The sync function cannot undo, because it would push sellable again. |
 | Bundles | Virtual available qty comes from `get_channel_sync_available_qty` / `list_live_virtual_bundle_parents_for_component`. Refuse when `is_bundle_live_deduction_enabled` is false, same as the lower path. |
 | Ended | Status in `ended`, `out_of_stock`, `withdrawn`, `inactive` (`ENDED_STATUSES` in `inventoryEbaySyncUtils.ts`) is a relist proposal, not a raise. |
-| Do-not-list | `ebay_do_not_list = true` refuses raise and relist. The sync helper does not check this flag. This plan must. |
+| Do-not-list | Fail closed unless `ebay_do_not_list === false`. That refuses raise and relist. The sync helper does not check this flag. This plan must. |
 | Backorder | If `products.site_only_backorder` exists (plan 17), true refuses raise and relist. If the column is absent, do not invent it; record that and still refuse nothing extra. |
 | Flags | Seed `ebay_qty_raise` false and `ebay_relist` false. Missing settings or `acts_enabled` false: refuse. Fail closed. |
 | Cap | Daily act count from `brain_settings` `daily_caps`, not `DAILY_CAP`. One listing per confirm. |
@@ -77,14 +78,31 @@ NOT:  solo beside anything; this plan beside another editor of brain-safe-act, b
 
 Up to 3 chats. Not beside plan 13 if that plan is still editing `brain-ebay-pulse` (this plan's phase 9 edits the pulse index, not the sensor file).
 
+## Execution locks
+
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Proof is Node 24: `node scripts/brain/30-restock-raise-acts-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
+- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
+- Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- `insertDecision` only with status `proposed` or `approved`. Later statuses use the plan 05 transition helper: `approved` to `acted`, `approved` to `inconclusive`, `acted` to `reverted`. No self-transition. Experiment outcome `keep` leaves an acted decision acted. `revert` transitions only when undo runs. `inconclusive` transitions a decision only from `approved` when the act never applied. Do not DELETE `brain_decisions`.
+- Every new `brain_notifications` row stamps `decision_id` and an idempotent `dedupe_key`. No bell with a null `decision_id`. New themes are added to `PulseItem["theme"]` and `THEME_LEVERS` in `brainPulseUtils.ts`. If this plan does not edit `js/shared/adminNav.js`, do not edit `BELL_THEME_PAGES` (plan 10 owns it).
+- Smoke rows set `payload.is_test` true. Score, profit, and cover queries skip them.
+- Fail closed unless `ebay_do_not_list === false`. Never auto-end a listing.
+- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `amazonAuthUtils.ts`, and `js/shared/adminNav.js`. Do not edit one of those beside another plan that touches it. Serialize pulse edits and pulse deploys with any neighbor that touches pulse. Keep modes `preview`, `send`, and `store`. Branch a special mode before `runAllSensors` when that mode must not scan.
+- A scan, dry run, or preview that finds nothing writes zero rows.
+- Reserved migration prefix `20270217`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
+- Fail closed unless `ebay_do_not_list === false`. Ended listings become `relist_proposal` with no relist call. Target qty equals sellable and never exceeds it.
+- Sum sellable by `product_id` on `v_inventory_channel_sync_candidates`. Do not sum a code column.
+- Themes `qty_raise` and `parcel_not_received` go on `PulseItem["theme"]` and `THEME_LEVERS`. The nav link is an `adminNav.js` edit, solo against plan 10.
+- Both act flags end the smoke false. Qty raise does not invent an experiment day count; `windowFor` has no qty token. Reserved migration prefix `20270215`.
+
 ## How to execute
 
-1. Leave Auto-chain off until Justin promotes the plan.
-2. `Do KK brain/restock-raise-acts phase N` — one phase per chat.
-3. Mark a PHASES row Done only when its Exit is true.
-4. Phases 12, 13, and 14 wait for Justin's go and are run by Auto.
-5. Phase 1 writes "Phase 1 findings" here. Later phases stop if `brain_settings` or `brainLog.ts` is missing. Do not create plan 09's table in this plan.
-6. The close phase sets Status Done (date) here, in `docs/plans/README.md`, in `docs/plans/brain/README.md`, and on the roadmap row.
+1. Leave **Auto-chain:** off until promote. Promote (phase 1, once Depends are Done) sets Status Active and **Auto-chain:** on, and leaves **Auto-run-gated** as written here.
+2. After promote, one command: tell Smojo `complete plan brain/restock-raise-acts`. Smojo runs each eligible phase as its own job until the plan is Done or a phase is Blocked.
+3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
+4. **Auto-run-gated:** off. Smojo stops at each gated phase and waits for owner go in that chat. Standing go does not cover it. After the go, run the local CLI in the PROMPTS block. Do not invent `supabase db push`.
+5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.
 
 ## Phase 1 findings
 

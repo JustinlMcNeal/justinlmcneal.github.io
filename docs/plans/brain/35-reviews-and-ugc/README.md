@@ -8,8 +8,9 @@
 
 **Auto-chain:** off
 **Gated phases:** 12, 13
+**Auto-run-gated:** off
 
-Gated phases apply SQL, deploy, push the admin tab, and touch `review_settings` only to restore the same `delay_days`. Auto runs them with Justin's go. Workers write files only. No phase sends SMS, email, or push.
+Phase 12 pushes admin files and deploys send-review-request. No phase sends SMS, email, or a customer push.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/SKU-SCORE.md`](../01-foundation/SKU-SCORE.md) · [`../01-foundation/REVIVE-CHECKLIST.md`](../01-foundation/REVIVE-CHECKLIST.md) · [`../06-sku-score/`](../06-sku-score/) · [`../17-site-pod/`](../17-site-pod/) · [`../22-social-creative-pod/`](../22-social-creative-pod/)
 
@@ -22,7 +23,7 @@ Site reviews already exist. `reviews` stores `rating` 1-5, `product_id` (a produ
 - Sending SMS or calling Twilio. SMS stays deprioritized (plan 17, FISCAL).
 - Raising the review coupon from 5% to 15%. The 15% QR path is plan 34.
 - A coupon or gift for an eBay or Amazon review. Marketplace review policy is plan 27's pack. This plan does not solicit marketplace feedback.
-- Changing plan 06's weights (40 / 25 / 15 / 15 / 5). Sentiment is stored on `why` only.
+- Changing plan 06's coefficients. Sentiment is stored on `why` only.
 - Auto-ending a listing, auto-stopping a restock, or editing parcel proposals (plan 13).
 - Generating UGC video or calling Higgsfield (plan 22, after the $200 gate).
 - A new edge function.
@@ -75,9 +76,28 @@ NOT:  phase 11 beside anything (brain.html)
 
 Up to 3 chats.
 
+## Execution locks
+
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Proof is Node 24: `node scripts/brain/35-reviews-and-ugc-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
+- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
+- Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- `insertDecision` only with status `proposed` or `approved`. Later statuses use the plan 05 transition helper: `approved` to `acted`, `approved` to `inconclusive`, `acted` to `reverted`. No self-transition. Experiment outcome `keep` leaves an acted decision acted. `revert` transitions only when undo runs. `inconclusive` transitions a decision only from `approved` when the act never applied. Do not DELETE `brain_decisions`.
+- Every new `brain_notifications` row stamps `decision_id` and an idempotent `dedupe_key`. No bell with a null `decision_id`. New themes are added to `PulseItem["theme"]` and `THEME_LEVERS` in `brainPulseUtils.ts`. If this plan does not edit `js/shared/adminNav.js`, do not edit `BELL_THEME_PAGES` (plan 10 owns it).
+- Smoke rows set `payload.is_test` true. Score, profit, and cover queries skip them.
+- Fail closed unless `ebay_do_not_list === false`. Never auto-end a listing.
+- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `amazonAuthUtils.ts`, and `js/shared/adminNav.js`. Do not edit one of those beside another plan that touches it. Serialize pulse edits and pulse deploys with any neighbor that touches pulse. Keep modes `preview`, `send`, and `store`. Branch a special mode before `runAllSensors` when that mode must not scan.
+- A scan, dry run, or preview that finds nothing writes zero rows.
+- Reserved migration prefix `20270222`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
+- `reviews.product_id` joins `products.code` (TEXT), not `products.id`. Views omit email, name, and phone.
+- Do not copy plan 06 weight numbers. Sentiment is `why.review_sentiment` only.
+- Theme `quality` goes on `PulseItem["theme"]` and `THEME_LEVERS`. The bell is propose-only. It does not end a listing or stop a restock by itself.
+- The delay smoke writes the old `delay_days` back in the same visit and creates zero `sms_sends` rows. Reserved migration prefix `20270220`.
+
 ## How to execute
 
-1. Promote only after plans 06 and 17 are Done.
-2. `Do KK brain/reviews-and-ugc phase N`.
-3. Workers write files only. Phases 12 and 13 are Auto with owner go.
-4. Close updates this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and the roadmap row.
+1. Leave **Auto-chain:** off until promote. Promote (phase 1, once Depends are Done) sets Status Active and **Auto-chain:** on, and leaves **Auto-run-gated** as written here.
+2. After promote, one command: tell Smojo `complete plan brain/reviews-and-ugc`. Smojo runs each eligible phase as its own job until the plan is Done or a phase is Blocked.
+3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
+4. **Auto-run-gated:** off. Smojo stops at each gated phase and waits for owner go in that chat. Standing go does not cover it. After the go, run the local CLI in the PROMPTS block. Do not invent `supabase db push`.
+5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.

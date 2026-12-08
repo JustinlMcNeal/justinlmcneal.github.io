@@ -8,8 +8,9 @@
 
 **Auto-chain:** off
 **Gated phases:** 11, 12, 13
+**Auto-run-gated:** on
 
-Gated phases apply SQL, deploy, send the paste through the live function, or call an eBay read. Workers write files only. Auto runs 11-13 with Justin's go.
+Gated phases apply SQL, deploy, send the paste through the live function, or call an eBay read. Workers write files only. Smojo runs 11-13 under the standing go (2026-12-07). No marketplace write.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · events [`../01-foundation/ARCHITECTURE.md`](../01-foundation/ARCHITECTURE.md) · do-not-list [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md) · channels [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · helper [`../../../supabase/functions/_shared/ebayDoNotList.ts`](../../../supabase/functions/_shared/ebayDoNotList.ts) · compliance notes [`../../../docs/ebayAPI/ebayAPI_001.md`](../../../docs/ebayAPI/ebayAPI_001.md)
 
@@ -69,13 +70,31 @@ NOT:  solo beside anything; two phases on brain-safe-act or brain-ebay-pulse at 
 
 Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 
+## Execution locks
+
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Proof is Node 24: `node scripts/brain/27-policy-guard-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
+- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
+- Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- `insertDecision` only with status `proposed` or `approved`. Later statuses use the plan 05 transition helper: `approved` to `acted`, `approved` to `inconclusive`, `acted` to `reverted`. No self-transition. Experiment outcome `keep` leaves an acted decision acted. `revert` transitions only when undo runs. `inconclusive` transitions a decision only from `approved` when the act never applied. Do not DELETE `brain_decisions`.
+- Every new `brain_notifications` row stamps `decision_id` and an idempotent `dedupe_key`. No bell with a null `decision_id`. New themes are added to `PulseItem["theme"]` and `THEME_LEVERS` in `brainPulseUtils.ts`. If this plan does not edit `js/shared/adminNav.js`, do not edit `BELL_THEME_PAGES` (plan 10 owns it).
+- Smoke rows set `payload.is_test` true. Score, profit, and cover queries skip them.
+- Fail closed unless `ebay_do_not_list === false`. Never auto-end a listing.
+- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `amazonAuthUtils.ts`, and `js/shared/adminNav.js`. Do not edit one of those beside another plan that touches it. Serialize pulse edits and pulse deploys with any neighbor that touches pulse. Keep modes `preview`, `send`, and `store`. Branch a special mode before `runAllSensors` when that mode must not scan.
+- A scan, dry run, or preview that finds nothing writes zero rows.
+- Reserved migration prefix `20270214`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
+- Do not use the fail-open do-not-list helper. Refuse unless `ebay_do_not_list === false` on marketplace channels. A table read error refuses.
+- Theme `policy_warning` goes on `PulseItem["theme"]` and `THEME_LEVERS`. This plan does not edit `adminNav.js`.
+- `policy_ingest` returns `ingest_not_configured` and writes zero rows when no helper exists. It never calls a write endpoint.
+- Paste does not change `acts_enabled`. Reserved migration prefix `20270212`. New modes branch before `runAllSensors`.
+
 ## How to execute
 
-1. Leave Auto-chain off until Justin promotes the plan.
-2. `Do KK brain/policy-guard phase N` — one phase per chat, from [`PROMPTS.md`](PROMPTS.md).
-3. Mark a PHASES row Done only when its Exit is true.
-4. Phases 11-13 wait for Justin's go and are run by Auto.
-5. The close phase sets Status Done (date) here, in `docs/plans/README.md`, in `docs/plans/brain/README.md`, and on the roadmap row.
+1. Leave **Auto-chain:** off until promote. Promote (phase 1, once Depends are Done) sets Status Active and **Auto-chain:** on, and leaves **Auto-run-gated** as written here.
+2. After promote, one command: tell Smojo `complete plan brain/policy-guard`. Smojo runs each eligible phase as its own job until the plan is Done or a phase is Blocked.
+3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
+4. Gated phases run under **Auto-run-gated:** on — owner standing go 2026-12-07. Smojo uses the local CLI in that PROMPTS block. No marketplace write, no spend, no customer email or push, and no push to main.
+5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.
 
 ## ENDGAME notes
 

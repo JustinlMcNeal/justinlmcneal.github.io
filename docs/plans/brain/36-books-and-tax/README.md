@@ -8,8 +8,9 @@
 
 **Auto-chain:** off
 **Gated phases:** 10, 11, 12
+**Auto-run-gated:** off
 
-Gated phases apply SQL, deploy `brain-ebay-pulse`, push the admin tab, read live totals, and insert then delete one mileage row. Auto runs them with Justin's go. Workers write files only. No phase connects a bank.
+Phase 10 pushes the admin mount to main. The mileage smoke voids its own test row.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/PROFIT-SOT.md`](../01-foundation/PROFIT-SOT.md) · [`../01-foundation/FUTURE.md`](../01-foundation/FUTURE.md) · [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md)
 
@@ -76,9 +77,28 @@ NOT:  phase 7 or 9 beside anything
 
 Up to 3 chats. Phase 6's module does not import the views, so it may run beside phases 4 and 5.
 
+## Execution locks
+
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Proof is Node 24: `node scripts/brain/36-books-and-tax-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
+- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
+- Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- `insertDecision` only with status `proposed` or `approved`. Later statuses use the plan 05 transition helper: `approved` to `acted`, `approved` to `inconclusive`, `acted` to `reverted`. No self-transition. Experiment outcome `keep` leaves an acted decision acted. `revert` transitions only when undo runs. `inconclusive` transitions a decision only from `approved` when the act never applied. Do not DELETE `brain_decisions`.
+- Every new `brain_notifications` row stamps `decision_id` and an idempotent `dedupe_key`. No bell with a null `decision_id`. New themes are added to `PulseItem["theme"]` and `THEME_LEVERS` in `brainPulseUtils.ts`. If this plan does not edit `js/shared/adminNav.js`, do not edit `BELL_THEME_PAGES` (plan 10 owns it).
+- Smoke rows set `payload.is_test` true. Score, profit, and cover queries skip them.
+- Fail closed unless `ebay_do_not_list === false`. Never auto-end a listing.
+- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `amazonAuthUtils.ts`, and `js/shared/adminNav.js`. Do not edit one of those beside another plan that touches it. Serialize pulse edits and pulse deploys with any neighbor that touches pulse. Keep modes `preview`, `send`, and `store`. Branch a special mode before `runAllSensors` when that mode must not scan.
+- A scan, dry run, or preview that finds nothing writes zero rows.
+- Reserved migration prefix `20270223`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
+- True P&L is not the gate. Do not subtract eBay fee rows that already sit inside `v_ebay_order_profit` (migration `20260510`). Label the figure `not_the_gate`.
+- Settled order profit stays `complete` and `estimated_no_ad_fee` from plan 25. Tools stay outside the gate.
+- The mileage smoke confirms one row and voids it in the same visit. No Plaid call. Reserved migration prefix `20270221`.
+- Theme for the mileage bell goes on `PulseItem["theme"]` and `THEME_LEVERS`. This plan's admin mount is plan 10's page; do not rewrite `pages/admin/brain.html` beyond the mount the phase names.
+
 ## How to execute
 
-1. Promote only after plan 25 is Done.
-2. `Do KK brain/books-and-tax phase N`.
-3. Workers write files only. Phases 10, 11, and 12 are Auto with owner go.
-4. Close updates this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and the roadmap row.
+1. Leave **Auto-chain:** off until promote. Promote (phase 1, once Depends are Done) sets Status Active and **Auto-chain:** on, and leaves **Auto-run-gated** as written here.
+2. After promote, one command: tell Smojo `complete plan brain/books-and-tax`. Smojo runs each eligible phase as its own job until the plan is Done or a phase is Blocked.
+3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
+4. **Auto-run-gated:** off. Smojo stops at each gated phase and waits for owner go in that chat. Standing go does not cover it. After the go, run the local CLI in the PROMPTS block. Do not invent `supabase db push`.
+5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.

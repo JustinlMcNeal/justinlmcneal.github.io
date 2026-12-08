@@ -2,7 +2,7 @@
 
 **Every** PHASES row has a block. Chat slug: `Do KK brain/amazon-pod phase N`.
 
-Hard rules for every block: never call eBay, Amazon, TikTok, or social APIs; never apply migrations or deploy; never spend money; never commit or push to main; never print secrets. Phases 11 and 12 are gated: Auto runs them with owner go. Workers do not run them.
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Prove behavior with `node scripts/brain/21-amazon-pod-pN-selftest.mjs`.
 
 ---
 
@@ -18,8 +18,10 @@ Do: Compute trailing 30-day combined Orders profit with the Orders-page path. If
 Exit when: findings are in the README; phase 1 is Done only if the gate passed or the owner overrode in writing (indexes Active). If the gate failed, leave phase 1 Not started.
 Do not: call SP-API; set secrets; resume crons; edit function code; mark phase 1 Done on a failed gate.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
 ```
 
 ## Phase 2 - SP-API decision and function cap
@@ -34,7 +36,7 @@ Do: Write docs/plans/brain/21-amazon-pod/DECISION.md. Re-enable steps are only t
 Exit when: DECISION.md exists with the checklist and the retire list; phase 2 Done.
 Do not: spend; set secrets; delete or deploy a function; call Amazon.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 2 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -50,7 +52,7 @@ Do: Write POLICY.md. Fees and category rules are whatever those functions alread
 Exit when: POLICY.md names KK-0025, KK-0034, KK-0034B, KK-0054, and KK-0033 as excluded; phase 3 Done.
 Do not: add a column; call Amazon; change eBay flags.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 3 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -63,11 +65,13 @@ Read: README findings (confirmed tables) + PHASES phase 4; supabase/functions/_s
 
 Do: Add supabase/functions/_shared/brainAmazonSensors.ts with stock, listing health, finances, orders, and sales/traffic readers over the tables phase 1 confirmed. Each reader returns Pulse items or one source-missing item. Drop ebay_do_not_list and site-only backorder SKUs. Fail closed if the flag lookup errors. Comment the usage class as light. No fetch to Amazon.
 
-Exit when: deno check passes on the new file; phase 4 Done.
+Exit when: `node scripts/brain/21-amazon-pod-p4-selftest.mjs` exits 0 on the new file; phase 4 Done.
 Do not: edit brain-ebay-pulse or brainPulseSensors.ts; deploy; call SP-API.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 4 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 5 - Wire sensors into pulse
@@ -79,11 +83,13 @@ Read: README + PHASES phase 5; brain-ebay-pulse/index.ts; brainAmazonSensors.ts.
 
 Do: Import the Amazon sensors into the pulse run that already builds eBay items. Keep them on the cached-data path. Do not add a cron and do not add a function directory.
 
-Exit when: the import is in brain-ebay-pulse/index.ts and deno check passes; phase 5 Done.
+Exit when: the import is in brain-ebay-pulse/index.ts and `node scripts/brain/21-amazon-pod-p5-selftest.mjs` exits 0; phase 5 Done.
 Do not: edit brainPulseSensors.ts; deploy; call Amazon. Finish this file before phase 7.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 6 - Amazon SKU scores
@@ -98,7 +104,7 @@ Do: In that score function only, emit an Amazon platform score from the confirme
 Exit when: the 06 function file contains the Amazon platform path and a type check passes; phase 6 Done. If the platform field cannot store Amazon, leave the phase Not started and write the blocker.
 Do not: deploy; new table; call Amazon; mark Done on a blocker.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -111,11 +117,13 @@ Read: README + PHASES phase 7; SKU-SCORE.md cross-learn paragraph; _shared/brain
 
 Do: Add _shared/brainCrossLearn.ts. When Amazon and eBay scores differ enough that SKU-SCORE would transfer a pattern, write one proposed decision (platform, sku, lever, rationale). Skip do-not-list and policy-blocked SKUs. Call the helper from brain-ebay-pulse once. No listing, price, or qty write.
 
-Exit when: helper and call site exist; deno check passes; phase 7 Done.
+Exit when: helper and call site exist; `node scripts/brain/21-amazon-pod-p7-selftest.mjs` exits 0; phase 7 Done.
 Do not: act on the proposal; deploy; call a marketplace.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 7 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 8 - Lower-only Amazon qty act
@@ -127,11 +135,13 @@ Read: README + POLICY.md + DECISION.md + PHASES phase 8; brain-safe-act/index.ts
 
 Do: Add preview and confirm for a lower-only Amazon qty act. Recompute sellable qty from the channel view. Refuse when target is not below current Amazon qty, the SKU is do-not-list or backorder, the kill switch is off or unreadable, or the cap is full. Confirm calls sync-amazon-inventory-quantity for one variant and logs a decision row plus brain_act_log. If plan 07 says this SKU already has an active experiment, refuse. Otherwise open one experiment with lever amazon qty. Fail closed on amazon_auth_paused and live_patch_disabled (log failed, do not log applied).
 
-Exit when: deno check passes; every refusal has a reason; phase 8 Done.
+Exit when: `node scripts/brain/21-amazon-pod-p8-selftest.mjs` exits 0; every refusal has a reason; phase 8 Done.
 Do not: deploy; run the function; raise qty; call amazon-delete-listing or amazon-patch-listing for price.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 9 - Amazon qty undo
@@ -143,11 +153,13 @@ Read: README + PHASES phase 9; brain-safe-act/index.ts undo path for eBay qty.
 
 Do: Add Amazon undo. Allow it only when the act row is applied, under 7 days, the live qty still equals after_qty, the cap has room, and the SKU is still listable. Restore before_qty through sync-amazon-inventory-quantity. Insert a row with undo_of and mark the original undone. This is the same file as phase 8; run it only after phase 8 is Done.
 
-Exit when: deno check passes; refusals have reasons; phase 9 Done.
+Exit when: `node scripts/brain/21-amazon-pod-p9-selftest.mjs` exits 0; refusals have reasons; phase 9 Done.
 Do not: deploy; call Amazon from this chat.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 9 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 10 - Confirm UI
@@ -162,7 +174,9 @@ Do: Amazon stock bell items get preview then confirm, and recent acts get Undo, 
 Exit when: node --check js/shared/adminNav.js passes; phase 10 Done.
 Do not: commit; push; edit eBay confirm copy; call Amazon.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job (phase 11 is gated, so expect to wait on the owner).
+Then stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -172,6 +186,9 @@ Then stop.
 Do KK brain/amazon-pod phase 11. SOLO.
 
 Gated. Auto runs this with the owner's go. Workers do not run this block. Confirm the live Seller Central price, then follow docs/ops/amazon-sp-api-pause.md re-enable steps only: renew Professional, amazon-auth-start until active, set AMAZON_ENABLE_LIVE_PATCH and AMAZON_ENABLE_LIVE_SUBMIT, run scripts/supabase/resume-amazon-crons.mjs. Deploy the changed brain functions. Do not deploy a new function. Do not enable amazon-ai-autofill. Record the price and the deploy result in the README. Do not smoke a listing.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 12 - Live smoke one listing
@@ -180,6 +197,9 @@ Gated. Auto runs this with the owner's go. Workers do not run this block. Confir
 Do KK brain/amazon-pod phase 12. SOLO.
 
 Gated. Auto runs this with the owner's go. Workers do not run this block. The owner picks one eligible listing. Preview, confirm a lower qty, verify the live qty, undo, verify the restore. Write EVIDENCE.md with the decision id and act-log ids. No second listing.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 13 - Runbook
@@ -194,7 +214,7 @@ Do: Write RUNBOOK.md. Sensors are light cached reads. amazon-ai-autofill stays o
 Exit when: RUNBOOK.md is linked from the README; phase 13 Done.
 Do not: change live secrets or crons.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 13 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -210,4 +230,9 @@ Do: Confirm phases 1-13 are Done. Set Status Done (date) on this README, docs/pl
 Exit when: those four say Done (date); phase 14 Done.
 Do not: mark Done with phase 12 open; start TikTok work in this chat.
 Stop.
+
+Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/21-amazon-pod -Phase 14 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```

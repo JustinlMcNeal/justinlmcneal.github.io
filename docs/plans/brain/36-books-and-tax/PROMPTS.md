@@ -2,7 +2,7 @@
 
 **Every** PHASES row has a block. Chat slug: `Do KK brain/books-and-tax phase N`.
 
-Hard rules for every block: never call eBay, Amazon, TikTok, or social APIs; never apply migrations or deploy; never spend money; never commit or push to main; never print secrets; never connect Plaid or any bank; never edit the expenses page. Phases 10, 11, and 12 are gated. Workers do not run them.
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Prove behavior with `node scripts/brain/36-books-and-tax-pN-selftest.mjs`.
 
 ## Phase 1 - Promote + findings (solo)
 
@@ -16,8 +16,10 @@ Do: If plan 25 Status does not start with Done, stop and leave this plan Not sta
 Exit when: findings are in the README; indexes are Active; phase 1 is Done.
 Do not: edit plan 25; edit pages/admin/expenses.html; add Plaid.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
 ```
 
 ## Phase 2 - Expenses-page contract
@@ -32,7 +34,7 @@ Do: Write EXPENSES-CONTRACT.md for the later expenses-page rework. Keep the colu
 Exit when: the contract says Plaid stays off; phase 2 is Done.
 Do not: build the expenses page; add a bank SDK; edit js/admin/expenses.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 2 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -48,7 +50,7 @@ Do: Write CATEGORY-MAP.md. Subtract Boxes, Tape, Grok, Tools, Supplies, Mileage,
 Exit when: the map lists the double-count exclusions; phase 3 is Done.
 Do not: add a category check constraint; change live categories.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 3 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -64,7 +66,7 @@ Do: Add one migration creating v_brain_true_pl. Sum v_order_summary_plus.profit_
 Exit when: the view file contains not_the_gate; phase 4 is Done.
 Do not: apply it; edit the Orders page; subtract CPI again.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 4 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -80,7 +82,7 @@ Do: Add one migration creating security-invoker function brain_tax_year(year int
 Exit when: the file has the disclaimer column; phase 5 is Done.
 Do not: apply it; file a return; add a PDF dependency.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -91,13 +93,15 @@ Do KK brain/books-and-tax phase 6.
 
 Read: README findings + PHASES phase 6; js/admin/expenses/api.js mileage branch.
 
-Do: Add supabase/functions/_shared/brainMileage.ts. Pure function builds a Mileage row from miles and a rate in cents per mile. Refuse miles at or below 0. Notes include a decision id placeholder. No GPS and no network. deno check and a deno test for the refusal.
+Do: Add supabase/functions/_shared/brainMileage.ts. Pure function builds a Mileage row from miles and a rate in cents per mile. Refuse miles at or below 0. Notes include a decision id placeholder. No GPS and no network. node self-test and a node self-test for the refusal.
 
 Exit when: the refusal test passes; phase 6 is Done.
 Do not: call a geo API; edit the pulse index; read personal_expenses.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Proof: `node scripts/brain/36-books-and-tax-p6-selftest.mjs` exits 0. Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno; a source-scan self-test is enough for that file.
 ```
 
 ## Phase 7 - Mileage bell modes
@@ -107,13 +111,15 @@ Do KK brain/books-and-tax phase 7. SOLO.
 
 Read: README + CATEGORY-MAP.md + PHASES phase 7; brain-ebay-pulse/index.ts; _shared/brainMileage.ts; _shared/brainLog.ts.
 
-Do: Add mode mileage_prompt, mileage_confirm, and mileage_void. Prompt inserts one bell row, theme mileage, severity action, text Did you drop these?, with no map. Confirm inserts one expenses row only after a decision row with lever mileage. Void deletes only a row whose notes contain that decision id. deno check. List the three modes in the README.
+Do: Add mode mileage_prompt, mileage_confirm, and mileage_void. Prompt inserts one bell row, theme mileage, severity action, text Did you drop these?, with no map. Confirm inserts one expenses row only after a decision row with lever mileage. Void deletes only a row whose notes contain that decision id. node self-test. List the three modes in the README.
 
-Exit when: deno check passes; phase 7 is Done.
+Exit when: `node scripts/brain/36-books-and-tax-p7-selftest.mjs` exits 0; phase 7 is Done.
 Do not: deploy; connect Plaid; edit ebay-sync-finances; geo-fence.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 7 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 8 - Phone books screen
@@ -128,7 +134,7 @@ Do: Add js/admin/brain/books.js only. Show gate profit (tools not included) and 
 Exit when: node --check passes and the CSV header string is in the file; phase 8 is Done.
 Do not: edit brain.html or the expenses page; push; insert a live row.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -144,7 +150,7 @@ Do: If brain.html is missing, mark this phase Blocked on plan 10 and stop. Other
 Exit when: the tag and button exist; phase 9 is Done.
 Do not: edit expenses.html; push.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 9 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -161,6 +167,9 @@ Do: Apply the view and function migrations. Deploy brain-ebay-pulse. Confirm the
 Exit when: the objects are live and the function is deployed; phase 10 is Done.
 Do not: connect a bank; edit the expenses page; subtract tools from plan 25's gate.
 Stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 11 - True P&L versus gate
@@ -176,6 +185,9 @@ Do: Read-only query of gate profit and v_brain_true_pl for the same trailing win
 Exit when: evidence shows both numbers and the label; phase 11 is Done.
 Do not: change the gate formula; print bank details; edit plan 25.
 Stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 12 - Mileage confirm and void
@@ -191,6 +203,9 @@ Do: On a phone-width check, confirm one test mileage row with miles Justin names
 Exit when: evidence shows the insert, the void, and a gone row; phase 12 is Done.
 Do not: leave the test row; geo-fence; connect Plaid.
 Stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 13 - CSV disclaimer check
@@ -205,7 +220,7 @@ Do: Write EXPORT.md. Quote the CSV first line from books.js and list the columns
 Exit when: EXPORT.md quotes Not tax advice; phase 13 is Done.
 Do not: add a PDF package; file a return.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 13 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -221,7 +236,7 @@ Do: Write RUNBOOK.md. How to answer the mileage bell on a phone, how to read gat
 Exit when: the runbook links the contract, the map, and the evidence; phase 14 is Done.
 Do not: build the expenses page; deploy.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 14 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -237,4 +252,9 @@ Do: Confirm phases 1-14 are Done and the test mileage row is gone. Set Status Do
 Exit when: those four statuses say Done (date); phase 15 is Done.
 Do not: mark Done if Plaid was added or the expenses page was edited; start another plan's code.
 Stop.
+
+Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/36-books-and-tax -Phase 15 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```

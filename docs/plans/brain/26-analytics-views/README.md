@@ -8,14 +8,15 @@
 
 **Auto-chain:** off
 **Gated phases:** 11, 12, 14
+**Auto-run-gated:** on
 
-Gated phases apply SQL, deploy `brain-ebay-pulse`, run EXPLAIN on live, or flip the flag. Workers write files only. Auto runs 11, 12, and 14 with Justin's go.
+Gated phases apply SQL, deploy `brain-ebay-pulse`, run EXPLAIN on live, or flip the flag. Workers write files only. Smojo runs 11, 12, and 14 under the standing go (2026-12-07).
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · sensors [`../../../supabase/functions/_shared/brainPulseSensors.ts`](../../../supabase/functions/_shared/brainPulseSensors.ts) · score rules [`../06-sku-score/README.md`](../06-sku-score/README.md) · nightly job [`../../../scripts/supabase/brain-notifications-cron.sql`](../../../scripts/supabase/brain-notifications-cron.sql) · usage [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md)
 
 ## Why
 
-Each sensor queries its own tables on every pulse run: `sensorStockSync` and `sensorAds` use `v_inventory_channel_sync_candidates` and `products`; `sensorVelocity`, `sensorMultiBuy`, `sensorSoftProfit`, and `sensorRevive` use `v_ebay_product_recent_sales`; listing health scans `products` plus `product_gallery_images`. The 7 AM job `brain-notifications-build-7am-et` calls `brain-ebay-pulse` `mode:"store"`. A small view set is the shared read. Plan 06's profit rule stays: single-line, `finance_status = complete` only.
+Each sensor queries its own tables on every pulse run: `sensorStockSync` and `sensorAds` use `v_inventory_channel_sync_candidates` and `products`; `sensorVelocity`, `sensorMultiBuy`, `sensorSoftProfit`, and `sensorRevive` use `v_ebay_product_recent_sales`; listing health scans `products` plus `product_gallery_images`. The 7 AM job `brain-notifications-build-7am-et` calls `brain-ebay-pulse` `mode:"store"`. A small view set is the shared read. Settled profit is single-SKU (`COUNT(DISTINCT product_code) = 1`) with `finance_status` `complete` or `estimated_no_ad_fee`. Drop `line_items_raw.product_id IS NULL` via the `orders_raw` session bridge.
 
 ## Not this plan
 
@@ -30,8 +31,8 @@ Each sensor queries its own tables on every pulse run: `sensorStockSync` and `se
 | Topic | Decision |
 |---|---|
 | Depends | Plans 05 and 06 Done. Phase 1 stops if `brain_sku_scores` or `brainLog.ts` is missing. |
-| Views | `v_brain_sku_velocity` (units 30d/90d, last_sold_at), `v_brain_sku_profit_unit` (single-line complete only), `v_brain_listing_health`, `v_brain_sku_cover` (sellable via `get_channel_sync_available_qty`, 30d primary, 90d only when 30d units are 0), `v_brain_sku_ads` (rate, sellable, attributed ad cents on single-SKU orders, unattributed remainder not smeared onto SKUs). |
-| Do-not-list | Marketplace rows skip `ebay_do_not_list = true`. Cover skips live virtual parents (`inventory_bundle_rules.rule_type = 'virtual_bundle'`). |
+| Views | `v_brain_sku_velocity` (units 30d/90d, last_sold_at), `v_brain_sku_profit_unit` (single-SKU, `complete` or `estimated_no_ad_fee`), `v_brain_listing_health`, `v_brain_sku_cover` (sellable via `get_channel_sync_available_qty`, 30d primary, 90d only when 30d units are 0), `v_brain_sku_ads` (rate, sellable, attributed ad cents on single-SKU orders, unattributed remainder not smeared onto SKUs). |
+| Do-not-list | Fail closed unless `ebay_do_not_list` is exactly false. Cover skips live virtual parents (`inventory_bundle_rules.rule_type = 'virtual_bundle'`). |
 | Flag | Code default off. If `brain_settings.act_type_enabled` exists, key `analytics_views` stays false until phase 14. Unreadable settings keep the old queries (a read path must not go dark). |
 | Compare | Mode `analytics_compare` on `brain-ebay-pulse` returns counts only. It writes a decision row and does not write listings. |
 | Refresh | No new cron. If a cache table is justified, the existing store mode refreshes it. Class light. |
@@ -67,13 +68,32 @@ NOT:  solo beside anything; this plan beside 25 or 27 on brain-ebay-pulse, or be
 
 Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 
+## Execution locks
+
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Proof is Node 24: `node scripts/brain/26-analytics-views-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
+- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
+- Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- `insertDecision` only with status `proposed` or `approved`. Later statuses use the plan 05 transition helper: `approved` to `acted`, `approved` to `inconclusive`, `acted` to `reverted`. No self-transition. Experiment outcome `keep` leaves an acted decision acted. `revert` transitions only when undo runs. `inconclusive` transitions a decision only from `approved` when the act never applied. Do not DELETE `brain_decisions`.
+- Every new `brain_notifications` row stamps `decision_id` and an idempotent `dedupe_key`. No bell with a null `decision_id`. New themes are added to `PulseItem["theme"]` and `THEME_LEVERS` in `brainPulseUtils.ts`. If this plan does not edit `js/shared/adminNav.js`, do not edit `BELL_THEME_PAGES` (plan 10 owns it).
+- Smoke rows set `payload.is_test` true. Score, profit, and cover queries skip them.
+- Fail closed unless `ebay_do_not_list === false`. Never auto-end a listing.
+- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `amazonAuthUtils.ts`, and `js/shared/adminNav.js`. Do not edit one of those beside another plan that touches it. Serialize pulse edits and pulse deploys with any neighbor that touches pulse. Keep modes `preview`, `send`, and `store`. Branch a special mode before `runAllSensors` when that mode must not scan.
+- A scan, dry run, or preview that finds nothing writes zero rows.
+- Reserved migration prefix `20270213`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
+- Settled profit in `v_brain_sku_profit_unit` is `finance_status` `complete` or `estimated_no_ad_fee`, single-SKU (`COUNT(DISTINCT product_code) = 1`). Drop null `line_items_raw.product_id` via the `orders_raw` session bridge. Multi-line profit stays null. Do not prorate.
+- Sum stock from `v_inventory_channel_sync_candidates` by `product_id`. There is no code column. Cover skips `rule_type = 'virtual_bundle'` parents.
+- Listing age on `v_brain_listing_health` is `GREATEST(products.created_at, MIN(ebay_listing_inventory_cache.created_at))`, fallback `products.created_at`.
+- Fail closed unless `ebay_do_not_list` is exactly false. Views: `security_invoker = true`, revoke PUBLIC and anon.
+- Mode `analytics_compare` branches before `runAllSensors`, writes one decision, and inserts zero bells. The flag stays off until the diff is zero. Reserved prefixes `20270211` plus letter suffixes. Keep `preview`, `send`, and `store`.
+
 ## How to execute
 
-1. Leave Auto-chain off until Justin promotes the plan.
-2. `Do KK brain/analytics-views phase N` — one phase per chat, from [`PROMPTS.md`](PROMPTS.md).
-3. Mark a PHASES row Done only when its Exit is true.
-4. Phases 11, 12, and 14 wait for Justin's go and are run by Auto.
-5. The close phase sets Status Done (date) here, in `docs/plans/README.md`, in `docs/plans/brain/README.md`, and on the roadmap row.
+1. Leave **Auto-chain:** off until promote. Promote (phase 1, once Depends are Done) sets Status Active and **Auto-chain:** on, and leaves **Auto-run-gated** as written here.
+2. After promote, one command: tell Smojo `complete plan brain/analytics-views`. Smojo runs each eligible phase as its own job until the plan is Done or a phase is Blocked.
+3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
+4. Gated phases run under **Auto-run-gated:** on — owner standing go 2026-12-07. Smojo uses the local CLI in that PROMPTS block. No marketplace write, no spend, no customer email or push, and no push to main.
+5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.
 
 ## ENDGAME notes
 

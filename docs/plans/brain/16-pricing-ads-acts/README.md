@@ -8,8 +8,9 @@
 
 **Auto-chain:** off
 **Gated phases:** 11, 12
+**Auto-run-gated:** off
 
-Gated = owner go, run by Auto. Phases 1-10 write docs, SQL, and code only. Phase 11 deploys. Phase 12 is the single-listing smoke.
+Phase 12 writes price, ads, or Best Offer on one live listing. Standing go does not cover that write.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · [`../01-foundation/AUTONOMY.md`](../01-foundation/AUTONOMY.md) · [`../14-listing-acts/`](../14-listing-acts/) · [`../09-trust-and-seatbelts/`](../09-trust-and-seatbelts/) · [`../07-learning-loop/`](../07-learning-loop/)
 
@@ -36,7 +37,7 @@ Ads and price move profit directly. The shop can already set an ad bid and an of
 | Ads path | `ebay-manage-ads` actions `set_listing_ad` and `remove_listing_ad`. `normalizeBidPct` clamps to 2.0–100.0, so 0% means remove the ad. |
 | Ads read | `get_listing_ad` and `sync_listing_ad` write `products` ad fields. Preview must not call them. Read the stored rate (phase 1 names the column; the function writes `ebay_ad_rate_pct`). |
 | Best Offer | `update_offer` `bestOfferTerms` (`bestOfferEnabled`, `autoAcceptPrice`, `autoDeclinePrice`). Auto-accept must sit on or above the floor. |
-| Confirm | Every price, ad, and offer change is propose, then confirm. One lever per SKU. Experiment window 14-21 days. |
+| Confirm | Every price, ad, and offer change is propose, then confirm. One lever per SKU. Experiment days come only from plan 07 `windowFor` (`price`, `ads`, or `ship_offer`). |
 | Bounded auto | Code only, default off. It may run only after 20 confirmed `ebay_price` acts with none reverted, and only if plan 09's settings flag for that auto path is on. If 09 has no such flag, auto stays refused. Do not add columns to `brain_settings`. |
 | Seatbelts | Kill switch and per-act flags from plan 09, fail closed. Also stop when today's absolute price movement would pass $25 or today's changed listings would pass 5 (shrug defaults). |
 | Undo | Price, ad, and Best Offer each restore the previous value. Ad undo recreates the previous bid (minimum 2%) or removes the ad if it was off. |
@@ -72,8 +73,28 @@ OK:   after phase 2, phase 3 (SQL) beside phase 4 (floor math)
 NOT:  phases 6-9 beside anything; this plan beside 14 or 15
 ```
 
+## Execution locks
+
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Proof is Node 24: `node scripts/brain/16-pricing-ads-acts-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
+- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
+- Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- `insertDecision` only with status `proposed` or `approved`. Later statuses use the plan 05 transition helper: `approved` to `acted`, `approved` to `inconclusive`, `acted` to `reverted`. No self-transition. Experiment outcome `keep` leaves an acted decision acted. `revert` transitions only when undo runs. `inconclusive` transitions a decision only from `approved` when the act never applied. Do not DELETE `brain_decisions`.
+- Every new `brain_notifications` row stamps `decision_id` and an idempotent `dedupe_key`. No bell with a null `decision_id`. New themes are added to `PulseItem["theme"]` and `THEME_LEVERS` in `brainPulseUtils.ts`. If this plan does not edit `js/shared/adminNav.js`, do not edit `BELL_THEME_PAGES` (plan 10 owns it).
+- Smoke rows set `payload.is_test` true. Score, profit, and cover queries skip them.
+- Fail closed unless `ebay_do_not_list === false`. Never auto-end a listing.
+- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `amazonAuthUtils.ts`, and `js/shared/adminNav.js`. Do not edit one of those beside another plan that touches it. Serialize pulse edits and pulse deploys with any neighbor that touches pulse. Keep modes `preview`, `send`, and `store`. Branch a special mode before `runAllSensors` when that mode must not scan.
+- A scan, dry run, or preview that finds nothing writes zero rows.
+- Reserved migration prefix `20270203`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
+- Floor profit uses settled finance only: `finance_status` in (`complete`, `estimated_no_ad_fee`). Single-SKU means `COUNT(DISTINCT product_code) = 1`. Exclude unmapped lines (`line_items_raw.product_id IS NULL`) via the `orders_raw` session bridge. Do not treat those as zero-profit sales.
+- canonicalLever maps price to `price`, ad rate to `ads`, Best Offer to `ship_offer`. Days come only from `windowFor`. Do not hardcode 14 or 21.
+- Fail closed unless `ebay_do_not_list === false`. Bounded auto stays off. Do not add columns to `brain_settings`.
+- Theme `price_draft` goes on `PulseItem["theme"]` and `THEME_LEVERS`. 0% ads means `remove_listing_ad`, not a 0 bid. Reserved migration prefix `20270203` if this plan adds snapshot columns.
+
 ## How to execute
 
-1. `Do KK brain/pricing-ads-acts phase N`.
-2. Workers never call eBay. Phase 12 is the only live write, on one listing Justin picks.
-3. Close updates this README, both indexes, and the roadmap.
+1. Leave **Auto-chain:** off until promote. Promote (phase 1, once Depends are Done) sets Status Active and **Auto-chain:** on, and leaves **Auto-run-gated** as written here.
+2. After promote, one command: tell Smojo `complete plan brain/pricing-ads-acts`. Smojo runs each eligible phase as its own job until the plan is Done or a phase is Blocked.
+3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
+4. **Auto-run-gated:** off. Smojo stops at each gated phase and waits for owner go in that chat. Standing go does not cover it. After the go, run the local CLI in the PROMPTS block. Do not invent `supabase db push`.
+5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.

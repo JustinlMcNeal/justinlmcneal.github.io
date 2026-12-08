@@ -8,6 +8,9 @@
 
 **Auto-chain:** off
 **Gated phases:** 6, 7, 8
+**Auto-run-gated:** on
+
+Gated phases only apply the digest table, insert one admin bell, and record the weekly trigger. No marketplace write, spend, customer email or push, or push to main.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · endgame [`../ENDGAME.md`](../ENDGAME.md) · usage [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md) · org [`../01-foundation/ORG.md`](../01-foundation/ORG.md) · dispatch [`../01b-dispatch-bridge/SETUP.md`](../01b-dispatch-bridge/SETUP.md) · fiscal [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md)
 
@@ -20,7 +23,7 @@ ORG puts Advisor across the crew: suggestions only, low cadence, so the weekly S
 - Changing prices, listings, ads, stock, or gates. Smojo suggests; the owner decides (FISCAL, AUTONOMY).
 - Empty digests. Quiet weeks produce no row (USAGE: cheap when quiet).
 - Push or email. Plan 11 owns delivery. This plan inserts a bell row.
-- Editing `brain-ebay-pulse`, `brainPulseSensors.ts`, `brainPulseUtils.ts`, `js/shared/adminNav.js`, or `pages/admin/brain.html` (plan 17 may be editing the page and the pulse files in parallel).
+- Editing `brain-ebay-pulse`, `brainPulseSensors.ts`, `js/shared/adminNav.js`, or `pages/admin/brain.html` (plan 17 may be editing the page and the pulse files in parallel). The only edit to `brainPulseUtils.ts` is adding theme `advisor` and its `THEME_LEVERS` entry.
 
 ## Decisions / Locked
 
@@ -59,9 +62,27 @@ OK:   phase 2 (migration file) with phase 3 (gather module), beside plan 17
 NOT:  editing pulse files, adminNav.js, or brain.html. solo phases run alone.
 ```
 
+## Execution locks
+
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Proof is Node 24: `node scripts/brain/18-advisor-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
+- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
+- Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- `insertDecision` only with status `proposed` or `approved`. Later statuses use the plan 05 transition helper: `approved` to `acted`, `approved` to `inconclusive`, `acted` to `reverted`. No self-transition. Experiment outcome `keep` leaves an acted decision acted. `revert` transitions only when undo runs. `inconclusive` transitions a decision only from `approved` when the act never applied. Do not DELETE `brain_decisions`.
+- Every new `brain_notifications` row stamps `decision_id` and an idempotent `dedupe_key`. No bell with a null `decision_id`. New themes are added to `PulseItem["theme"]` and `THEME_LEVERS` in `brainPulseUtils.ts`. If this plan does not edit `js/shared/adminNav.js`, do not edit `BELL_THEME_PAGES` (plan 10 owns it).
+- Smoke rows set `payload.is_test` true. Score, profit, and cover queries skip them.
+- Fail closed unless `ebay_do_not_list === false`. Never auto-end a listing.
+- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `amazonAuthUtils.ts`, and `js/shared/adminNav.js`. Do not edit one of those beside another plan that touches it. Serialize pulse edits and pulse deploys with any neighbor that touches pulse. Keep modes `preview`, `send`, and `store`. Branch a special mode before `runAllSensors` when that mode must not scan.
+- A scan, dry run, or preview that finds nothing writes zero rows.
+- Reserved migration prefix `20270205`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
+- Theme `advisor` goes on `PulseItem["theme"]` and `THEME_LEVERS`. This plan does not edit `adminNav.js`. Plan 10 owns `BELL_THEME_PAGES`; until then the theme falls through to `/pages/admin/index.html`.
+- At about 70% weekly usage the digest writes zero rows and the phase records the skip. Empty weeks write zero rows.
+- Default trigger is a `send.ps1` task, not pg_cron. A cron exists only if phase 1 recorded an owner override. Its body includes `timeout_milliseconds := 60000`, and the scheduler `--print` redacts secrets.
+
 ## How to execute
 
-1. Promote only after plans 07 and 10 are Done.
-2. One phase per chat: `Do KK brain/advisor phase N`.
-3. Workers write files only. Phases 6, 7, and 8 are Auto with owner go.
-4. Close updates this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and the roadmap row.
+1. Leave **Auto-chain:** off until promote. Promote (phase 1, once Depends are Done) sets Status Active and **Auto-chain:** on, and leaves **Auto-run-gated** as written here.
+2. After promote, one command: tell Smojo `complete plan brain/advisor`. Smojo runs each eligible phase as its own job until the plan is Done or a phase is Blocked.
+3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
+4. Gated phases run under **Auto-run-gated:** on — owner standing go 2026-12-07. Smojo uses the local CLI in that PROMPTS block. No marketplace write, no spend, no customer email or push, and no push to main.
+5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.

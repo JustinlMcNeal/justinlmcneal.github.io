@@ -2,7 +2,7 @@
 
 **Every** PHASES row has a block. Chat slug: `Do KK brain/brain-end-game phase N`.
 
-Hard rules for every block: never call eBay, Amazon, TikTok, or social APIs, never apply migrations or deploy, never spend money, never commit or push to main, never print secrets, never sign "Brain complete" for Justin. Phases 10, 11, 12, and 13 are gated: workers do not run them. Auto runs those with Justin's go. Phase 13 is also time-gated (window start plus 30 days) and is not dispatched by auto-chain.
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Prove behavior with `node scripts/brain/40-brain-end-game-pN-selftest.mjs`.
 
 Plan 24 means all channels accepted. It is not this close.
 
@@ -20,8 +20,10 @@ Do: Promote only when plan 20 is Done, plan 24 is Done or skipped by owner, and 
 Exit when: the findings list every plan; indexes are Active only if the condition holds; phase 1 is Done.
 Do not: waive a plan yourself; edit pod code; mark Brain complete; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
 ```
 
 ## Phase 2 - Capability audit skeleton
@@ -36,7 +38,7 @@ Do: Write AUDIT.md in this folder. One row for Senses, Remembers, Acts safely, L
 Exit when: those rows exist and the proof column is empty; phase 2 is Done.
 Do not: run live queries; change a plan status; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 2 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -52,7 +54,7 @@ Do: Write WISHLIST.md. Each source section maps to a plan number or an explicit 
 Exit when: every source section has a plan or a deferral; phase 3 is Done.
 Do not: rewrite the foundation files; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 3 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -68,7 +70,7 @@ Do: Read-only. Set every row to Done, Dropped, or Deferred and write the reason.
 Exit when: every row has a status and a reason; phase 4 is Done.
 Do not: INSERT or UPDATE live data; start a feature; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 4 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -84,7 +86,7 @@ Do: Write today's ISO date under Window start. Do not backdate it. That date sta
 Exit when: the README has Window start and a parseable date; phase 5 is Done.
 Do not: flip the kill switch; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -100,7 +102,7 @@ Do: Write EVIDENCE-QUERIES.md. Read-only SQL for marketplace act rows in the win
 Exit when: the file has the SQL and the end date; phase 6 is Done.
 Do not: call a marketplace; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -116,7 +118,7 @@ Do: Write RETIRE.md. List cron names, function folder names, secret names only, 
 Exit when: each candidate has keep or retire; phase 7 is Done.
 Do not: unschedule; delete a function; print a secret; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 7 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -132,7 +134,7 @@ Do: Write SECURITY-REAUDIT.md. For every brain_ table and brain function, note R
 Exit when: the file names each brain table and function; phase 8 is Done.
 Do not: change grants; deploy; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -148,15 +150,17 @@ Do: Write HANDBOOK.md a phone can use. Headings: what needs me, kill switch, awa
 Exit when: those headings exist and the audit is linked; phase 9 is Done.
 Do not: change code; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 9 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
 ## Phase 10 - Kill-switch drill (GATED: owner go)
 
 ```text
+Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
+
 Do KK brain/brain-end-game phase 10. SOLO.
-Not dispatched to workers. Auto runs this with Justin's go.
+Auto runs this with Justin's go.
 
 Read: plan 09 kill-switch notes; PHASES phase 10.
 
@@ -165,13 +169,30 @@ Do: Read acts_enabled, turn it off, prove a marketplace write path refuses, rest
 Exit when: evidence shows refuse-while-off and the restored value; phase 10 is Done.
 Do not: leave the switch off; write to a marketplace; send push or email.
 Stop.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 10 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+
+Then stop.
 ```
 
 ## Phase 11 - Restore drill (GATED: owner go)
 
 ```text
+Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
+
 Do KK brain/brain-end-game phase 11. SOLO.
-Not dispatched to workers. Auto runs this with Justin's go.
+Auto runs this with Justin's go.
 
 Read: plan 09 RESTORE-DRILL.sql if it exists; PHASES phase 11.
 
@@ -180,13 +201,30 @@ Do: Rerun the brain-table restore inside a transaction that rolls back. Record c
 Exit when: before and after counts match; phase 11 is Done.
 Do not: print credentials.
 Stop.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 11 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+
+Then stop.
 ```
 
 ## Phase 12 - Usage drill (GATED: owner go)
 
 ```text
+Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
+
 Do KK brain/brain-end-game phase 12. SOLO.
-Not dispatched to workers. Auto runs this with Justin's go.
+Auto runs this with Justin's go.
 
 Read: USAGE.md; PHASES phase 12.
 
@@ -195,13 +233,30 @@ Do: Set usage_week_pct above about 70, show heavy work would skip and light chec
 Exit when: the skip rule and the restored number are in evidence; phase 12 is Done.
 Do not: leave the test number in place; start a heavy digest.
 Stop.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 12 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+
+Then stop.
 ```
 
 ## Phase 13 - Owner sign-off (GATED, time-gated)
 
 ```text
+Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
+
 Do KK brain/brain-end-game phase 13. SOLO.
-Not dispatched to workers. Auto runs this with Justin, and only on or after Window start plus 30 days.
+Auto runs this with Justin, and only on or after Window start plus 30 days.
 
 Read: EVIDENCE-QUERIES.md; RETIRE.md; HANDBOOK.md; README Window start.
 
@@ -210,6 +265,21 @@ Do: Run the evidence queries read-only. Require zero marketplace writes in the w
 Exit when: window start plus 30 days has passed; the query shows zero gaps; the README contains Brain complete and a date; phase 13 is Done.
 Do not: sign on his behalf; ignore a stray write; backdate the window.
 Stop.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 13 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 13 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+
+Then stop.
 ```
 
 ## Phase 14 - Indexes + plan close (solo)
@@ -224,4 +294,9 @@ Do: Confirm phases 1-13 are Done, including the time-gated sign-off. Set Status 
 Exit when: those four say Done (date) and Brain complete; phase 14 is Done.
 Do not: mark complete while a plan 25-39 is still Not started; add phases; start another plan's code.
 Stop.
+
+Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/40-brain-end-game -Phase 14 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```

@@ -2,7 +2,7 @@
 
 **Every** PHASES row has a block. Chat slug: `Do KK brain/seasonal-engine phase N`.
 
-Hard rules for every block: never call eBay, Amazon, or TikTok, never apply migrations or deploy, never spend money, never commit or push to main, never print secrets. Phases 13 and 14 are gated: workers do not run them. Auto runs those with Justin's go.
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Prove behavior with `node scripts/brain/32-seasonal-engine-pN-selftest.mjs`.
 
 ---
 
@@ -18,8 +18,10 @@ Do: If plan 13, 14, or 15 is not Done, stop and leave this plan Not started. Oth
 Exit when: findings are in the README; indexes are Active; phase 1 is Done.
 Do not: add a table; call eBay; invent a moving-holiday date; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
 ```
 
 ## Phase 2 - Season calendar defaults
@@ -34,7 +36,7 @@ Do: Write SEASONS.md with winter_beanie 2026-11-01 to 2027-02-15, christmas even
 Exit when: the file matches those dates; phase 2 is Done.
 Do not: apply SQL; change a listing; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 2 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -50,7 +52,7 @@ Do: Add one migration creating brain_seasons (slug, name, event_on, lead_days de
 Exit when: the file matches that seed and does not hard-fail on a missing code; phase 3 is Done.
 Do not: apply it; drop a column; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 3 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -66,7 +68,7 @@ Do: Add one migration creating v_brain_season_open (in_window, in_lead, post_sea
 Exit when: the file exists and grants SELECT to authenticated only; phase 4 is Done.
 Do not: apply it; edit parcelProposal.ts; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 4 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -79,11 +81,13 @@ Read: SEASONS.md; PHASES phase 5.
 
 Do: Add supabase/functions/_shared/brainSeason.ts. Clamp themed share to 25 through 50. in_window is today inside the window. in_lead is the lead_days before window_start. post_season is 14 days after window_end. No fetch.
 
-Exit when: deno check passes; phase 5 is Done.
+Exit when: `node scripts/brain/32-seasonal-engine-p5-selftest.mjs` exits 0; phase 5 is Done.
 Do not: call eBay; edit brain-ebay-pulse; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 6 - Proposal module
@@ -95,11 +99,13 @@ Read: README + PHASES phase 6; brainSeason.ts.
 
 Do: Add supabase/functions/_shared/brainSeasonProposals.ts. Payloads: season_parcel, season_tilt (title and bundle text aimed at plans 14 and 15), ad posture text aimed at plan 16, season_stop (site fire-sale note for plan 17 and a stop-restock note for plan 13). Refuse brand names, medical claims, and off-platform contact. If a plan 27 helper file exists, call it. Do not call ebay-manage-listing, ebay-manage-ads, or a promotions insert.
 
-Exit when: deno check passes; phase 6 is Done.
+Exit when: `node scripts/brain/32-seasonal-engine-p6-selftest.mjs` exits 0; phase 6 is Done.
 Do not: apply a title or an ad; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 7 - Module fixtures
@@ -109,13 +115,15 @@ Do KK brain/seasonal-engine phase 7.
 
 Read: brainSeason.ts; brainSeasonProposals.ts; SEASONS.md.
 
-Do: Deno tests: share 10 clamps to 25 and 80 clamps to 50; 2026-12-06 is inside christmas and winter_beanie; a medical phrase is refused; post_season lasts 14 days. Run those tests only.
+Do: Node self-test (no Deno): share 10 clamps to 25 and 80 clamps to 50; 2026-12-06 is inside christmas and winter_beanie; a medical phrase is refused; post_season lasts 14 days. Run those tests only.
 
-Exit when: deno test passes; phase 7 is Done.
+Exit when: `node scripts/brain/32-seasonal-engine-p7-selftest.mjs` exits 0; phase 7 is Done.
 Do not: call eBay; deploy; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 7 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 8 - Pulse scan and calendar mode
@@ -127,11 +135,13 @@ Read: README + PHASES phase 8; brain-ebay-pulse/index.ts; brainSeason.ts; brainS
 
 Do: Add modes season_scan and season_upsert. Scan is light and inserts one bell per open window per day. Upsert is admin-only, updates one brain_seasons row, and writes lever season_calendar. If the decision write fails, do not update the row. If brainLog.ts is missing, stop Blocked on plan 05. No marketplace call. No authenticated UPDATE grant.
 
-Exit when: deno check passes; both modes exist; phase 8 is Done.
+Exit when: `node scripts/brain/32-seasonal-engine-p8-selftest.mjs` exits 0; both modes exist; phase 8 is Done.
 Do not: deploy; call eBay; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 9 - Parcel themed-share hook
@@ -143,11 +153,13 @@ Read: README + PHASES phase 9; supabase/functions/_shared/parcelProposal.ts; the
 
 Do: If parcelProposal.ts is missing, stop Blocked on plan 13. Otherwise, when v_brain_season_open has an in_lead or in_window row, use that themed_share_pct and brain_sku_season_tags. On a view error, keep the existing 25% and beanie fallback.
 
-Exit when: the file reads the view and still has the fallback; deno check passes; phase 9 is Done.
+Exit when: the file reads the view and still has the fallback; `node scripts/brain/32-seasonal-engine-p9-selftest.mjs` exits 0; phase 9 is Done.
 Do not: deploy; place an order; remove the fallback; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 9 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 10 - Score and revive contract
@@ -162,7 +174,7 @@ Do: Write SEASON-SCORE.md. A SKU in v_brain_sku_in_season keeps 90-day velocity 
 Exit when: the doc exists; any code change only reads the view; phase 10 is Done.
 Do not: add a profit formula; end a listing; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -178,7 +190,7 @@ Do: Add pages/admin/seasons.html and js/admin/brainSeasons.js. List seasons. Edi
 Exit when: node --check passes; Save posts season_upsert; phase 11 is Done.
 Do not: edit adminNav.js; push to main; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -194,15 +206,17 @@ Do: Themes season_parcel, season_tilt, and season_stop link to /pages/admin/seas
 Exit when: the three themes exist and stock_sync is unchanged; phase 12 is Done.
 Do not: push to main; call an act function; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
 ## Phase 13 - Apply, deploy, and push (gated)
 
 ```text
+Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
+
 Do KK brain/seasonal-engine phase 13. SOLO.
-Not dispatched to workers. Auto runs this with Justin's go.
+Auto runs this with Justin's go.
 
 Read: README + PHASES phase 13 + both migration files.
 
@@ -210,13 +224,30 @@ Do: Confirm no new function. Apply both migrations. Deploy brain-ebay-pulse. Pus
 
 Exit when: SQL is applied, the function is deployed, those files are pushed, and phase 13 is Done.
 Do not: revise a listing; change an ad; insert a promotion.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 13 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 13 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+
+Then stop.
 ```
 
 ## Phase 14 - Live calendar evidence (gated)
 
 ```text
+Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
+
 Do KK brain/seasonal-engine phase 14. SOLO.
-Not dispatched to workers. Auto runs this with Justin's go.
+Auto runs this with Justin's go.
 
 Read: README + PHASES phase 14 + the seasons page.
 
@@ -224,6 +255,21 @@ Do: Query v_brain_season_open and record which slugs are in_window. Save one edi
 
 Exit when: evidence lists open slugs, one decision id, and one bell id; phase 14 is Done.
 Do not: apply a title, ad, or bundle; order a parcel.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 14 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 14 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+
+Then stop.
 ```
 
 ## Phase 15 - Ops runbook
@@ -238,7 +284,7 @@ Do: Write RUNBOOK.md: edit a season on the phone, the 25 to 50 share, proposals 
 Exit when: the runbook exists and links the evidence; phase 15 is Done.
 Do not: deploy; change a listing; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 15 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -254,4 +300,9 @@ Do: Confirm phases 1-15 are Done, including gated 13 and 14. Set Status Done (da
 Exit when: those four statuses say Done (date); phase 16 is Done.
 Do not: mark Done with a gated phase still open; start another plan's code.
 Stop.
+
+Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/32-seasonal-engine -Phase 16 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
