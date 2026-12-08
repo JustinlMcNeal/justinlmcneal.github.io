@@ -14,6 +14,7 @@ export type PulseItem = {
     | "velocity"
     | "support"
     | "gates"
+    | "experiment"
     | "other";
   severity: PulseSeverity;
   sku?: string;
@@ -179,14 +180,46 @@ export function easternDateKey(d: Date = new Date()): string {
  */
 const NOTIFY_KEEP_INFO_IDS = new Set(["revive-more"]);
 
+/** brain/06-sku-score phase 8 — per-SKU score meta (structurally matches brainScore.ts PulseSkuScores). */
+export type PulseScoreMeta = {
+  score: number | null;
+  state: string;
+  top_drag: string | null;
+  coefficients_version: string | null;
+};
+
+/** Optional score context for bell payloads. Omit it (2-arg calls) and payloads stay unchanged. */
+export type PulseScoreContext = {
+  status?: string;
+  meta: Map<string, PulseScoreMeta>;
+  staleWarn: boolean;
+  coefficients_version: string | null;
+};
+
+function scorePayload(sku: string | undefined, ctx: PulseScoreContext | null | undefined): Record<string, unknown> {
+  if (!ctx || !sku) return {};
+  const m = ctx.meta instanceof Map ? ctx.meta.get(sku) : undefined;
+  const unavailable = ctx.status === "missing" || ctx.status === "error";
+  return {
+    sku_score: m?.score ?? null,
+    score_state: m?.state ?? (unavailable ? "unavailable" : "unscored"),
+    score_top_drag: m?.top_drag ?? null,
+    score_stale: Boolean(ctx.staleWarn),
+    coefficients_version: m?.coefficients_version ?? ctx.coefficients_version ?? null,
+  };
+}
+
 /**
  * Rows for the bell. Empty or non-actionable day => [] (writes nothing).
  * dedupe_key = `${created_for_date}:${item.id}`; duplicate ids in one run collapse to one row.
  * Do-not-list SKUs are already excluded by the sensors.
+ * brain/06-sku-score phase 8: optional scoreCtx stamps sku_score/score_state/score_top_drag/
+ * score_stale/coefficients_version onto SKU rows' payload (item_id is always kept).
  */
 export function buildNotificationRows(
   pkg: PulsePackage,
   createdForDate: string = easternDateKey(new Date(pkg.generatedAtIso)),
+  scoreCtx?: PulseScoreContext | null,
 ): BrainNotificationRow[] {
   if (!shouldSendPulse(pkg)) return [];
   const actionable = pkg.items.filter((i) => i.severity !== "info");
@@ -215,6 +248,7 @@ export function buildNotificationRows(
         item_id: item.id,
         propose_only: item.proposeOnly,
         generated_at: pkg.generatedAtIso,
+        ...scorePayload(item.sku, scoreCtx),
       },
       created_for_date: createdForDate,
     });

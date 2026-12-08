@@ -9,12 +9,27 @@
 //                                          is applied, under 7 days old, live eBay qty still equals its
 //                                          after_qty, the daily cap has room and the SKU is not do-not-list.
 //                                          Marks the original row undone and logs a new row with undo_of.
+// Decision log (brain/05-decision-log phase 6): confirm reads the bell row's decision_id or creates one
+// with ensureDecisionForNotification, and FAILS CLOSED (refusal decision_unavailable, no eBay read or
+// write) if neither works or the decision cannot move to approved. Every act row carries decision_id.
+// After each qty write it makes ONE read-only post-write offer GET (readLiveOfferQty) and moves the
+// decision to acted / failed / inconclusive per the plan README "acted means verified" lock, with two
+// brain_metric_snapshots rows per written line. Undo moves acted -> reverted only when every applied row
+// of that decision is undone. Preview and refusals write no decision.
 // v1 is lower-only: never raises eBay qty except an undo back to a logged before_qty; never touches
 // price, ads or titles.
+// Seatbelts (brain/09-trust-and-seatbelts phase 6): no hard-coded daily cap. Before preview, confirm and
+// undo, loadGovernorState + countActWritesToday + checkActGate (brain_settings id = 1) refuse with
+// settings_unavailable / kill_switch_off / act_type_disabled / daily_cap_unconfigured / daily_cap_reached
+// plus a plain-English reason. A confirm/undo whose lines together exceed the remaining cap is refused
+// daily_cap_reached. After a real write-failure brain_act_log row is logged in confirm or undo,
+// tripKillSwitchOnStreak runs and the response carries kill_switch_tripped. Admin-only
+// { mode: "settings_update", ...patch } validates + shallow-merges via validateAndMergeSettingsPatch,
+// logs an approved admin/settings decision BEFORE writing brain_settings (decision_log_failed refuses
+// without mutating), then moves it approved -> acted (or approved -> failed on a DB write error).
 // Every refusal returns { ok:false, error, reason }. Lookup errors fail closed.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
-import { easternDateKey } from "../_shared/brainPulseUtils.ts";
 import { createServiceClient, EBAY_API, getAccessToken } from "../_shared/ebayUtils.ts";
 import { ebayInventoryFetch, isActiveOffer } from "../_shared/inventoryEbayCacheUtils.ts";
 import {
@@ -25,6 +40,18 @@ import {
   logInventorySyncResult,
   processEbayQuantityPatches,
 } from "../_shared/inventoryEbaySyncUtils.ts";
+import { ensureDecisionForNotification, insertDecision, recordSnapshot, transitionDecision } from "../_shared/brainLog.ts";
+import {
+  checkActGate,
+  countActWritesToday,
+  easternDayStartIso,
+  hasGlobalCap,
+  isRealWriteFailureRow,
+  loadGovernorState,
+  tripKillSwitchOnStreak,
+  validateAndMergeSettingsPatch,
+} from "../_shared/brainGovernor.ts";
+import { canMove, type DecisionStatus, isStatus } from "../_shared/brainLogCore.ts";
 import {
   loadEbayVariationChildCandidate,
   validateVariationChildCandidateForQty,
@@ -35,13 +62,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ACT_TYPE = "ebay_qty_lower";
 const UNDO_ACT_TYPE = "ebay_qty_undo";
 const UNDO_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-const DAILY_CAP = 10;
 const ITEM_ID_PREFIXES = ["stock-oos-live-", "stock-over-live-"];
 const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo";
+type Mode = "preview" | "confirm" | "undo" | "settings_update";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -83,6 +109,17 @@ type ActOutcome = {
   syncRunId: string | null;
   reason: string;
   logged: boolean;
+  /** Post-write read-back (phase 6). Null when no qty write was attempted for this line. */
+  verify: LineVerify | null;
+};
+
+/** Per-line result of the one read-only post-write offer GET. */
+type LineVerify = {
+  result: "recheck" | "patch_ok" | "inconclusive" | "mismatch";
+  targetQty: number;
+  observedQty: number | null;
+  readAt: string;
+  readError: string | null;
 };
 
 const CHANNEL_COLUMNS = [
@@ -114,37 +151,285 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** Start of today in America/New_York as an ISO instant (cap window). Falls back to the earlier offset. */
-function easternDayStartIso(now: Date = new Date()): string {
-  const key = easternDateKey(now);
-  const [y, m, d] = key.split("-").map(Number);
-  for (const offsetHours of [4, 5]) {
-    const candidate = new Date(Date.UTC(y, m - 1, d, offsetHours));
-    if (
-      easternDateKey(candidate) === key &&
-      easternDateKey(new Date(candidate.getTime() - 1)) !== key
-    ) {
-      return candidate.toISOString();
+/** Decision statuses confirm may act from: approved already, or a legal move to approved. */
+function decisionCanApprove(status: DecisionStatus): boolean {
+  return status === "approved" || canMove(status, "approved");
+}
+
+/**
+ * Undo bookkeeping for the decision (phase 6). Best-effort: the eBay restore already happened, so an
+ * error here is reported, never thrown. acted -> reverted only when no applied lower row of this
+ * decision is left; otherwise the decision stays acted and status_note says partial.
+ */
+async function settleDecisionAfterUndo(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  decisionId: string,
+  actLogId: string,
+): Promise<{ status: string | null; note: string | null; error: string | null }> {
+  try {
+    const { data: dRow, error: dErr } = await service
+      .from("brain_decisions")
+      .select("id, status")
+      .eq("id", decisionId)
+      .maybeSingle();
+    if (dErr) throw new Error(`decision_read_failed: ${dErr.message}`);
+    if (!dRow) throw new Error(`decision ${decisionId} not found`);
+    const current = String(dRow.status || "");
+    const { count: liveCount, error: liveErr } = await service
+      .from("brain_act_log")
+      .select("id", { count: "exact", head: true })
+      .eq("decision_id", decisionId)
+      .eq("act_type", ACT_TYPE)
+      .eq("status", "applied")
+      .is("undo_of", null);
+    if (liveErr) throw new Error(`applied_rows_lookup_failed: ${liveErr.message}`);
+    const stillApplied = Number(liveCount ?? 0);
+    if (current !== "acted") {
+      return { status: current, note: `decision is ${current}, not acted; left as is`, error: null };
     }
+    if (stillApplied === 0) {
+      const note = `undo: every applied row undone (last ${actLogId})`;
+      await transitionDecision(service, decisionId, "reverted", note);
+      return { status: "reverted", note, error: null };
+    }
+    const note = `partial undo: ${actLogId} undone, ${stillApplied} applied row(s) still live`;
+    const { error: noteErr } = await service
+      .from("brain_decisions")
+      .update({ status_note: note })
+      .eq("id", decisionId)
+      .eq("status", "acted");
+    if (noteErr) throw new Error(`status_note_update_failed: ${noteErr.message}`);
+    return { status: "acted", note, error: null };
+  } catch (e) {
+    console.error(LOG_PREFIX, "undo_decision_update_failed", decisionId, errMsg(e));
+    return { status: null, note: null, error: errMsg(e) };
   }
-  return new Date(Date.UTC(y, m - 1, d, 4)).toISOString();
+}
+
+const SETTINGS_COLUMNS =
+  "id, acts_enabled, act_type_enabled, daily_caps, fail_streak_limit, streak_reset_at, usage_week_pct, usage_entered_at, updated_at, updated_by";
+
+/** Cap fields returned to the bell UI (adminNav reads cap.remaining / cap.limit). limit = brain_settings daily_caps[family]. */
+type CapView = {
+  used: number;
+  limit: number;
+  remaining: number;
+  family: string;
+  global_cap: number | null;
+  global_used: number | null;
+};
+
+type ActGate =
+  | { ok: true; cap: CapView }
+  | { ok: false; code: string; reason: string; cap: CapView | null };
+
+/**
+ * Seatbelt gate for one preview / confirm / undo (phase 6). Reads brain_settings (fail closed) and today's
+ * applied + undone writes for the act family (+ optional _global), then runs checkActGate. Never assumes a cap.
+ */
+async function loadActGate(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  actType: string,
+): Promise<ActGate> {
+  const now = new Date();
+  const state = await loadGovernorState(service, now);
+  let counts: { used: number; globalUsed: number | null } | null = null;
+  if (state.settingsReadable && state.settings) {
+    const counted = await countActWritesToday(service, actType, easternDayStartIso(now), hasGlobalCap(state));
+    if (counted.ok) counts = { used: counted.used, globalUsed: counted.globalUsed };
+    else console.error(LOG_PREFIX, "act_count_failed", counted.error);
+  } else {
+    console.error(LOG_PREFIX, "settings_unavailable", state.error);
+  }
+  const gate = checkActGate(state, actType, counts);
+  if (!gate.ok) return { ok: false, code: gate.code, reason: gate.message, cap: null };
+  return {
+    ok: true,
+    cap: {
+      used: gate.used,
+      limit: gate.cap,
+      remaining: gate.remaining,
+      family: gate.family,
+      global_cap: gate.globalCap,
+      global_used: gate.globalUsed,
+    },
+  };
+}
+
+/** True when this request logged a failed brain_act_log row that is a real write failure (not no_op:/dry_run:/live_patch_disabled:). */
+function isLoggedRealWriteFailure(logged: boolean, error: string | null): boolean {
+  if (!logged) return false;
+  return isRealWriteFailureRow({ status: "failed", error, created_at: new Date().toISOString() }, null);
+}
+
+/**
+ * Anomaly stop (phase 6): after real write-failure rows were logged, let the governor trip the kill switch
+ * if the consecutive-failure streak reached fail_streak_limit. Returns whether this call tripped it.
+ */
+async function tripAfterWriteFailures(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  trigger: string,
+  sawRealWriteFailure: boolean,
+): Promise<boolean> {
+  if (!sawRealWriteFailure) return false;
+  try {
+    const trip = await tripKillSwitchOnStreak(service, { trigger });
+    if (trip.tripped) console.warn(LOG_PREFIX, "kill_switch_tripped", trigger, `streak ${trip.streak}/${trip.limit}`);
+    if (trip.logErrors.length) console.error(LOG_PREFIX, "kill_switch_log_errors", trip.logErrors.join("; "));
+    return trip.tripped === true;
+  } catch (e) {
+    console.error(LOG_PREFIX, "kill_switch_trip_failed", errMsg(e));
+    return false;
+  }
+}
+
+function settingsSnapshot(row: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  const r = row ?? {};
+  return {
+    acts_enabled: r.acts_enabled ?? null,
+    act_type_enabled: r.act_type_enabled ?? null,
+    daily_caps: r.daily_caps ?? null,
+    fail_streak_limit: r.fail_streak_limit ?? null,
+    streak_reset_at: r.streak_reset_at ?? null,
+    usage_week_pct: r.usage_week_pct ?? null,
+    usage_entered_at: r.usage_entered_at ?? null,
+  };
+}
+
+/**
+ * Admin-only settings_update (phase 6). Runs even when acts_enabled is false so the kill switch can be
+ * turned back on. Audit decision (approved) is inserted BEFORE brain_settings changes; if that insert
+ * fails, nothing is written. Then brain_settings id = 1 is updated and the decision moves
+ * approved -> acted, or approved -> failed if the DB write errored.
+ */
+async function handleSettingsUpdate(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+): Promise<Response> {
+  const state = await loadGovernorState(service);
+  if (!state.settingsReadable || !state.settings) {
+    return refuse(
+      "settings_unavailable",
+      "Brain settings are unreadable, so settings were not changed" + (state.error ? ` (${state.error})` : "") + ".",
+    );
+  }
+  const patch = validateAndMergeSettingsPatch(state.settings, body);
+  if (!patch.ok) {
+    const detail = patch.errors.join("; ");
+    if (patch.code === "settings_unavailable") {
+      return refuse("settings_unavailable", "Brain settings are unreadable, so settings were not changed.", { errors: patch.errors });
+    }
+    return refuse("invalid_settings_payload", `The settings update was rejected: ${detail}.`, { errors: patch.errors }, 400);
+  }
+
+  const isTest = body?.is_test === true;
+  const changed = patch.changedKeys.join(", ");
+  const proposal = `Update Brain settings (${changed})`;
+  const rationaleBits: string[] = [];
+  if (patch.note) rationaleBits.push(patch.note);
+  rationaleBits.push(`Admin settings_update by ${userId}`);
+  if (patch.bumpStreakReset) rationaleBits.push("acts_enabled false -> true; streak_reset_at reset to now");
+  const metricsBefore = settingsSnapshot(state.settings as unknown as Record<string, unknown>);
+
+  let decisionId: string;
+  try {
+    const inserted = await insertDecision(service, {
+      actor: "admin",
+      lever: "settings",
+      usage_class: "light",
+      status: "approved",
+      platform: "all",
+      proposal,
+      rationale: rationaleBits.join(". "),
+      metrics_before: metricsBefore,
+      is_test: isTest,
+    });
+    decisionId = inserted.id;
+  } catch (e) {
+    console.error(LOG_PREFIX, "decision_log_failed", errMsg(e));
+    return refuse(
+      "decision_log_failed",
+      "Could not record the settings change in the decision log, so brain_settings was not changed.",
+      { detail: errMsg(e) },
+      500,
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const rowUpdate: Record<string, unknown> = {
+    ...patch.update,
+    updated_at: nowIso,
+    updated_by: userId,
+  };
+  if (patch.bumpUsageEnteredAt) rowUpdate.usage_entered_at = nowIso;
+  if (patch.bumpStreakReset) rowUpdate.streak_reset_at = nowIso;
+
+  let updated: Record<string, unknown> | null = null;
+  let writeError: string | null = null;
+  try {
+    const { data, error } = await service
+      .from("brain_settings")
+      .update(rowUpdate)
+      .eq("id", 1)
+      .select(SETTINGS_COLUMNS)
+      .maybeSingle();
+    if (error) writeError = error.message;
+    else if (!data) writeError = "brain_settings id = 1 was not updated (row missing)";
+    else updated = data as Record<string, unknown>;
+  } catch (e) {
+    writeError = errMsg(e);
+  }
+
+  if (writeError || !updated) {
+    const detail = writeError ?? "unknown write error";
+    let failTransitionError: string | null = null;
+    try {
+      await transitionDecision(service, decisionId, "failed", `settings_write_failed: ${detail}`);
+    } catch (e) {
+      failTransitionError = errMsg(e);
+      console.error(LOG_PREFIX, "decision_fail_transition_failed", decisionId, failTransitionError);
+    }
+    return refuse(
+      "settings_write_failed",
+      "The settings change was logged, but brain_settings could not be updated.",
+      { detail, decision_id: decisionId, ...(failTransitionError ? { decision_transition_error: failTransitionError } : {}) },
+      500,
+    );
+  }
+
+  let decisionTransitionError: string | null = null;
+  try {
+    await transitionDecision(service, decisionId, "acted", `admin settings_update: ${changed}`, {
+      metrics_after: settingsSnapshot(updated),
+    });
+  } catch (e) {
+    decisionTransitionError = errMsg(e);
+    console.error(LOG_PREFIX, "settings_decision_acted_failed", decisionId, decisionTransitionError);
+  }
+
+  console.log(LOG_PREFIX, "settings_update", changed, isTest ? "(is_test)" : "");
+  return json({
+    ok: true,
+    mode: "settings_update",
+    settings: updated,
+    decision_id: decisionId,
+    changed_keys: patch.changedKeys,
+    streak_reset: patch.bumpStreakReset,
+    is_test: isTest,
+    ...(decisionTransitionError ? { decision_transition_error: decisionTransitionError } : {}),
+  });
 }
 
 /** Bell item id from dedupe_key `<created_for_date>:<item id>`. */
 function itemIdFromDedupeKey(dedupeKey: string): string {
   const idx = dedupeKey.indexOf(":");
   return idx >= 0 ? dedupeKey.slice(idx + 1) : dedupeKey;
-}
-
-// deno-lint-ignore no-explicit-any
-async function countActsToday(service: any): Promise<{ used: number } | { error: string }> {
-  const { count, error } = await service
-    .from("brain_act_log")
-    .select("id", { count: "exact", head: true })
-    .in("status", ["applied", "undone"])
-    .gte("created_at", easternDayStartIso());
-  if (error) return { error: error.message };
-  return { used: Number(count ?? 0) };
 }
 
 /**
@@ -335,6 +620,87 @@ async function readLiveOfferQty(
   return { ok: true, qty: Math.max(0, qty) };
 }
 
+// ---------------------------------------------------------------- decision settle (decision-log phase 6)
+
+/**
+ * Move the approved decision after confirm, from the per-line post-write read-backs:
+ *   any read-back mismatch (qty != target)          -> failed       (verify_source recheck)
+ *   else any read failed while the patch errored    -> inconclusive (no verify_source)
+ *   else at least one verified line                 -> acted        (recheck if every line read back, else patch_ok)
+ *   no write attempted at all (no_op / pre-read / patch off) -> failed (retry via failed -> approved is legal)
+ * Best-effort: the eBay write already happened, so errors are returned, never thrown.
+ */
+async function settleDecisionAfterConfirm(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  decisionId: string,
+  outcomes: ActOutcome[],
+  metricsBeforeExisting: Record<string, unknown>,
+): Promise<{ status: DecisionStatus | null; note: string | null; error: string | null }> {
+  const written = outcomes.filter((o) => o.verify !== null);
+  const label = (o: ActOutcome) => o.sku || o.variantId;
+  const others = outcomes.filter((o) => o.verify === null).map((o) => `${label(o)}: ${o.status} (${o.reason})`);
+
+  let to: DecisionStatus;
+  let note: string;
+  let verifySource: "recheck" | "patch_ok" | null = null;
+  const mismatches = written.filter((o) => o.verify!.result === "mismatch");
+  const inconclusive = written.filter((o) => o.verify!.result === "inconclusive");
+  if (!written.length) {
+    to = "failed";
+    note = `no write: ${others.join("; ") || "no lines"}`;
+  } else if (mismatches.length) {
+    to = "failed";
+    verifySource = "recheck";
+    note = "read-back mismatch: " +
+      mismatches.map((o) => `${label(o)} observed ${o.verify!.observedQty} vs target ${o.verify!.targetQty}`).join("; ");
+  } else if (inconclusive.length) {
+    to = "inconclusive";
+    note = "post-write read failed and patch errored: " +
+      inconclusive.map((o) => `${label(o)} (${o.verify!.readError}; ${o.reason})`).join("; ");
+  } else {
+    to = "acted";
+    verifySource = written.every((o) => o.verify!.result === "recheck") ? "recheck" : "patch_ok";
+    note = `verified (${verifySource}): ` +
+      written.map((o) => `${label(o)} -> ${o.verify!.targetQty} [${o.verify!.result}]`).join("; ");
+  }
+  if (written.length && others.length) note += ` | partial: ${others.join("; ")}`;
+
+  // Metrics lock: before {ebay_qty, sellable_qty}; after {ebay_qty, verify_source, read_at}
+  // (verify_source omitted when inconclusive). Multi-line acts keep per-line values in lines.
+  const single = written.length === 1 ? written[0] : null;
+  const readAt = written.map((o) => o.verify!.readAt).sort().pop() ?? null;
+  const metrics_before: Record<string, unknown> = {
+    ...metricsBeforeExisting,
+    ebay_qty: single ? single.beforeQty : null,
+    sellable_qty: single ? single.verify!.targetQty : null,
+  };
+  const metrics_after: Record<string, unknown> = {
+    ebay_qty: single ? single.verify!.observedQty : null,
+    read_at: readAt,
+  };
+  if (verifySource && to !== "inconclusive") metrics_after.verify_source = verifySource;
+  if (written.length > 1) {
+    const lines = written.map((o) => ({
+      sku: o.sku,
+      ebay_qty_before: o.beforeQty,
+      target_qty: o.verify!.targetQty,
+      ebay_qty_after: o.verify!.observedQty,
+      result: o.verify!.result,
+    }));
+    metrics_before.lines = lines.map(({ sku, ebay_qty_before, target_qty }) => ({ sku, ebay_qty: ebay_qty_before, sellable_qty: target_qty }));
+    metrics_after.lines = lines.map(({ sku, ebay_qty_after, result }) => ({ sku, ebay_qty: ebay_qty_after, result }));
+  }
+
+  try {
+    await transitionDecision(service, decisionId, to, note.slice(0, 2000), { metrics_before, metrics_after });
+    return { status: to, note, error: null };
+  } catch (e) {
+    console.error(LOG_PREFIX, "decision_settle_failed", decisionId, to, errMsg(e));
+    return { status: null, note, error: `decision_settle_failed (${to}): ${errMsg(e)}` };
+  }
+}
+
 // ---------------------------------------------------------------- undo (phase 4)
 
 type ActLogRow = {
@@ -349,6 +715,7 @@ type ActLogRow = {
   status: string;
   undo_of: string | null;
   created_at: string;
+  decision_id: string | null;
 };
 
 type UndoTarget =
@@ -438,7 +805,7 @@ async function handleUndo(
   // 1) The act row: applied lower act, not itself an undo.
   const { data: rowData, error: rowErr } = await service
     .from("brain_act_log")
-    .select("id, notification_id, act_type, product_id, variant_id, sku, before_qty, after_qty, status, undo_of, created_at")
+    .select("id, notification_id, act_type, product_id, variant_id, sku, before_qty, after_qty, status, undo_of, created_at, decision_id")
     .eq("id", actLogId)
     .maybeSingle();
   if (rowErr) return refuse("act_lookup_failed", rowErr.message, {}, 500);
@@ -499,17 +866,10 @@ async function handleUndo(
     return refuse("do_not_list_unknown", `ebay_do_not_list for ${product.code} is not readable; refusing.`);
   }
 
-  // 5) Daily cap (an undo is one write).
-  const capRes = await countActsToday(service);
-  if ("error" in capRes) {
-    return refuse("cap_lookup_failed", "Could not read today's act count from brain_act_log; refusing.", {
-      detail: capRes.error,
-    }, 500);
-  }
-  const cap = { used: capRes.used, limit: DAILY_CAP, remaining: Math.max(0, DAILY_CAP - capRes.used) };
-  if (cap.used + 1 > DAILY_CAP) {
-    return refuse("daily_cap_reached", `${cap.used}/${DAILY_CAP} act writes used today; undo needs 1.`, { cap });
-  }
+  // 5) Seatbelts (phase 6): kill switch, act-type flag and daily cap from brain_settings (an undo is one write).
+  const gate = await loadActGate(service, UNDO_ACT_TYPE);
+  if (!gate.ok) return refuse(gate.code, gate.reason);
+  const cap = gate.cap;
 
   // 6) Live offer for the same SKU.
   let target: UndoTarget;
@@ -622,10 +982,15 @@ async function handleUndo(
       undo_of: actLogId,
       error: restored ? null : (patchError || `patch_${patchStatus}`),
       created_by: userId,
+      decision_id: act.decision_id ?? null,
     })
     .select("id")
     .maybeSingle();
   if (undoLogErr) console.error(LOG_PREFIX, "undo_log_insert_failed", actLogId, undoLogErr.message);
+
+  // Anomaly stop (phase 6): a logged failed undo row may complete the failure streak.
+  const undoLoggedFailure = !restored && isLoggedRealWriteFailure(!undoLogErr, patchError || `patch_${patchStatus}`);
+  const killSwitchTripped = await tripAfterWriteFailures(service, "safe_act_undo", undoLoggedFailure);
 
   if (!restored) {
     console.warn(`${LOG_PREFIX} undo ${actLogId} failed: ${patchError || patchStatus}`);
@@ -634,6 +999,7 @@ async function handleUndo(
       undo_log_id: undoRow?.id ?? null,
       logged: !undoLogErr,
       sync_run_id: runId,
+      kill_switch_tripped: killSwitchTripped,
       cap,
     });
   }
@@ -645,6 +1011,12 @@ async function handleUndo(
     .eq("status", "applied")
     .select("id");
   if (markErr) console.error(LOG_PREFIX, "undo_mark_failed", actLogId, markErr.message);
+  const originalMarked = !markErr && Array.isArray(marked) && marked.length > 0;
+
+  // Decision log: acted -> reverted only when every applied row of the decision is undone.
+  const decision = act.decision_id && originalMarked
+    ? await settleDecisionAfterUndo(service, act.decision_id, actLogId)
+    : { status: null, note: act.decision_id ? "original row not marked undone; decision left as is" : null, error: null };
 
   console.log(`${LOG_PREFIX} undo ${actLogId} ${target.sku} ${live.qty}->${beforeQty}`);
   return json({
@@ -659,7 +1031,12 @@ async function handleUndo(
     sync_run_id: runId,
     response_ref: responseRef,
     logged: !undoLogErr,
-    original_marked_undone: !markErr && Array.isArray(marked) && marked.length > 0,
+    original_marked_undone: originalMarked,
+    decision_id: act.decision_id ?? null,
+    decision_status: decision.status,
+    decision_note: decision.note,
+    decision_error: decision.error,
+    kill_switch_tripped: killSwitchTripped,
     cap: { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) },
   });
 }
@@ -705,8 +1082,14 @@ async function handle(req: Request): Promise<Response> {
     ? "confirm"
     : body?.mode === "undo"
     ? "undo"
+    : body?.mode === "settings_update"
+    ? "settings_update"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm" or "undo".', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo" or "settings_update".', {}, 400);
+  if (mode === "settings_update") {
+    // Not gated by the kill switch: this is how acts_enabled gets turned back on.
+    return await handleSettingsUpdate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
+  }
   if (mode === "undo") {
     const actLogId = typeof body?.act_log_id === "string" ? body.act_log_id.trim() : "";
     if (!UUID_RE.test(actLogId)) {
@@ -724,7 +1107,7 @@ async function handle(req: Request): Promise<Response> {
   // 1) Bell item: stock_sync with a stock-oos-live-/stock-over-live- id only.
   const { data: note, error: noteErr } = await service
     .from("brain_notifications")
-    .select("id, dedupe_key, theme, dismissed_at, acted_at, created_for_date")
+    .select("id, dedupe_key, theme, dismissed_at, acted_at, created_for_date, decision_id")
     .eq("id", notificationId)
     .maybeSingle();
   if (noteErr) return refuse("notification_lookup_failed", noteErr.message, {}, 500);
@@ -786,14 +1169,9 @@ async function handle(req: Request): Promise<Response> {
   const acts = lines.filter((l) => l.kind === "act");
   const blocked = lines.filter((l) => l.kind === "blocked");
 
-  // 4) Daily cap from brain_act_log (applied + undone today, America/New_York).
-  const capRes = await countActsToday(service);
-  if ("error" in capRes) {
-    return refuse("cap_lookup_failed", "Could not read today's act count from brain_act_log; refusing.", {
-      detail: capRes.error,
-    }, 500);
-  }
-  const cap = { used: capRes.used, limit: DAILY_CAP, remaining: Math.max(0, DAILY_CAP - capRes.used) };
+  // 4) Seatbelts (phase 6): brain_settings kill switch, act-type flag and daily cap (applied + undone today, ET).
+  const gate = await loadActGate(service, ACT_TYPE);
+  const cap: CapView | null = gate.ok ? gate.cap : null;
 
   const summary = {
     notification_id: notificationId,
@@ -814,7 +1192,9 @@ async function handle(req: Request): Promise<Response> {
   };
 
   let refusal: { error: string; reason: string } | null = null;
-  if (blocked.length) {
+  if (!gate.ok) {
+    refusal = { error: gate.code, reason: gate.reason };
+  } else if (blocked.length) {
     refusal = {
       error: "not_eligible",
       reason: blocked.map((l) => `${l.sku || l.variantId}: ${l.reason}`).join("; "),
@@ -824,10 +1204,10 @@ async function handle(req: Request): Promise<Response> {
       error: "nothing_to_lower",
       reason: lines.map((l) => `${l.sku || l.variantId}: ${l.reason}`).join("; "),
     };
-  } else if (cap.used + acts.length > DAILY_CAP) {
+  } else if (acts.length > gate.cap.remaining) {
     refusal = {
       error: "daily_cap_reached",
-      reason: `${cap.used}/${DAILY_CAP} act writes used today; this act needs ${acts.length}.`,
+      reason: `${gate.cap.used}/${gate.cap.limit} ${gate.cap.family} act writes used today (${gate.cap.remaining} left); this act needs ${acts.length}.`,
     };
   }
 
@@ -867,13 +1247,58 @@ async function handle(req: Request): Promise<Response> {
     return refuse("ebay_not_connected", "Could not get an eBay token; nothing written.", { detail: errMsg(e), ...summary }, 503);
   }
 
+  // Decision log (phase 6) — FAIL CLOSED. No decision, or a decision that cannot move to approved,
+  // means refuse here: the qty path below is never called and no eBay read happens. Placed after every
+  // other refusal so a refusal never creates a decision.
+  let decisionId: string;
+  let decisionMetricsBefore: Record<string, unknown> = {};
+  try {
+    const existingId = typeof note.decision_id === "string" && note.decision_id ? note.decision_id : null;
+    // With no stored id, pass only the bell id so the helper re-reads the full row to build the proposal.
+    decisionId = existingId ??
+      await ensureDecisionForNotification(service, { id: notificationId, dedupe_key: String(note.dedupe_key || "") }, { actor: "safe-act" });
+    const { data: dRow, error: dErr } = await service
+      .from("brain_decisions")
+      .select("id, status, metrics_before")
+      .eq("id", decisionId)
+      .maybeSingle();
+    if (dErr) throw new Error(`decision_read_failed: ${dErr.message}`);
+    if (!dRow) throw new Error(`decision ${decisionId} not found`);
+    const current = dRow.status;
+    if (!isStatus(current)) throw new Error(`decision ${decisionId} has unknown status "${String(current)}"`);
+    if (!decisionCanApprove(current)) {
+      return refuse(
+        "decision_unavailable",
+        `This bell item's decision is ${current}; it cannot move to approved, so nothing was written.`,
+        { decision_id: decisionId, ...summary },
+      );
+    }
+    if (dRow.metrics_before && typeof dRow.metrics_before === "object" && !Array.isArray(dRow.metrics_before)) {
+      decisionMetricsBefore = dRow.metrics_before as Record<string, unknown>;
+    }
+    // Approved before the qty call (failed -> approved is a legal retry; approved stays approved).
+    if (current !== "approved") {
+      await transitionDecision(service, decisionId, "approved", `safe_act_confirm by ${admin.userId}`);
+    }
+  } catch (e) {
+    console.error(LOG_PREFIX, "decision_unavailable", notificationId, errMsg(e));
+    return refuse("decision_unavailable", "Could not find, create or approve the decision for this bell item; nothing written.", {
+      detail: errMsg(e),
+      ...summary,
+    }, 500);
+  }
+
   const syncContext = {
     triggerSource: "brain_safe_act",
     triggerReferenceType: "brain_notification",
     triggerReferenceId: notificationId,
+    // Lets the inventory sync run trace back to the decision (sync run orchestration_id).
+    orchestrationId: `brain_decision:${decisionId}`,
   };
+  const decisionErrors: string[] = [];
   const outcomes: ActOutcome[] = [];
   let stop = false;
+  let sawRealWriteFailure = false;
 
   const logAct = async (
     l: Line,
@@ -895,8 +1320,10 @@ async function handle(req: Request): Promise<Response> {
       status,
       error,
       created_by: admin.userId,
+      decision_id: decisionId,
     });
     if (logErr) console.error(LOG_PREFIX, "act_log_insert_failed", l.variantId, logErr.message);
+    if (!logErr && status === "failed" && isLoggedRealWriteFailure(true, error)) sawRealWriteFailure = true;
     return !logErr;
   };
 
@@ -911,23 +1338,25 @@ async function handle(req: Request): Promise<Response> {
         syncRunId: null,
         reason: "stopped_after_earlier_failure",
         logged: false,
+        verify: null,
       });
       continue;
     }
     const target = l.afterQty as number;
 
     // Lower-only against the LIVE eBay qty, not the cache (phase 1 rule 8).
+    const beforeReadAt = new Date().toISOString();
     const live = l.offerId ? await readLiveOfferQty(accessToken, l.offerId) : { ok: false as const, reason: "missing_offer_id" };
     if (!live.ok) {
       const logged = await logAct(l, "failed", l.beforeQty, target, null, live.reason);
-      outcomes.push({ variantId: l.variantId, sku: l.sku, status: "failed", beforeQty: l.beforeQty, afterQty: target, syncRunId: null, reason: live.reason, logged });
+      outcomes.push({ variantId: l.variantId, sku: l.sku, status: "failed", beforeQty: l.beforeQty, afterQty: target, syncRunId: null, reason: live.reason, logged, verify: null });
       stop = true;
       continue;
     }
     if (live.qty <= target) {
       const reason = `no_op: live eBay qty ${live.qty} already at or below sellable ${target}`;
       const logged = await logAct(l, "failed", live.qty, live.qty, null, reason);
-      outcomes.push({ variantId: l.variantId, sku: l.sku, status: "no_op", beforeQty: live.qty, afterQty: live.qty, syncRunId: null, reason, logged });
+      outcomes.push({ variantId: l.variantId, sku: l.sku, status: "no_op", beforeQty: live.qty, afterQty: live.qty, syncRunId: null, reason, logged, verify: null });
       continue;
     }
 
@@ -939,6 +1368,7 @@ async function handle(req: Request): Promise<Response> {
     // deno-lint-ignore no-explicit-any
     let data: any = null;
     let httpStatus = 0;
+    let syncThrew: string | null = null;
     try {
       const resp = await fetch(`${supabaseUrl}/functions/v1/${SYNC_FN}`, {
         method: "POST",
@@ -952,38 +1382,47 @@ async function handle(req: Request): Promise<Response> {
       httpStatus = resp.status;
       data = await resp.json().catch(() => null);
     } catch (e) {
-      const reason = `sync_call_failed: ${errMsg(e)}`;
-      const logged = await logAct(l, "failed", live.qty, target, null, reason);
-      outcomes.push({ variantId: l.variantId, sku: l.sku, status: "failed", beforeQty: live.qty, afterQty: target, syncRunId: null, reason, logged });
-      stop = true;
-      continue;
+      // The request may still have reached eBay: fall through to the post-write read-back.
+      syncThrew = `sync_call_failed: ${errMsg(e)}`;
     }
 
     const runId = typeof data?.runId === "string" ? data.runId : null;
     let status: "applied" | "no_op" | "failed" = "failed";
     let reason = "";
     let afterQty: number | null = target;
+    /** False only when the sync provably did not write (live patch off / dry run / preview). */
+    let writeAttempted = true;
 
-    if (l.route === "variation_child_update_qty") {
+    if (syncThrew) {
+      reason = syncThrew;
+    } else if (l.route === "variation_child_update_qty") {
       const s = String(data?.status || "");
-      if (s === "success" && !String(data?.responseRef || "").startsWith("live_already_matched")) {
+      const ref = String(data?.responseRef || "");
+      // The pre-call live read (live.qty) was above target (the no-op guard above returned earlier otherwise).
+      // "live_already_matched_after_error" means the patch call errored but the recheck found eBay at target,
+      // so this act's write did land. Log it as applied, not no-op.
+      const landedAfterError = ref === "live_already_matched_after_error" && live.qty > target;
+      if (s === "success" && (!ref.startsWith("live_already_matched") || landedAfterError)) {
         status = "applied";
-        reason = "lowered";
+        reason = landedAfterError ? "lowered (patch errored; eBay recheck confirmed the new qty)" : "lowered";
       } else if (s === "success" || s === "skipped") {
         status = "no_op";
         reason = `no_op: ${data?.message || "eBay child qty already matched"}`;
         afterQty = live.qty;
       } else if (s === "dry_run") {
         reason = "dry_run: live eBay qty patch is disabled (EBAY_ENABLE_LIVE_QUANTITY_PATCH)";
+        writeAttempted = false;
       } else {
         reason = `${s || `http_${httpStatus}`}: ${data?.error || data?.errorCode || data?.message || "variation sync did not apply"}`;
       }
     } else if (data?.error === "live_patch_disabled") {
       reason = "live_patch_disabled: EBAY_ENABLE_LIVE_QUANTITY_PATCH is off";
+      writeAttempted = false;
     } else if (!data || data.ok !== true) {
       reason = `sync_failed_http_${httpStatus}: ${data?.error || data?.message || "no response"}`;
     } else if (data.preview === true) {
       reason = "dry_run: sync ran as preview";
+      writeAttempted = false;
     } else {
       // deno-lint-ignore no-explicit-any
       const r = (Array.isArray(data.results) ? data.results : []).find((x: any) => String(x?.variantId) === l.variantId);
@@ -1006,6 +1445,53 @@ async function handle(req: Request): Promise<Response> {
       }
     }
 
+    // ONE read-only post-write offer GET (the same read used before the write). No other new eBay call.
+    let verify: LineVerify | null = null;
+    if (writeAttempted) {
+      const want = status === "applied" && afterQty !== null ? afterQty : target;
+      const patchOk = status === "applied";
+      const readAt = new Date().toISOString();
+      const back = l.offerId
+        ? await readLiveOfferQty(accessToken, l.offerId)
+        : { ok: false as const, reason: "missing_offer_id" };
+      if (back.ok && back.qty === want) {
+        verify = { result: "recheck", targetQty: want, observedQty: back.qty, readAt, readError: null };
+        if (status !== "applied" && live.qty > want) {
+          // eBay writes can error and still apply (plan 04 EVIDENCE): the read-back proves this one landed.
+          status = "applied";
+          reason = `lowered (${reason || "sync reported no success"}; post-write read confirmed ${want})`;
+          afterQty = want;
+        }
+      } else if (back.ok) {
+        verify = { result: "mismatch", targetQty: want, observedQty: back.qty, readAt, readError: null };
+        stop = true;
+      } else if (patchOk) {
+        verify = { result: "patch_ok", targetQty: want, observedQty: null, readAt, readError: back.reason };
+      } else {
+        verify = { result: "inconclusive", targetQty: want, observedQty: null, readAt, readError: back.reason };
+      }
+
+      // Two snapshot rows per written line. Best-effort: the write already happened.
+      const snapSource = verify.result === "patch_ok" ? "patch_ok" : verify.result === "inconclusive" ? "read_failed" : "live_read";
+      try {
+        await recordSnapshot(service, decisionId, "act_before", {
+          ebay_qty: live.qty,
+          sellable_qty: target,
+          read_at: beforeReadAt,
+        }, "live_read", { sku: l.sku, platform: "ebay" });
+        await recordSnapshot(service, decisionId, "act_after", {
+          ebay_qty: verify.observedQty,
+          target_qty: verify.targetQty,
+          ...(verify.result === "inconclusive" ? {} : { verify_source: verify.result === "patch_ok" ? "patch_ok" : "recheck" }),
+          read_at: verify.readAt,
+          ...(verify.readError ? { read_error: verify.readError } : {}),
+        }, snapSource, { sku: l.sku, platform: "ebay" });
+      } catch (e) {
+        decisionErrors.push(`snapshot ${l.sku || l.variantId}: ${errMsg(e)}`);
+        console.error(LOG_PREFIX, "snapshot_failed", l.variantId, errMsg(e));
+      }
+    }
+
     const logged = await logAct(
       l,
       status === "applied" ? "applied" : "failed",
@@ -1014,12 +1500,19 @@ async function handle(req: Request): Promise<Response> {
       runId,
       status === "applied" ? null : reason,
     );
-    outcomes.push({ variantId: l.variantId, sku: l.sku, status, beforeQty: live.qty, afterQty, syncRunId: runId, reason, logged });
+    outcomes.push({ variantId: l.variantId, sku: l.sku, status, beforeQty: live.qty, afterQty, syncRunId: runId, reason, logged, verify });
     if (status === "failed") stop = true;
   }
 
   const applied = outcomes.filter((o) => o.status === "applied").length;
   const failed = outcomes.filter((o) => o.status === "failed" || o.status === "not_attempted").length;
+
+  // Anomaly stop (phase 6): logged real write failures may complete the failure streak.
+  const killSwitchTripped = await tripAfterWriteFailures(service, "safe_act_confirm", sawRealWriteFailure);
+
+  // Decision log: settle approved -> acted | failed | inconclusive (README "acted means verified").
+  const decision = await settleDecisionAfterConfirm(service, decisionId, outcomes, decisionMetricsBefore);
+  if (decision.error) decisionErrors.push(decision.error);
 
   if (applied > 0 && !note.acted_at) {
     const { error: actedErr } = await service
@@ -1041,7 +1534,16 @@ async function handle(req: Request): Promise<Response> {
     sync_run_id: o.syncRunId,
     reason: o.reason,
     logged: o.logged,
+    verify: o.verify
+      ? { result: o.verify.result, target_qty: o.verify.targetQty, observed_qty: o.verify.observedQty, read_error: o.verify.readError }
+      : null,
   }));
+  const decisionOut = {
+    decision_id: decisionId,
+    decision_status: decision.status,
+    decision_note: decision.note,
+    decision_errors: decisionErrors,
+  };
 
   if (failed > 0) {
     return json({
@@ -1051,8 +1553,10 @@ async function handle(req: Request): Promise<Response> {
       reason: outcomes.filter((o) => o.status === "failed").map((o) => `${o.sku || o.variantId}: ${o.reason}`).join("; "),
       applied,
       results,
+      ...decisionOut,
       ...summary,
-      cap: { ...cap, used: cap.used + applied, remaining: Math.max(0, cap.remaining - applied) },
+      kill_switch_tripped: killSwitchTripped,
+      cap: cap ? { ...cap, used: cap.used + applied, remaining: Math.max(0, cap.remaining - applied) } : null,
     });
   }
 
@@ -1061,8 +1565,10 @@ async function handle(req: Request): Promise<Response> {
     mode: "confirm",
     applied,
     results,
+    ...decisionOut,
     ...summary,
-    cap: { ...cap, used: cap.used + applied, remaining: Math.max(0, cap.remaining - applied) },
+    kill_switch_tripped: killSwitchTripped,
+    cap: cap ? { ...cap, used: cap.used + applied, remaining: Math.max(0, cap.remaining - applied) } : null,
   });
 }
 

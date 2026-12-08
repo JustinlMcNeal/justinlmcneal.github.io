@@ -1,0 +1,1 @@
+DO $x$ BEGIN INSERT INTO brain_experiments (sku, platform, lever, change_text, status, is_test) VALUES ('KK-0017','ebay','title','p11 unique-index probe','proposed', false); RAISE EXCEPTION 'p11_unique_index_ignores_is_test'; END $x$;
