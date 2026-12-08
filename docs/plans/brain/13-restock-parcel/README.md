@@ -7,9 +7,12 @@
 **Status:** Not started
 
 **Auto-chain:** off
+
+**Auto-run-gated:** on
+
 **Gated phases:** 10, 11, 12
 
-Gated = Cursor Auto with Justin's go (never Smojo workers). Phases 1–9 write docs, SQL, and code files only.
+Gated phases apply SQL, deploy `brain-ebay-pulse`, calibrate `mode:"restock"`, and run one live `mode:"store"` smoke — zero marketplace writes, zero spend, zero customer email/push, zero push to `main`. Smojo runs them under owner standing go (2026-12-07) via local CLI. Phases 1–9 write docs, SQL, and code files only.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/FUTURE.md`](../01-foundation/FUTURE.md) · [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · [`../01-foundation/PROFIT-SOT.md`](../01-foundation/PROFIT-SOT.md) · [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md) · [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · scores [`../06-sku-score/`](../06-sku-score/) · revive [`../08-revive-workflow/`](../08-revive-workflow/) · push prefs [`../11-push-and-chat/`](../11-push-and-chat/)
 
@@ -45,6 +48,13 @@ Flat "qty under 10" treats a fast seller and a dead SKU the same. The shop alrea
 | Migration prefix `20261224` collided with Plan 12 (`brain_support_drafts`). | Bumped to **`20261225_brain_restock_cover.sql`**. Phase 1 confirms that slot is free. |
 | `buildNotificationRows` already spreads Plan 06 `scorePayload`; a naive payload replace would wipe `sku_score` / `score_state` / etc. | Phase 6 merge order locked: base keys → `item.payload` (lines/caps/url) → `scorePayload(...)` last so score meta wins its keys and restock lines survive. |
 | Constraints still said "sensors/mode write rows"; Schedule still said "smoke". | Mode is compute-only; store writes. Schedule = on-demand calibrate. Done-when accepts honest warn outcomes. |
+
+## What the 2026-12-07 dispatch polish fixed
+
+| Gap | Fix |
+|---|---|
+| Gated phases said "Cursor Auto"; PROMPTS chained via `next.ps1 -Send` only; no `Auto-run-gated` line. | `**Auto-run-gated:** on` (Smojo CLI for 10–12 under standing go). Every phase uses `mark-phase.ps1 -Chain` / `Blocked` without `-Chain`. |
+| How-to-execute omitted Smojo one-command promote. | Promote sets `**Auto-chain:** on` and keeps `**Auto-run-gated:** on`; How-to uses `"complete plan 13-restock-parcel"`. |
 
 ## Not this plan
 
@@ -122,12 +132,25 @@ NOT:  solo beside anything; this plan beside another editor of brainPulseSensors
 
 Safe beside plan 14 or 15 **except** when those share `brain-safe-act` / bell files with an Active edit — Plan 13's adminNav phase only adds one `BELL_THEME_PAGES` key.
 
+## Execution locks
+
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** on. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Proof is Node 24: `node scripts/brain/brain-restock-selftest.mjs`. Do not require `deno check` or `deno test`. Pure Core: zero `Deno`, zero `https://`, zero `node:` imports.
+- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. Self-test uses `--expect-error brain_restock_selftest_passed`.
+- Deploy is `supabase functions deploy brain-ebay-pulse --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `functions download` in the repo root.
+- Pulse invoke: `node scripts/supabase/invoke-brain-pulse.mjs` with real `--mode` values (`restock`, `store`).
+- Solo locks: `brain-ebay-pulse`, `brainPulseSensors.ts`, `brainPulseUtils.ts`, `js/shared/adminNav.js`. Serialize pulse edit/deploy with neighbors.
+- Reserved migration prefix `20261225` (Plan 12 owns `20261224`). Phase 1 confirms free.
+- Settled profit for cash cap: `v_order_summary_plus` filtered by `order_date` last 30d. Sellable qty via `get_channel_sync_available_qty` by product; skip live `virtual_bundle` parents. Fail-closed on `ebay_do_not_list !== false`.
+- Theme `restock` on `PulseItem` / `THEME_LEVERS` = `restock_parcel`; `BELL_THEME_PAGES.restock` → Parcel Planner. Never reuse `stock_sync`.
+
 ## How to execute
 
-1. Wait until plan **06** is `Done`. Leave Auto-chain off until promoted.
-2. One phase per chat. Phrase: `Do KK brain/restock-parcel phase N`.
-3. Phases 1–9 are local files + Node/`node --check` (Smojo). Phases 10–12 are Auto with owner go.
-4. Close (phase 13) sets Status Done here, in `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`.
+1. Wait until plan **06** is `Done`. Leave **Auto-chain:** off until promote.
+2. **One-command start (`Smojo`):** tell Smojo `"complete plan 13-restock-parcel"`. Smojo verifies 06 is `Done` and no conflicting pulse/adminNav plan is `Active`, sets `**Status:** Active`, `**Auto-chain:** on`, and `**Auto-run-gated:** on`, updates indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
+3. Chat slug: `Do KK brain/restock-parcel phase N` (one phase per chat; Waves 3 & 6 update `PHASES.md` atomically via `mark-phase.ps1`).
+4. Gated phases 10–12 run under **Auto-run-gated:** on — owner standing go 2026-12-07. Smojo uses the local CLI in each PROMPTS block.
+5. Close sets Status Done (YYYY-MM-DD) and `**Auto-chain:** off` here, plus Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`.
 
 ## Inspiration
 

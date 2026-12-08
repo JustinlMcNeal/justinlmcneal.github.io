@@ -89,7 +89,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 - A scan, dry run, or preview that finds nothing writes zero rows.
 - Reserved migration prefix `20270220`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
 - No HTTP to eBay, no Apify, no scrape. Paste only owned or already-exported rows. Void the smoke import in the same phase.
-- Comps do not feed a reprice act. Reserved migration prefix `20270218`.
+- Comps do not feed a reprice act. Reserved migration prefix `20270220`.
 - Ingest modes branch before `runAllSensors`. A dry paste that fails validation writes zero rows.
 
 ## How to execute

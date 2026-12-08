@@ -90,7 +90,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 - Per-SKU slices use `COUNT(DISTINCT product_code) = 1` and drop `line_items_raw.product_id IS NULL` through the `orders_raw` session bridge.
 - Views: `security_invoker = true`, revoke PUBLIC and anon, no anon grant. Do not edit `20260822` in place.
 - Mode `profit_drift` branches before `runAllSensors`. A clean compare inserts zero bells. A bell that does insert stamps `decision_id` and an idempotent `dedupe_key`.
-- Do not push Orders JS to main in the gated phases. Reserved migration prefix `20270210` (letter suffixes for the extra files).
+- Do not push Orders JS to main in the gated phases. Reserved migration prefix `20270212` (letter suffixes for the extra files).
 
 ## How to execute
 

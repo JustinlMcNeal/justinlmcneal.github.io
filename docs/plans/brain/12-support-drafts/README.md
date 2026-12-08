@@ -7,10 +7,12 @@
 **Status:** Not started
 
 **Auto-chain:** off
+
 **Auto-run-gated:** off
+
 **Gated phases:** 8, 12, 13
 
-Phase 8 = read-only capability check. Phase 12 = apply + deploy + 401. Phase 13 = one-message smoke. Workers write files only.
+Phase 8 = read-only capability check. Phase 12 = apply + deploy + 401. Phase 13 = one-message smoke (may send one approved reply). Workers write files only. `Auto-run-gated` stays **off** because standing go does not cover a buyer send — Smojo waits for Justin's go at each gated phase.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · hook [`../02-ebay-pulse/SUPPORT-DRAFT-HOOK.md`](../02-ebay-pulse/SUPPORT-DRAFT-HOOK.md) · autonomy [`../01-foundation/AUTONOMY.md`](../01-foundation/AUTONOMY.md) · usage [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md) · page [`../10-brain-page/README.md`](../10-brain-page/README.md) · push [`../11-push-and-chat/README.md`](../11-push-and-chat/README.md) · seatbelts [`../09-trust-and-seatbelts/README.md`](../09-trust-and-seatbelts/README.md) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
 
@@ -28,6 +30,7 @@ No messaging client exists under `supabase/functions`. Repo OAuth scopes (`ebayU
 | Thin schema (no `is_test`, no conversation ids, no status guard, no queue view). | Full table + guard + `v_brain_support_queue` + SQL self-test/check/rollback. |
 | No Waves / Parallel for `next.ps1`. | Wave table + `A`/`B` parallel groups. |
 | Support bell still aimed at Orders. | `BELL_THEME_PAGES.support` → `/pages/admin/brain.html#support`. |
+| PROMPTS chained via `next.ps1 -Send` only; gated blocks said "Cursor Auto"; How-to omitted Smojo promote. | Every phase uses `mark-phase.ps1 -Chain` (or `Blocked` without `-Chain`). Gated 8/12/13 wait for Justin's go (`Auto-run-gated` off). How-to uses one-command Smojo promote. |
 
 ## Not this plan
 
@@ -92,12 +95,24 @@ OK:   Wave 3 (A): 3+4+5; Wave 7 (B): 9+10 — disjoint files
 NOT:  solo beside anything; two chats on brain-ebay-pulse, brain-safe-act, index.js, or brain.html
 ```
 
+## Execution locks
+
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** off. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Proof is Node 24: `node scripts/brain/brain-support-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports under `supabase/functions/`.
+- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS/self-test patterns match Plans 06–09 (`--expect-error brain_support_selftest_passed`).
+- Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `js/admin/brain/index.js`, `pages/admin/brain.html`, `js/shared/adminNav.js`. Serialize with Plans 10/11 while those are Active.
+- Reserved migration prefix `20261224`. Phase 1 confirms it is free. Do not take Plan 13's `20261225`.
+- Theme `support` stays on `PulseItem` / `THEME_LEVERS` (Plan 11) and `BELL_THEME_PAGES.support` → `#support`.
+- `insertDecision` only `proposed`/`approved` starts; later moves use Plan 05 helpers. No buyer text in decision rationale. Never DELETE `brain_decisions`.
+
 ## How to execute
 
-1. Wait until 09 + 10 + 11 are `Done`. Leave Auto-chain off until promoted.
-2. `Do KK brain/support-drafts phase N` — one phase per chat.
-3. Gated **8, 12, 13** wait for Justin's go (Auto).
-4. Close sets `Done (date)` here, both plan indexes, and the roadmap row.
+1. Wait until plans **09**, **10**, and **11** are `Done`. Leave **Auto-chain:** off until promote.
+2. **One-command start (`Smojo`):** tell Smojo `"complete plan 12-support-drafts"`. Smojo verifies 09+10+11 are `Done` and no conflicting shared-file plan is `Active`, sets `**Status:** Active` and `**Auto-chain:** on` (leaves `**Auto-run-gated:** off`), updates indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
+3. Chat slug: `Do KK brain/support-drafts phase N` (one phase per chat; Waves 3 & 7 update `PHASES.md` atomically via `mark-phase.ps1`).
+4. **Auto-run-gated:** off. Smojo stops at gated phases 8, 12, 13 for Justin's go in that chat. After go, run the local CLI in the PROMPTS block (phase 12: `brain-exec-sql` + deploy; phase 13: one-message smoke).
+5. Close sets Status Done (YYYY-MM-DD) and `**Auto-chain:** off` here, plus Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`.
 
 ## Planning-time notes (phase 1 re-verifies)
 

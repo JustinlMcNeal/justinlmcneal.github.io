@@ -85,7 +85,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 - Sum stock from `v_inventory_channel_sync_candidates` by `product_id`. There is no code column. Cover skips `rule_type = 'virtual_bundle'` parents.
 - Listing age on `v_brain_listing_health` is `GREATEST(products.created_at, MIN(ebay_listing_inventory_cache.created_at))`, fallback `products.created_at`.
 - Fail closed unless `ebay_do_not_list` is exactly false. Views: `security_invoker = true`, revoke PUBLIC and anon.
-- Mode `analytics_compare` branches before `runAllSensors`, writes one decision, and inserts zero bells. The flag stays off until the diff is zero. Reserved prefixes `20270211` plus letter suffixes. Keep `preview`, `send`, and `store`.
+- Mode `analytics_compare` branches before `runAllSensors`, writes one decision, and inserts zero bells. The flag stays off until the diff is zero. Reserved prefixes `20270213` plus letter suffixes. Keep `preview`, `send`, and `store`.
 
 ## How to execute
 

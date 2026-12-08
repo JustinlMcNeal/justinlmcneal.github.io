@@ -91,7 +91,7 @@ NOT: two chats in auto-queue; solo beside anything
 - Reserved migration prefix `20270209`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
 - Draft rows stay `pending` with `brain_requires_approval` true until Justin approves. Do not call Higgsfield or `generate-social-image` from a worker phase.
 - Spend and the one public post are phase 9-10 only, after owner go, with the cap he names in that chat. No second post.
-- Kill switch unreadable refuses the draft path. Reserved migration prefix `20270208`.
+- Kill switch unreadable refuses the draft path. Reserved migration prefix `20270209`.
 
 ## How to execute
 

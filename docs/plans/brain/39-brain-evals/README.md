@@ -85,7 +85,7 @@ Up to 3 chats.
 - Reserved migration prefix `20270226`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
 - Theme `eval` goes on `PulseItem["theme"]` and `THEME_LEVERS`. `eval_weekly` branches before `runAllSensors`, inserts one bell and one decision (`proposed`), and adds no cron.
 - `settings_update` refuses a new act type with `preflight_required` unless the newest preflight passed. The smoke must leave `ebay_qty_lower` unchanged and must not leave the fake type enabled.
-- Do not edit plan 18's files. The contract doc tells plan 18 to read the eval row. Reserved migration prefix `20270224`.
+- Do not edit plan 18's files. The contract doc tells plan 18 to read the eval row. Reserved migration prefix `20270226`.
 
 ## How to execute
 

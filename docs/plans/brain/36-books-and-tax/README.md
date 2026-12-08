@@ -92,7 +92,7 @@ Up to 3 chats. Phase 6's module does not import the views, so it may run beside 
 - Reserved migration prefix `20270223`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
 - True P&L is not the gate. Do not subtract eBay fee rows that already sit inside `v_ebay_order_profit` (migration `20260510`). Label the figure `not_the_gate`.
 - Settled order profit stays `complete` and `estimated_no_ad_fee` from plan 25. Tools stay outside the gate.
-- The mileage smoke confirms one row and voids it in the same visit. No Plaid call. Reserved migration prefix `20270221`.
+- The mileage smoke confirms one row and voids it in the same visit. No Plaid call. Reserved migration prefix `20270223`.
 - Theme for the mileage bell goes on `PulseItem["theme"]` and `THEME_LEVERS`. This plan's admin mount is plan 10's page; do not rewrite `pages/admin/brain.html` beyond the mount the phase names.
 
 ## How to execute

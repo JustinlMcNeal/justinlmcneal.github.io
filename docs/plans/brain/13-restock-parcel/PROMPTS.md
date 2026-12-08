@@ -2,8 +2,7 @@
 
 **Every** PHASES row has a block. Chat slug: `Do KK brain/restock-parcel phase N`.
 
-Hard rules for every block: never call eBay, Amazon, TikTok, or social APIs; never apply migrations or deploy unless the phase is gated and Justin gave go; never spend money; never commit or push to main; never print secrets. Phases 10–12 are gated. Workers do not run them.
-
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block under `**Auto-run-gated:** on` (owner standing go 2026-12-07). Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Prove behavior with `node scripts/brain/brain-restock-selftest.mjs`.
 ## Phase 1 — Promote + findings
 
 ```text
@@ -11,12 +10,14 @@ Do KK brain/restock-parcel phase 1. SOLO.
 
 Read: this README + PHASES phase 1; docs/plans/roadmap.md; docs/plans/README.md; docs/plans/brain/README.md; docs/plans/brain/06-sku-score/README.md (Status); js/admin/parcelImports/utils/parcelPlanMath.js; js/admin/ebayListings/profitPreview.js (estimateLabelCost tiers only); supabase/migrations/20261115_parcel_plan_items.sql (parcel_planner_restock_suggestions); get_channel_sync_available_qty migration; inventory_bundle_rules; v_order_summary_plus (order_date, profit_cents); supabase/migrations/20261116_brain_notifications.sql; supabase/functions/_shared/brainPulseUtils.ts (PulseItem + buildNotificationRows); brainPulseSensors.ts (runAllSensors); brainLog.ts + brainLogCore.ts (THEME_LEVERS); js/shared/adminNav.js (BELL_THEME_PAGES, Confirm = stock_sync only); Plan 08 v_brain_revive_board / stop_restocking if present; Plan 11 brain_push_prefs if present; supabase/config.toml function count. Confirm migration prefix 20261225 is free (Plan 12 already claims 20261224).
 
-Do: If 06 Status does not start with Done, or brainLog.ts is missing, leave this plan Not started, write why, and stop. Else mark brain/13-restock-parcel Active on the plan README, both indexes, and the roadmap. Append README section "Phase 1 findings" locking: profit date column = order_date; label-cost tiers; cover default 45 with 1.5× suggest buffer; no invented season/backorder column; old helper joins line_items_raw.product_id to products.code (leave it); extend-not-add (no new Edge Function); usage class light; hybrid home = mode:"restock" early-return + sensorRestockParcel; soft Plan 08/11 fail-open.
+Do: If 06 Status does not start with Done, or brainLog.ts is missing, leave this plan Not started, write why, and stop. Else mark brain/13-restock-parcel Active on the plan README, both indexes, and the roadmap; set **Auto-chain:** on and leave **Auto-run-gated:** on. Append README section "Phase 1 findings" locking: profit date column = order_date; label-cost tiers; cover default 45 with 1.5× suggest buffer; no invented season/backorder column; old helper joins line_items_raw.product_id to products.code (leave it); extend-not-add (no new Edge Function); usage class light; hybrid home = mode:"restock" early-return + sensorRestockParcel; soft Plan 08/11 fail-open.
+
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
 
 Exit when: findings are in the README; indexes are Active iff 06 Done; phase 1 is Done.
 Do not: change product code; apply SQL; call a marketplace or supplier.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -32,7 +33,7 @@ Do: Write ONE migration supabase/migrations/20261225_brain_restock_cover.sql wit
 Exit when: the migration file exists and the old restock helper's signature/text is unchanged; phase 2 is Done.
 Do not: apply the migration; drop a function; invent columns.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 2 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -48,7 +49,7 @@ Do: Add supabase/functions/_shared/parcelProposalCore.ts using erasable TypeScri
 Exit when: node scripts/brain/brain-restock-selftest.mjs exits 0 and covers (a) over-cap refusal, (b) soft-cap-zero empty, (c) missing-weight skip, (d) trial reserve present on a healthy fill, (e) single-unit overweight excluded; phase 3 is Done.
 Do not: import browser parcelPlanMath.js into the Edge bundle; call an API; edit brain-ebay-pulse; deploy.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 3 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -64,7 +65,7 @@ Do: Write scripts/supabase/brain-restock-selftest.sql (transactional DO block: c
 Exit when: three SQL files exist; selftest ends with the rollback exception; check file has zero writes/DDL; phase 4 is Done.
 Do not: run against live DB; edit Core.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 4 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -80,7 +81,7 @@ Do: Write supabase/functions/_shared/parcelProposal.ts importing ./parcelProposa
 Exit when: file exists; no decision/notification writes; quiet / stop_restocking / score tie-break / fit fail-open coded; phase 5 is Done.
 Do not: deploy; edit brain-ebay-pulse yet; invent a stop_restocking column on products; call insertDecision.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -96,7 +97,7 @@ Do: (1) brain-ebay-pulse/index.ts — add "restock" to Mode; after auth, if mode
 Exit when: mode early-returns compute-only; sensor wired; payload lines survive buildNotificationRows AND score meta still stamps when scoreCtx is passed; lever mapped for store proposals; selftest exits 0; phase 6 is Done.
 Do not: deploy; write decisions from mode/sensor; drop scoreCtx / wipe scorePayload; send email or push; edit adminNav.js or parcelPlanner.js here; add a new Edge Function.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -112,7 +113,7 @@ Do: Add restock: '/pages/admin/parcelImports.html#parcelPlanner' to BELL_THEME_P
 Exit when: deep-link present; Confirm still stock_sync-only; node --check passes; phase 7 is Done.
 Do not: edit pulse files; call brain-safe-act; deploy.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 7 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -128,7 +129,7 @@ Do: Render the latest brain_notifications row with theme restock (admin SELECT a
 Exit when: node --check passes; old suggestion list still renders; phase 8 is Done.
 Do not: edit pulse files or adminNav.js; call a supplier; add Order.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -144,26 +145,68 @@ Do: Write docs/ops/brain-restock-parcel.md and link it from this plan README. Co
 Exit when: runbook exists and the README links it; phase 9 is Done.
 Do not: change product caps in code; deploy; apply SQL.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 9 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
-## Phase 10 — Apply SQL + self-test (GATED: Auto, with Justin's go)
+## Phase 10 — Apply SQL + self-test (GATED)
 
 ```text
-Not dispatched to workers. Auto runs this with Justin's go: apply supabase/migrations/20261225_brain_restock_cover.sql via the project's SQL runner (brain-exec-sql.mjs or equivalent); run brain-restock-selftest.sql expecting brain_restock_selftest_passed (0 rows persisted); confirm anon cannot execute the new functions; record proofs in EVIDENCE.md. Do not deploy yet. Do not post a bell item. Do not call a supplier or marketplace.
+Do KK brain/restock-parcel phase 10. SOLO.
+**Auto-run-gated:** on — owner standing go 2026-12-07. Smojo uses the local CLI below.
+
+Read: PHASES phase 10; migration 20261225; scripts/supabase/brain-restock-*.sql.
+
+Do:
+1. `node scripts/supabase/brain-exec-sql.mjs --file supabase/migrations/20261225_brain_restock_cover.sql` (never `supabase db push`).
+2. `node scripts/supabase/brain-exec-sql.mjs --file scripts/supabase/brain-restock-selftest.sql --expect-error brain_restock_selftest_passed`.
+3. Confirm anon cannot execute the new functions; record proofs in EVIDENCE.md.
+Do not: deploy yet; post a bell item; call a supplier or marketplace.
+
+Exit when: functions live; self-test rolled back; phase 10 Done.
+On hard failure: `mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 10 -Status "Blocked (<reason>)"` without `-Chain`.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%).
+Then stop.
 ```
 
-## Phase 11 — Deploy + calibrate (GATED: Auto, with Justin's go)
+## Phase 11 — Deploy + calibrate (GATED)
 
 ```text
-Not dispatched to workers. Auto runs this with Justin's go: re-check Supabase function count (must not add a function); deploy brain-ebay-pulse only; confirm unauthenticated POST fails closed; invoke mode:"restock" (compute-only) and confirm 0 notification/decision writes; record calibration JSON (candidates, soft_cap, stop_restocking exclusions, projected weight/cash) in EVIDENCE.md. Do not run a live store yet. Do not send email. Do not order goods.
+Do KK brain/restock-parcel phase 11. SOLO.
+**Auto-run-gated:** on — owner standing go 2026-12-07.
+
+Read: PHASES phase 11; supabase/config.toml; invoke-brain-pulse.mjs.
+
+Do:
+1. Re-check function count (must not add a function).
+2. `supabase functions deploy brain-ebay-pulse --project-ref yxdzvzscufkvewecvagq --no-verify-jwt` (never `functions download` in repo root).
+3. Confirm unauthenticated POST fails closed.
+4. `node scripts/supabase/invoke-brain-pulse.mjs --mode restock` (compute-only) and confirm 0 notification/decision writes; record calibration JSON in EVIDENCE.md.
+Do not: run a live store yet; send email; order goods.
+
+Exit when: deploy + calibrate recorded; phase 11 Done.
+On hard failure: Blocked without `-Chain`.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%).
+Then stop.
 ```
 
-## Phase 12 — Live store smoke (GATED: Auto, with Justin's go)
+## Phase 12 — Live store smoke (GATED)
 
 ```text
-Not dispatched to workers. Auto runs this with Justin's go: one non-dry mode:"store" (sensor must emit the restock item). Write EVIDENCE.md with bell id, theme restock, payload line count, physical_g and charged_g <= 8500, cash_usd <= both soft caps, trial reserve present (or explicit soft_cap_zero / empty_after_filters warn), decision id from the store proposal path (lever restock_parcel), and a note that no supplier or marketplace API was called. Run a second mode:"store" the same ET date and confirm the decision does not duplicate. Do not treat mode:"restock" alone as live proof. Stop after that proof.
+Do KK brain/restock-parcel phase 12. SOLO.
+**Auto-run-gated:** on — owner standing go 2026-12-07 (zero marketplace writes, zero spend, zero customer email/push, zero push to main).
+
+Read: PHASES phase 12; README Done-when.
+
+Do: One non-dry `mode:"store"` (sensor must emit the restock item) via `invoke-brain-pulse.mjs --mode store`. Write EVIDENCE.md with bell id, theme `restock`, payload line count, `physical_g` and `charged_g` <= 8500, `cash_usd` <= both soft caps, trial reserve present (or explicit `soft_cap_zero` / `empty_after_filters` warn), decision id from the store proposal path (`lever` `restock_parcel`), and a note that no supplier or marketplace API was called. Run a second `mode:"store"` the same ET date and confirm the decision does not duplicate. Do not treat `mode:"restock"` alone as live proof.
+
+Exit when: evidence complete; phase 12 Done.
+On hard failure: Blocked without `-Chain`.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%).
+Then stop.
 ```
 
 ## Phase 13 — Indexes + plan close
@@ -173,9 +216,11 @@ Do KK brain/restock-parcel phase 13. SOLO.
 
 Read: README + PHASES + EVIDENCE.md + docs/ops/brain-restock-parcel.md + docs/plans/README.md + docs/plans/brain/README.md + docs/plans/roadmap.md.
 
-Do: Confirm phases 1–12 are Done and EVIDENCE has live smoke proof. Set Status Done (YYYY-MM-DD) on this README, both plan indexes, and the roadmap row.
+Do: Confirm phases 1–12 are Done and EVIDENCE has live smoke proof. Set Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README; Done (date) on both plan indexes and the roadmap row. Leave **Auto-run-gated** unchanged.
 
 Exit when: those four say Done (date); phase 13 is Done.
 Do not: mark Done if phase 12 has no evidence; start another plan.
-Stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/13-restock-parcel -Phase 13 -Status Done` from the repo root (no `-Chain`) and report its output.
+Then stop.
 ```

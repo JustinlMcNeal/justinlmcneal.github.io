@@ -94,7 +94,7 @@ Up to 3 chats. Not beside plan 13 if that plan is still editing `brain-ebay-puls
 - Fail closed unless `ebay_do_not_list === false`. Ended listings become `relist_proposal` with no relist call. Target qty equals sellable and never exceeds it.
 - Sum sellable by `product_id` on `v_inventory_channel_sync_candidates`. Do not sum a code column.
 - Themes `qty_raise` and `parcel_not_received` go on `PulseItem["theme"]` and `THEME_LEVERS`. The nav link is an `adminNav.js` edit, solo against plan 10.
-- Both act flags end the smoke false. Qty raise does not invent an experiment day count; `windowFor` has no qty token. Reserved migration prefix `20270215`.
+- Both act flags end the smoke false. Qty raise does not invent an experiment day count; `windowFor` has no qty token. Reserved migration prefix `20270217`.
 
 ## How to execute
 

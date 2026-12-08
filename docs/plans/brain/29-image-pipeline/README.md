@@ -94,7 +94,7 @@ Up to 3 chats. Do not run beside another plan that is editing those three files.
 - Experiment lever `image` uses `windowFor('image')` only. Do not hardcode 7 or 10. Missing `brain_experiments` returns `blocked_no_experiments`.
 - No generator call unless `IMAGE-TOOLS.md` names a tool and a max cents, and the owner go for phase 14 repeats that cap. Otherwise spend is zero.
 - Theme `image_gap` goes on `PulseItem["theme"]` and `THEME_LEVERS`. Gap scan skips unless `ebay_do_not_list === false`. Confirm sends `imageUrls` only, never title, price, or ads.
-- `ebay_image_set` stays false after the smoke. Reserved migration prefix `20270214`.
+- `ebay_image_set` stays false after the smoke. Reserved migration prefix `20270216`.
 
 ## How to execute
 

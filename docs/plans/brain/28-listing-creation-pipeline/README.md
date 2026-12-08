@@ -90,7 +90,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 - Fail closed unless `ebay_do_not_list === false` for the eBay channel. Listing-age grace matches plan 06: `GREATEST(products.created_at, MIN(ebay_listing_inventory_cache.created_at))`, fallback `products.created_at`.
 - Price only by calling `brainPriceFloor.ts`. Missing file returns `price_refused`. Do not copy a fee percent into this plan.
 - Confirm calls create and does not publish. Publish is its own mode and refuses while the act flag is off. Undo before publish uses the draft-removing action phase 1 names. Never `withdraw` to undo a published listing.
-- Theme `listing_create` goes on `PulseItem["theme"]` and `THEME_LEVERS`. Bundle variants only from `rule_type = 'virtual_bundle'`. Reserved migration prefix `20270213`.
+- Theme `listing_create` goes on `PulseItem["theme"]` and `THEME_LEVERS`. Bundle variants only from `rule_type = 'virtual_bundle'`. Reserved migration prefix `20270215`.
 
 ## How to execute
 

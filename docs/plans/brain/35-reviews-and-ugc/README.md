@@ -92,7 +92,7 @@ Up to 3 chats.
 - `reviews.product_id` joins `products.code` (TEXT), not `products.id`. Views omit email, name, and phone.
 - Do not copy plan 06 weight numbers. Sentiment is `why.review_sentiment` only.
 - Theme `quality` goes on `PulseItem["theme"]` and `THEME_LEVERS`. The bell is propose-only. It does not end a listing or stop a restock by itself.
-- The delay smoke writes the old `delay_days` back in the same visit and creates zero `sms_sends` rows. Reserved migration prefix `20270220`.
+- The delay smoke writes the old `delay_days` back in the same visit and creates zero `sms_sends` rows. Reserved migration prefix `20270222`.
 
 ## How to execute
 

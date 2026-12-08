@@ -86,7 +86,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 - Do not use the fail-open do-not-list helper. Refuse unless `ebay_do_not_list === false` on marketplace channels. A table read error refuses.
 - Theme `policy_warning` goes on `PulseItem["theme"]` and `THEME_LEVERS`. This plan does not edit `adminNav.js`.
 - `policy_ingest` returns `ingest_not_configured` and writes zero rows when no helper exists. It never calls a write endpoint.
-- Paste does not change `acts_enabled`. Reserved migration prefix `20270212`. New modes branch before `runAllSensors`.
+- Paste does not change `acts_enabled`. Reserved migration prefix `20270214`. New modes branch before `runAllSensors`.
 
 ## How to execute
 
