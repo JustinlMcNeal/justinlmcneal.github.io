@@ -78,6 +78,7 @@ export const THEME_LEVERS: Readonly<Record<string, string>> = Object.freeze({
   support: "support",
   gates: "gates",
   experiment: "learning",
+  health: "health", // brain/09 phase 7: heartbeat missed/failed 7 AM ET pulse (light ops)
 });
 
 /** Pulse theme -> decision lever. Anything unknown (or missing) -> "other". */

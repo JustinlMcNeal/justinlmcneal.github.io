@@ -57,6 +57,8 @@ export type GovernorSettings = {
   usage_entered_at: string | null;
   updated_at: string | null;
   updated_by: string | null;
+  /** Plan 11 (20261223): gates Pulse mode "send" email only. Absent until that column is read. */
+  email_fallback?: boolean;
 };
 
 export type UsageVerdict = {
@@ -241,6 +243,8 @@ export function parseGovernorSettings(row: unknown, readError: unknown = null, n
     updated_at: typeof r.updated_at === "string" ? r.updated_at : null,
     updated_by: typeof r.updated_by === "string" ? r.updated_by : null,
   };
+  // Plan 11: optional column; never makes the row unreadable (older selects omit it).
+  if (typeof r.email_fallback === "boolean") settings.email_fallback = r.email_fallback;
   return {
     settingsReadable: true,
     actsAllowed: settings.acts_enabled === true,
@@ -377,6 +381,8 @@ export type SettingsUpdate = {
   daily_caps?: Record<string, number>;
   fail_streak_limit?: number;
   usage_week_pct?: number | null;
+  /** Plan 11: Pulse email fallback switch (brain_settings.email_fallback). */
+  email_fallback?: boolean;
 };
 
 export type PatchResult =
@@ -394,7 +400,7 @@ export type PatchResult =
   }
   | { ok: false; code: "invalid_settings_payload" | "settings_unavailable"; errors: string[] };
 
-const PATCH_KEYS = ["acts_enabled", "act_type_enabled", "daily_caps", "fail_streak_limit", "usage_week_pct"];
+const PATCH_KEYS = ["acts_enabled", "act_type_enabled", "daily_caps", "fail_streak_limit", "usage_week_pct", "email_fallback"];
 const PASSTHROUGH_KEYS = ["mode", "note", "is_test"];
 
 /**
@@ -402,7 +408,8 @@ const PASSTHROUGH_KEYS = ["mode", "note", "is_test"];
  * act_type_enabled values must be booleans; daily_caps values integers
  * 0..10000 (null removes the key, which makes that type refuse). Unknown
  * keys are rejected. bumpStreakReset when acts_enabled goes false -> true;
- * bumpUsageEnteredAt when usage_week_pct is in the patch.
+ * bumpUsageEnteredAt when usage_week_pct is in the patch. email_fallback
+ * (plan 11) must be a boolean and is a plain set (no merge).
  */
 export function validateAndMergeSettingsPatch(current: GovernorSettings | null | undefined, patch: unknown): PatchResult {
   if (!current || typeof current !== "object") {
@@ -466,6 +473,10 @@ export function validateAndMergeSettingsPatch(current: GovernorSettings | null |
     if (v === null) { update.usage_week_pct = null; next.usage_week_pct = null; }
     else if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 100) errors.push("usage_week_pct must be null or a number 0..100");
     else { const r = Math.round(v * 100) / 100; update.usage_week_pct = r; next.usage_week_pct = r; }
+  }
+  if ("email_fallback" in patch) {
+    if (typeof patch.email_fallback !== "boolean") errors.push("email_fallback must be a boolean");
+    else { update.email_fallback = patch.email_fallback; next.email_fallback = patch.email_fallback; }
   }
   let note: string | null = null;
   if ("note" in patch && patch.note !== null && patch.note !== undefined) {

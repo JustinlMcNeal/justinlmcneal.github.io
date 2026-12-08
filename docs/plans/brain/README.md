@@ -17,9 +17,9 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`06-sku-score/`](06-sku-score/) | Done (2026-12-07) | Overall + per-platform SKU scores, nightly |
 | [`07-learning-loop/`](07-learning-loop/) | Done (2026-12-07) | One-lever experiments: keep / revert / inconclusive |
 | [`08-revive-workflow/`](08-revive-workflow/) | Done (2026-12-07) | Revive checklist state machine, propose-end package |
-| [`09-trust-and-seatbelts/`](09-trust-and-seatbelts/) | Active | Kill switch, caps config, health monitor, usage governor, security audit |
-| [`10-brain-page/`](10-brain-page/) | Not started | Admin Brain page (decisions, scores, experiments, acts, gates) |
-| [`11-push-and-chat/`](11-push-and-chat/) | Not started | Push alerts + in-app Brain chat; settles email and parked plan 02 |
+| [`09-trust-and-seatbelts/`](09-trust-and-seatbelts/) | Done (2026-12-07) | Kill switch, caps config, health monitor, usage governor, security audit |
+| [10-brain-page/](10-brain-page/) | Done (2026-12-08) | Admin Brain page (decisions, scores, experiments, acts, gates) |
+| [`11-push-and-chat/`](11-push-and-chat/) | Active | Push alerts + in-app Brain chat; settles email and parked plan 02 |
 | [`12-support-drafts/`](12-support-drafts/) | Not started | Buyer-message drafts + approval queue |
 | [`13-restock-parcel/`](13-restock-parcel/) | Not started | Days-of-cover restock + parcel order generator (8.5 kg cap) |
 | [`14-listing-acts/`](14-listing-acts/) | Not started | Approved title / description / image changes |

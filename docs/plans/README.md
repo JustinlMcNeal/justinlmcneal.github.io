@@ -17,9 +17,9 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/06-sku-score/`](brain/06-sku-score/) | Done (2026-12-07) | Overall + per-platform SKU scores |
 | [`brain/07-learning-loop/`](brain/07-learning-loop/) | Done (2026-12-07) | One-lever experiments, keep / revert / inconclusive |
 | [`brain/08-revive-workflow/`](brain/08-revive-workflow/) | Done (2026-12-07) | Revive checklist state machine, propose-end |
-| [`brain/09-trust-and-seatbelts/`](brain/09-trust-and-seatbelts/) | Active | Kill switch, caps, health, usage governor, security audit |
-| [`brain/10-brain-page/`](brain/10-brain-page/) | Not started | Admin Brain page |
-| [`brain/11-push-and-chat/`](brain/11-push-and-chat/) | Not started | Push + in-app Brain chat; settles email and plan 02 |
+| [`brain/09-trust-and-seatbelts/`](brain/09-trust-and-seatbelts/) | Done (2026-12-07) | Kill switch, caps, health, usage governor, security audit |
+| [rain/10-brain-page/](brain/10-brain-page/) | Done (2026-12-08) | Admin Brain page |
+| [`brain/11-push-and-chat/`](brain/11-push-and-chat/) | Active | Push + in-app Brain chat; settles email and plan 02 |
 | [`brain/12-support-drafts/`](brain/12-support-drafts/) | Not started | Buyer-message drafts + approval queue |
 | [`brain/13-restock-parcel/`](brain/13-restock-parcel/) | Not started | Days-of-cover restock + parcel generator |
 | [`brain/14-listing-acts/`](brain/14-listing-acts/) | Not started | Approved title / description / image changes |

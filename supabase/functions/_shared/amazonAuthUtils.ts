@@ -52,6 +52,40 @@ export function decodeJwtRole(authHeader: string | null): string | null {
   }
 }
 
+/**
+ * Equal-length constant-time string compare (UTF-8 bytes). Unequal lengths return false; never throws.
+ * brain/09-trust-and-seatbelts phase 7.
+ */
+export function constantTimeEqual(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const enc = new TextEncoder();
+  const x = enc.encode(a);
+  const y = enc.encode(b);
+  if (x.length !== y.length) return false;
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
+/** Raw bearer token from an Authorization header ("" when absent/malformed). */
+export function bearerToken(authHeader: string | null | undefined): string {
+  if (!authHeader || !authHeader.toLowerCase().startsWith("bearer ")) return "";
+  return authHeader.slice(7).trim();
+}
+
+/**
+ * True only when the bearer token IS the project's SUPABASE_SERVICE_ROLE_KEY (constant-time).
+ * Never trusts an unverified base64 JWT "role" claim (decodeJwtRole) — that was an auth bypass
+ * on verify_jwt = false functions (brain/09 phase 7).
+ */
+export function isServiceRoleBearer(authHeader: string | null | undefined): boolean {
+  const key = typeof Deno !== "undefined" ? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") : undefined;
+  if (!key) return false;
+  const token = bearerToken(authHeader);
+  if (!token) return false;
+  return constantTimeEqual(token, key);
+}
+
 export async function sha256Hex(value: string): Promise<string> {
   const data = new TextEncoder().encode(value);
   const hash = await crypto.subtle.digest("SHA-256", data);
@@ -108,7 +142,9 @@ export async function requireAdminJson(
   authHeader: string,
   logPrefix: string,
 ): Promise<AdminGuardResult> {
-  if (decodeJwtRole(authHeader) === "service_role") {
+  // brain/09 phase 7: service_role only when the bearer equals the real service key (constant-time).
+  // decodeJwtRole() reads an UNVERIFIED payload and must never authorize on its own.
+  if (isServiceRoleBearer(authHeader)) {
     return { ok: true, userId: null };
   }
 

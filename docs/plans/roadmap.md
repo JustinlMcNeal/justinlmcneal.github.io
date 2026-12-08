@@ -14,9 +14,9 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 7 | brain | [`06-sku-score`](brain/06-sku-score/) | Done (2026-12-07) | Overall + per-platform SKU scores |
 | 8 | brain | [`07-learning-loop`](brain/07-learning-loop/) | Done (2026-12-07) | One-lever experiments, keep / revert / inconclusive |
 | 9 | brain | [`08-revive-workflow`](brain/08-revive-workflow/) | Done (2026-12-07) | Revive checklist state machine, propose-end |
-| 10 | brain | [`09-trust-and-seatbelts`](brain/09-trust-and-seatbelts/) | Active | Kill switch, caps, health, usage governor, security audit (before any new write acts) |
-| 11 | brain | [`10-brain-page`](brain/10-brain-page/) | Not started | Admin Brain page |
-| 12 | brain | [`11-push-and-chat`](brain/11-push-and-chat/) | Not started | Push + in-app chat; settles email and parked plan 02 |
+| 10 | brain | [`09-trust-and-seatbelts`](brain/09-trust-and-seatbelts/) | Done (2026-12-07) | Kill switch, caps, health, usage governor, security audit (before any new write acts) |
+| 11 | brain | [10-brain-page](brain/10-brain-page/) | Done (2026-12-08) | Admin Brain page |
+| 12 | brain | [`11-push-and-chat`](brain/11-push-and-chat/) | Active | Push + in-app chat; settles email and parked plan 02 |
 | 13 | brain | [`12-support-drafts`](brain/12-support-drafts/) | Not started | Buyer-message drafts + approval queue |
 | 14 | brain | [`13-restock-parcel`](brain/13-restock-parcel/) | Not started | Days-of-cover restock + parcel generator |
 | 15 | brain | [`14-listing-acts`](brain/14-listing-acts/) | Not started | Approved title / description / image changes |

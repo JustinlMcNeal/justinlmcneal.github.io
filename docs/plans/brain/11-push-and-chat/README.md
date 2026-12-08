@@ -4,9 +4,9 @@
 
 **Done when:** `brain_push_prefs` is live (ten themes seeded enabled, admin SELECT, anon revoked); `send-push-notification` refuses unauthenticated callers and forged unsigned `service_role` JWTs (`401`) while still accepting Stripe's real service-role order push and admin JWT / cron-secret Brain pushes; a successful `mode:"store"` run emits **at most one** admin digest push covering newly written `severity = 'action'` items whose themes are enabled (info/warn never push; prefs unread → skip themed push; cron/themed calls force `target:"admin"`); `mode:"chat"` on `brain-ebay-pulse` is admin JWT only, pauses when `usage_week_pct` is null/`>= 70`, reads an allowlisted Brain column set, can insert one `proposed` decision + one `warn` bell row, and never imports act/marketplace clients; Brain UI mounts through Plan 10's `index.js` pattern (`#chat` + Usage prefs subsection — no extra `brain.html` script tags); `email_fallback` lands on `brain_settings` (default `true`), flips to `false` via `settings_update` **only when smoke `sent >= 1`**, and gates `mode:"send"` only; push+chat smoke sit in `EVIDENCE.md`; plan 02 README states the honest delivery status.
 
-**Status:** Not started
+**Status:** Active
 
-**Auto-chain:** off
+**Auto-chain:** on
 
 **Auto-run-gated:** on
 
@@ -94,3 +94,21 @@ NOT:  solo beside anything; two chats editing send-push-notification, brain-ebay
 ## Inspiration
 
 Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#11-push-and-chat`](../INSPIRATION.md#11-push-and-chat). Sources: [`../inspiration/`](../inspiration/).
+
+
+## Phase 1 findings
+
+_Recorded 2026-12-08 by Smojo (phase 1, read-only inspection; no deploy, no push, no keys printed)._
+
+- **Gate:** `09-trust-and-seatbelts` = `Done (2026-12-07)`, `10-brain-page` = `Done (2026-12-08)`. Promote gate met; this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md` all read **Active**. `**Auto-chain:** on` and `**Auto-run-gated:** on` preserved.
+- **Callers of `send-push-notification`:** (1) `stripe-webhook/index.ts` ~L802 — `Authorization: Bearer <service role>`, body `{ title, body, url:"/pages/admin/lineItemsOrders.html", tag:"order-…", target:"admin" }`, **no theme**; (2) `pages/admin/settings.html` push composer (~L716–735), behind `PRIVILEGED_ADMIN_ACTIONS_DISABLED = true` (L651). No Brain caller yet.
+- **Auth gap — partly closed already (drift from README "Why"):** the working tree carries an uncommitted **SECURITY-AUDIT F2 hotfix (2026-12-07)** in `send-push-notification/index.ts`: `authorizeCaller` accepts (a) exact `SUPABASE_SERVICE_ROLE_KEY` bearer (constant-time) or a legacy service-role JWT verified via `GET /auth/v1/admin/users` = 200 (forged unsigned JWT → 401), (b) `CRON_SECRET` via `x-cron-secret` or Bearer (constant-time), (c) admin JWT via `requireAdminJson`. CORS already allows `x-cron-secret`. A `dryRun:true` body returns auth/target/subscription count without sending. **Still missing for phase 3:** theme/themes prefs gate, forced `target:"admin"` for themed + cron calls (today `target` defaults to `"all"`), admin `mode:"prefs"`. Phase 3 should extend this hotfix, not rewrite it.
+- **Empty Bearer on settings.html:** the **push send** path is already fixed by the hotfix (session `access_token`, L727–732). Other privileged actions in `settings.html` (L667, L705, L854, L881, L926) still send `Bearer ${""}` and are blocked by `PRIVILEGED_ADMIN_ACTIONS_DISABLED` — out of scope; leave as-is.
+- **`supabase/config.toml`:** **no** `[functions.send-push-notification]` block (17 `[functions.*]` blocks total), although the hotfix comment assumes `verify_jwt = false`. Phase 3 adds the block.
+- **Click path OK:** `sw.js` push handler stores `data.url` (L131); `notificationclick` (L146) navigates an open window or `openWindow(targetUrl)`. No `sw.js` edit needed.
+- **Email path:** `_shared/brainPulseUtils.ts` `sendPulseEmail` (L123, Resend, `onboarding@resend.dev` sender) is called **only** from `brain-ebay-pulse` `mode:"send"` with `confirm:true` (~L633), after the `shouldSendPulse` gate. `email_fallback` gates that call only.
+- **Pulse Mode union today:** `"preview" | "send" | "store" | "score" | "evaluate" | "heartbeat"` (index.ts L41). `heartbeat` returns before `runAllSensors` (L333–406); `score`/`evaluate` also branch before sensors (L412–430); sensors run at ~L478. No `revive` mode in the union yet — preserve whatever exists when adding `"chat"`. (`brain-ebay-pulse/index.ts` also has uncommitted working-tree edits — phase 6 must build on them.)
+- **Plan 09 governor:** `_shared/brainGovernorCore.ts` exports `isHeavyAllowed` (L171), `parseGovernorSettings`, `validateAndMergeSettingsPatch` (L407); `_shared/brainGovernor.ts` exports `loadGovernorState`. `brain-safe-act` Mode includes `"settings_update"` (L70, handler ~L303–419, dispatch L1085–1089). Migration `20261222_brain_settings.sql` exists.
+- **`20260315_pwa_push.sql`:** `push_subscriptions` (`id, endpoint unique, keys_p256dh, keys_auth, user_agent, is_active, is_admin, subscribed_at, last_push_at, created_at`), `push_notifications_log` (`title, body, url, image, tag, target, sent_count, failed_count`), `pwa_events`. Admin targeting = `is_active = true AND is_admin = true`.
+- **Function cap:** 101 local `supabase/functions/*/index.ts` folders (cap ~100, HTTP 402 on 2026-12-05). **Locked: chat home = `mode:"chat"` on `brain-ebay-pulse`** — no new function folder, no new `config.toml` function entry for chat.
+- **Migration prefix:** `20261223` is **free** (latest 202612xx = `20261222_brain_settings.sql`). **Locked:** `supabase/migrations/20261223_brain_push_prefs.sql`.

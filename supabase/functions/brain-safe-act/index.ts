@@ -27,6 +27,8 @@
 // { mode: "settings_update", ...patch } validates + shallow-merges via validateAndMergeSettingsPatch,
 // logs an approved admin/settings decision BEFORE writing brain_settings (decision_log_failed refuses
 // without mutating), then moves it approved -> acted (or approved -> failed on a DB write error).
+// Plan 11 phase 5: settings_update also accepts boolean email_fallback (brain_settings column from
+// 20261223); it is only selected when the patch carries it, so other updates work before that migration.
 // Every refusal returns { ok:false, error, reason }. Lookup errors fail closed.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
@@ -296,6 +298,7 @@ function settingsSnapshot(row: Record<string, unknown> | null | undefined): Reco
     streak_reset_at: r.streak_reset_at ?? null,
     usage_week_pct: r.usage_week_pct ?? null,
     usage_entered_at: r.usage_entered_at ?? null,
+    ...("email_fallback" in r ? { email_fallback: r.email_fallback ?? null } : {}),
   };
 }
 
@@ -336,6 +339,17 @@ async function handleSettingsUpdate(
   rationaleBits.push(`Admin settings_update by ${userId}`);
   if (patch.bumpStreakReset) rationaleBits.push("acts_enabled false -> true; streak_reset_at reset to now");
   const metricsBefore = settingsSnapshot(state.settings as unknown as Record<string, unknown>);
+  // Plan 11: email_fallback lives outside the governor read; capture its before-value only when patched.
+  const touchesEmailFallback = "email_fallback" in patch.update;
+  if (touchesEmailFallback) {
+    try {
+      const { data: efRow, error: efErr } = await service.from("brain_settings").select("email_fallback").eq("id", 1).maybeSingle();
+      metricsBefore.email_fallback = efErr || !efRow ? null : (efRow as Record<string, unknown>).email_fallback ?? null;
+    } catch {
+      metricsBefore.email_fallback = null;
+    }
+  }
+  const selectColumns = touchesEmailFallback ? SETTINGS_COLUMNS + ", email_fallback" : SETTINGS_COLUMNS;
 
   let decisionId: string;
   try {
@@ -377,7 +391,7 @@ async function handleSettingsUpdate(
       .from("brain_settings")
       .update(rowUpdate)
       .eq("id", 1)
-      .select(SETTINGS_COLUMNS)
+      .select(selectColumns)
       .maybeSingle();
     if (error) writeError = error.message;
     else if (!data) writeError = "brain_settings id = 1 was not updated (row missing)";

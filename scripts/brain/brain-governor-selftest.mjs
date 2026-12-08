@@ -311,6 +311,38 @@ check("patch: does not mutate current", () => {
   assert.deepEqual(c.daily_caps, { ebay_qty_lower: 10 });
 });
 
+// ---------- email_fallback (plan 11 phase 5) ----------
+check("patch: email_fallback false sets only that key", () => {
+  const r = validateAndMergeSettingsPatch(cur(), { mode: "settings_update", email_fallback: false });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.update, { email_fallback: false });
+  assert.deepEqual(r.changedKeys, ["email_fallback"]);
+  assert.equal(r.next.email_fallback, false);
+  assert.equal(r.bumpStreakReset, false);
+  assert.equal(r.bumpUsageEnteredAt, false);
+});
+check("patch: email_fallback true + other keys keeps shallow merges", () => {
+  const r = validateAndMergeSettingsPatch(cur(), { email_fallback: true, act_type_enabled: { analytics_views: true } });
+  assert.equal(r.ok, true);
+  assert.equal(r.update.email_fallback, true);
+  assert.deepEqual(r.update.act_type_enabled, { ebay_qty_lower: true, analytics_views: true });
+});
+check("patch: email_fallback non-boolean -> invalid", () => {
+  assert.equal(validateAndMergeSettingsPatch(cur(), { email_fallback: "false" }).ok, false);
+  assert.equal(validateAndMergeSettingsPatch(cur(), { email_fallback: null }).ok, false);
+  assert.equal(validateAndMergeSettingsPatch(cur(), { email_fallback: 0 }).ok, false);
+});
+check("patch: email_fallback is_test passthrough", () => assert.equal(validateAndMergeSettingsPatch(cur(), { email_fallback: false, is_test: true }).isTest, true));
+check("parse: email_fallback optional (absent stays readable, boolean kept, junk ignored)", () => {
+  assert.equal(st().settingsReadable, true);
+  assert.equal(st().settings.email_fallback, undefined);
+  assert.equal(st({ email_fallback: false }).settings.email_fallback, false);
+  assert.equal(st({ email_fallback: true }).settings.email_fallback, true);
+  const junk = st({ email_fallback: "no" });
+  assert.equal(junk.settingsReadable, true);
+  assert.equal(junk.settings.email_fallback, undefined);
+});
+
 // ---------- ET day window ----------
 check("et: start of day in EST (UTC-5)", () => assert.equal(easternDayStartIso(new Date("2026-12-07T20:00:00Z")), "2026-12-07T05:00:00.000Z"));
 check("et: start of day in EDT (UTC-4)", () => assert.equal(easternDayStartIso(new Date("2026-07-04T12:00:00Z")), "2026-07-04T04:00:00.000Z"));

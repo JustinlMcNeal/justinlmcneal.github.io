@@ -425,3 +425,10 @@ entrypoint = "./functions/brain-ebay-pulse/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/brain-safe-act/index.ts"
+
+# Plan 11 phase 3: in-code auth (service_role / x-cron-secret / admin JWT) is the only guard.
+[functions.send-push-notification]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/send-push-notification/index.ts"
+

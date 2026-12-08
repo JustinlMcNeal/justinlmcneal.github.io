@@ -1,6 +1,12 @@
 // ebay-refresh-token — Refresh eBay access token (access_token expires every 2h)
-import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
+// Hotfix 2026-12-07: use the built-in Deno.serve (same as send-push-notification) instead of
+// deno.land/std serve, which the Supabase bundler could not fetch (deno.land 429).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  constantTimeEqual,
+  isServiceRoleBearer,
+  requireAdminJson,
+} from "../_shared/amazonAuthUtils.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -10,21 +16,72 @@ const corsHeaders = {
   "Content-Type": "application/json",
 };
 
-function decodeJwtRole(authHeader: string | null): string | null {
-  if (!authHeader?.startsWith("Bearer ")) return null;
-  try {
-    const payload = authHeader.slice(7).split(".")[1];
-    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
-    return JSON.parse(json)?.role ?? null;
-  } catch {
-    return null;
-  }
+/**
+ * Hotfix 2026-12-07 (SECURITY-AUDIT F1): every path (statusOnly and refresh) needs a trusted caller:
+ *   1. the exact SUPABASE_SERVICE_ROLE_KEY bearer (constant-time; server-side functions/scripts),
+ *   2. CRON_SECRET via x-cron-secret or Bearer (constant-time; pg_cron / server jobs),
+ *   3. a signed-in admin user JWT, verified by Supabase Auth getUser() + is_admin() (settings.html).
+ * An unverified base64 "role" claim (the old local decodeJwtRole) never authorizes.
+ */
+function isCronSecretCaller(req: Request): boolean {
+  const secret = Deno.env.get("CRON_SECRET") || "";
+  if (!secret) return false;
+  if (constantTimeEqual(req.headers.get("x-cron-secret"), secret)) return true;
+  const auth = req.headers.get("authorization") || "";
+  if (!auth.toLowerCase().startsWith("bearer ")) return false;
+  return constantTimeEqual(auth.slice(7).trim(), secret);
 }
 
-serve(async (req) => {
+/**
+ * Service-role check that also accepts the legacy service_role JWT.
+ * Supabase now injects the new sb_secret_... key as SUPABASE_SERVICE_ROLE_KEY inside Edge Functions,
+ * while server-side callers (stripe-webhook) and local scripts still send the legacy JWT service key.
+ * 1. exact constant-time match with the injected key, else
+ * 2. ask Supabase Auth: only a real service-role credential gets HTTP 200 from GET /auth/v1/admin/users
+ *    (anon key -> 403, forged unsigned JWT -> 401, cron secret -> 401; verified live 2026-12-07).
+ */
+async function isVerifiedServiceRole(authHeader: string | null): Promise<boolean> {
+  if (isServiceRoleBearer(authHeader)) return true;
+  const auth = authHeader || "";
+  if (!auth.toLowerCase().startsWith("bearer ")) return false;
+  const token = auth.slice(7).trim();
+  if (!token) return false;
+  const supabaseUrl = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
+  if (!supabaseUrl) return false;
+  try {
+    const resp = await fetch(`${supabaseUrl}/auth/v1/admin/users?page=1&per_page=1`, {
+      method: "GET",
+      headers: { apikey: token, Authorization: `Bearer ${token}` },
+    });
+    await resp.arrayBuffer();
+    return resp.status === 200;
+  } catch {
+    return false;
+  }
+}
+async function authorizeCaller(req: Request): Promise<Response | null> {
+  const authHeader = req.headers.get("authorization") || "";
+  if (isCronSecretCaller(req) || await isVerifiedServiceRole(authHeader)) return null;
+  const guard = await requireAdminJson(
+    createClient,
+    Deno.env.get("SUPABASE_URL") || "",
+    Deno.env.get("SUPABASE_ANON_KEY") || "",
+    authHeader,
+    "[ebay-refresh]",
+  );
+  if (guard.ok) return null;
+  // Re-wrap so the 401/403 carries this function's CORS headers.
+  const body = await guard.response.text();
+  return new Response(body, { status: guard.response.status, headers: corsHeaders });
+}
+
+Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+
+  const denied = await authorizeCaller(req);
+  if (denied) return denied;
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -40,29 +97,9 @@ serve(async (req) => {
       /* empty body ok for refresh */
     }
 
-    // Read-only connection status (no token secrets) — admin or service role
+    // Read-only connection status (no token secrets). Admin, service key, or cron secret only.
     if (statusOnly) {
-      const authHeader = req.headers.get("authorization");
-      if (decodeJwtRole(authHeader) !== "service_role") {
-        const caller = createClient(supabaseUrl, anonKey, {
-          global: { headers: { Authorization: authHeader || "" } },
-        });
-        const { data: userData, error: userErr } = await caller.auth.getUser();
-        if (userErr || !userData?.user) {
-          return new Response(JSON.stringify({ success: false, error: "Unauthorized" }), {
-            status: 401,
-            headers: corsHeaders,
-          });
-        }
-        const { data: isAdmin, error: adminErr } = await caller.rpc("is_admin");
-        if (adminErr || !isAdmin) {
-          return new Response(JSON.stringify({ success: false, error: "Forbidden" }), {
-            status: 403,
-            headers: corsHeaders,
-          });
-        }
-      }
-
+      // Caller already authorized at the top of the handler (hotfix 2026-12-07).
       const { data: row } = await supabase
         .from("marketplace_tokens")
         .select("token_expires_at, updated_at, extra")
@@ -184,7 +221,8 @@ serve(async (req) => {
     return new Response(
       JSON.stringify({
         success: true,
-        access_token: tokenData.access_token,
+        // Hotfix 2026-12-07: the raw eBay access token is no longer returned. Callers read
+        // it server-side from marketplace_tokens (which this function updates above).
         expires_at: expiresAt,
       }),
       { headers: corsHeaders }

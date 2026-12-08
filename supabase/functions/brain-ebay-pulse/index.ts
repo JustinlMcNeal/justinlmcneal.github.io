@@ -11,8 +11,15 @@
 // brain/06-sku-score phase 8: store/preview/send rank sensor items with rankPulseItemsByScore (severity
 // tier first) using loadSkuScoresForPulse (fail-open: missing/stale/error => sensor order), stamp score
 // meta on SKU bell payloads, and report score_ranking in store/preview JSON.
+// brain/11-push-and-chat phase 6: (a) mode:"chat" — admin JWT only (cron/service key refused), heavy
+// class (governor isHeavyAllowed; paused => usage_heavy_paused, zero writes), branches BEFORE runAllSensors,
+// reads an allowlisted Brain column set (no order/customer/reviewer PII), may write one proposed decision
+// (actor chat) + one linked warn bell, replies in code (no ai-generate, no marketplace / brain-safe-act
+// imports). (b) store: after a successful non-dry_run upsert, ONE admin digest push for newly written
+// severity=action rows whose theme is enabled in brain_push_prefs (x-cron-secret; failure => push_error,
+// never fails the store). (c) send: skips sendPulseEmail when brain_settings.email_fallback === false.
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
+import { bearerToken, constantTimeEqual, corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { runAllSensors } from "../_shared/brainPulseSensors.ts";
 import {
   buildNotificationRows,
@@ -32,12 +39,15 @@ import { rankPulseItemsByScore } from "../_shared/brainScoreCore.ts";
 import { buildProposalRow, type DecisionInsert } from "../_shared/brainLogCore.ts";
 import { autoRevertAllowed, cancelStaleProposals, evaluateActiveExperiments } from "../_shared/brainExperiment.ts";
 import { runRevivePass } from "../_shared/brainRevive.ts";
+import { loadGovernorState } from "../_shared/brainGovernor.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
 /** "score" = light class (brain/06-sku-score): same CRON_SECRET / admin-JWT auth as the other modes. */
 /** "evaluate" = light class (brain/07-learning-loop): nightly experiment judge, same auth, runs before sensors. */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate";
+/** "heartbeat" = light class (brain/09-trust-and-seatbelts phase 7): 8 AM ET check that the 7 AM store build fired; runs before sensors. */
+/** "chat" = heavy class (brain/11-push-and-chat phase 6): admin JWT only, runs before sensors, no cron. */
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat";
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -45,6 +55,169 @@ function requireCronSecret(req: Request): boolean {
   if (!secret) return false;
   if (req.headers.get("x-cron-secret") === secret) return true;
   return (req.headers.get("authorization") || "") === `Bearer ${secret}`;
+}
+
+// ---------------------------------------------------------------
+// brain/11-push-and-chat phase 6 — digest push, email gate, chat
+// ---------------------------------------------------------------
+
+/** Must match supabase/migrations/20261223_brain_push_prefs.sql seeds (unknown theme => no push). */
+const BRAIN_PUSH_THEMES = [
+  "stock_sync", "multi_buy", "listing_health", "ads", "soft_profit",
+  "revive", "velocity", "support", "health", "experiment",
+] as const;
+
+function isBrainPushTheme(v: unknown): v is string {
+  return typeof v === "string" && (BRAIN_PUSH_THEMES as readonly string[]).includes(v);
+}
+
+type DigestResult = {
+  attempted: boolean;
+  fresh_action: number;
+  pushed_items: number;
+  themes: string[];
+  skipped?: string;
+  sent?: number | null;
+  push_error?: string;
+};
+
+/**
+ * One admin digest push for newly written action rows (light class). Never throws:
+ * every failure is reported as push_error / skipped so the store response stays ok.
+ * Auth = x-cron-secret (send-push forces target "admin" for cron + themed calls). Secret never logged.
+ */
+async function sendActionDigest(
+  service: SupabaseClient,
+  supabaseUrl: string,
+  cronSecret: string | undefined,
+  freshAction: BrainNotificationRow[],
+  createdForDate: string,
+): Promise<DigestResult> {
+  const out: DigestResult = { attempted: false, fresh_action: freshAction.length, pushed_items: 0, themes: [] };
+  if (freshAction.length === 0) return { ...out, skipped: "no_fresh_action" };
+  try {
+    const candidateThemes = [...new Set(freshAction.map((r) => String(r.theme)).filter(isBrainPushTheme))];
+    if (candidateThemes.length === 0) return { ...out, skipped: "unknown_theme" };
+    const { data: prefs, error: prefsErr } = await service
+      .from("brain_push_prefs")
+      .select("theme, enabled")
+      .in("theme", candidateThemes);
+    if (prefsErr) {
+      console.warn(LOG_PREFIX, "digest_prefs_unavailable", prefsErr.message);
+      return { ...out, skipped: "prefs_unavailable" };
+    }
+    const enabled = new Set(
+      ((prefs || []) as { theme: string; enabled: boolean }[]).filter((p) => p.enabled === true).map((p) => p.theme),
+    );
+    const items = freshAction.filter((r) => enabled.has(String(r.theme)));
+    const themes = candidateThemes.filter((th) => enabled.has(th));
+    if (items.length === 0) return { ...out, skipped: "theme_disabled" };
+    if (!cronSecret) return { ...out, pushed_items: items.length, themes, push_error: "cron_secret_missing" };
+
+    const n = items.length;
+    const lead = items.slice(0, 3).map((r) => r.title).join(" · ");
+    const body = n > 3 ? lead + " +" + (n - 3) + " more" : lead;
+    out.attempted = true;
+    out.pushed_items = n;
+    out.themes = themes;
+    const res = await fetch(supabaseUrl + "/functions/v1/send-push-notification", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-cron-secret": cronSecret },
+      body: JSON.stringify({
+        title: "KK Brain — " + n + " action item" + (n === 1 ? "" : "s"),
+        body: body.slice(0, 180),
+        url: "/pages/admin/brain.html#today",
+        tag: "brain-action-" + createdForDate,
+        target: "admin",
+        themes,
+      }),
+    });
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = (await res.json()) as Record<string, unknown>;
+    } catch {
+      // non-JSON response; status code below is enough
+    }
+    if (!res.ok) {
+      const msg = "http_" + res.status + (typeof payload.error === "string" ? ":" + payload.error : "");
+      console.error(LOG_PREFIX, "digest_push_failed", msg);
+      return { ...out, push_error: msg };
+    }
+    const sent = typeof payload.sent === "number" ? payload.sent : null;
+    if (typeof payload.skipped === "string") return { ...out, sent, skipped: payload.skipped };
+    return { ...out, sent };
+  } catch (e) {
+    const msg = errMsg(e);
+    console.error(LOG_PREFIX, "digest_push_failed", msg);
+    return { ...out, push_error: msg };
+  }
+}
+
+/** brain_settings.email_fallback; unreadable / missing column => true (email stays on, fail toward delivery). */
+async function readEmailFallback(service: SupabaseClient): Promise<{ email_fallback: boolean; check: string }> {
+  try {
+    const { data, error } = await service.from("brain_settings").select("email_fallback").eq("id", 1).maybeSingle();
+    if (error) return { email_fallback: true, check: "unavailable:" + error.message };
+    const v = (data as { email_fallback?: unknown } | null)?.email_fallback;
+    return { email_fallback: v === false ? false : true, check: "ok" };
+  } catch (e) {
+    return { email_fallback: true, check: "unavailable:" + errMsg(e) };
+  }
+}
+
+// Chat read allowlist — never select order / customer / reviewer / buyer columns.
+const CHAT_COLS = {
+  notifications: "id, theme, severity, sku, title, detail, propose, created_for_date, dismissed_at, acted_at",
+  decisions: "id, ts, actor, lever, status, sku, platform, proposal, issue_key, repeat_days",
+  actLog: "id, act_type, sku, status, before_qty, after_qty, error, created_at",
+  settings: "acts_enabled, usage_week_pct, usage_entered_at, updated_at",
+  pushPrefs: "theme, enabled",
+  scores: "sku, product_name, overall_score, overall_state, overall_delta_7d",
+  experiments: "id, sku, platform, lever, status, days_in, days_left, is_due",
+  revive: "sku, platform",
+} as const;
+
+type ChatRead = { ok: boolean; rows: Record<string, unknown>[]; error?: string };
+
+async function chatRead(
+  q: PromiseLike<{ data: unknown; error: { message: string } | null }>,
+): Promise<ChatRead> {
+  try {
+    const { data, error } = await q;
+    if (error) return { ok: false, rows: [], error: error.message };
+    return { ok: true, rows: Array.isArray(data) ? (data as Record<string, unknown>[]) : data ? [data as Record<string, unknown>] : [] };
+  } catch (e) {
+    return { ok: false, rows: [], error: errMsg(e) };
+  }
+}
+
+/** Small stable hash (FNV-1a) for chat proposal dedupe keys — no node:* imports. */
+function fnv1a(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+type ChatIntent = "today" | "decisions" | "acts" | "usage" | "push" | "scores" | "experiments" | "revive" | "help";
+
+function chatIntent(message: string): ChatIntent {
+  const m = message.toLowerCase();
+  if (/\b(help|what can you)\b/.test(m)) return "help";
+  if (/\bdecision|proposal|pending|open\b/.test(m)) return "decisions";
+  if (/\bact log|acts?\b|undo|qty change/.test(m)) return "acts";
+  if (/usage|budget|kill.?switch|settings|governor/.test(m)) return "usage";
+  if (/push|notif.*pref|theme/.test(m)) return "push";
+  if (/score|heat|best|worst/.test(m)) return "scores";
+  if (/experiment|test(s|ing)?\b/.test(m)) return "experiments";
+  if (/revive|relaunch|dead/.test(m)) return "revive";
+  return "today";
+}
+
+function line(r: Record<string, unknown>, keys: string[]): string {
+  return keys.map((k) => r[k]).filter((v) => v !== null && v !== undefined && v !== "").join(" · ");
 }
 
 // ---------------------------------------------------------------
@@ -277,6 +450,8 @@ Deno.serve(async (req) => {
   }
 
   const isCron = Boolean(cronSecret && requireCronSecret(req));
+  /** Verified admin user id (null for cron or exact service-key callers). Chat requires non-null. */
+  let adminUserId: string | null = null;
   if (!isCron) {
     const authHeader = req.headers.get("authorization") || "";
     const admin = await requireAdminJson(
@@ -287,6 +462,13 @@ Deno.serve(async (req) => {
       LOG_PREFIX,
     );
     if (!admin.ok) return admin.response;
+    // brain/09 phase 7: non-cron callers must be a verified admin user or the exact service key.
+    const bearer = bearerToken(authHeader);
+    if (!(admin.ok && (Boolean(admin.userId) || constantTimeEqual(bearer, supabaseServiceKey)))) {
+      console.log(LOG_PREFIX + " unauthorized");
+      return json({ ok: false, error: "unauthorized" }, 401);
+    }
+    adminUserId = admin.userId ? String(admin.userId) : null;
   }
 
   let mode: Mode = "preview";
@@ -295,8 +477,10 @@ Deno.serve(async (req) => {
   let autoRevertRequested = false;
   let includeTest = false;
   let skipRevive = false;
+  let reqBody: Record<string, unknown> = {};
   try {
     const body = await req.json();
+    if (body && typeof body === "object" && !Array.isArray(body)) reqBody = body as Record<string, unknown>;
     mode = body?.mode === "send"
       ? "send"
       : body?.mode === "store"
@@ -305,6 +489,10 @@ Deno.serve(async (req) => {
       ? "score"
       : body?.mode === "evaluate"
       ? "evaluate"
+      : body?.mode === "heartbeat"
+      ? "heartbeat"
+      : body?.mode === "chat"
+      ? "chat"
       : "preview";
     confirm = Boolean(body?.confirm);
     dryRun = body?.dry_run === true;
@@ -316,6 +504,243 @@ Deno.serve(async (req) => {
   }
 
   const service = createClient(supabaseUrl, supabaseServiceKey);
+
+  // brain/11-push-and-chat phase 6 — admin chat (HEAVY). Dispatches BEFORE runAllSensors and every
+  // other mode so a question never scrapes Pulse sensors. Admin JWT only (cron secret / service key => 403).
+  // Governor heavy-paused (usage_week_pct null/stale-unreadable/>= 70) => usage_heavy_paused, zero writes.
+  // Reads the allowlisted Brain columns above only; optional score/experiment/revive views fail open.
+  // Writes at most one proposed decision (actor "chat") + one linked warn bell (never enters the action digest).
+  if (mode === "chat") {
+    if (isCron || !adminUserId) {
+      return json({ ok: false, mode: "chat", error: "chat_requires_admin_jwt", written: 0 }, 403);
+    }
+    const gov = await loadGovernorState(service);
+    if (!gov.heavyAllowed) {
+      return json({
+        ok: false,
+        mode: "chat",
+        error: "usage_heavy_paused",
+        usage_week_pct: gov.usageWeekPct,
+        reply: "Chat is paused to save usage (weekly usage unknown or at/over 70%). Update usage in the Usage tab to resume.",
+        written: 0,
+      }, 200);
+    }
+    const message = typeof reqBody.message === "string" ? reqBody.message.trim().slice(0, 2000) : "";
+    const isTest = reqBody.is_test === true;
+    const etDate = easternDateKey();
+    const intent: ChatIntent = message ? chatIntent(message) : "today";
+
+    const [notes, decisionsRead, acts, settings, prefs, scores, experiments, revive] = await Promise.all([
+      chatRead(service.from("brain_notifications").select(CHAT_COLS.notifications)
+        .is("dismissed_at", null).is("acted_at", null)
+        .order("created_for_date", { ascending: false }).limit(25)),
+      chatRead(service.from("v_brain_decisions_recent").select(CHAT_COLS.decisions)
+        .order("ts", { ascending: false }).limit(10)),
+      chatRead(service.from("brain_act_log").select(CHAT_COLS.actLog)
+        .order("created_at", { ascending: false }).limit(10)),
+      chatRead(service.from("brain_settings").select(CHAT_COLS.settings).eq("id", 1).limit(1)),
+      chatRead(service.from("brain_push_prefs").select(CHAT_COLS.pushPrefs).order("theme", { ascending: true })),
+      intent === "scores"
+        ? chatRead(service.from("v_brain_sku_scores_heat").select(CHAT_COLS.scores)
+          .order("overall_score", { ascending: false, nullsFirst: false }).limit(5))
+        : Promise.resolve<ChatRead>({ ok: true, rows: [] }),
+      intent === "experiments"
+        ? chatRead(service.from("v_brain_experiments_active").select(CHAT_COLS.experiments).limit(10))
+        : Promise.resolve<ChatRead>({ ok: true, rows: [] }),
+      intent === "revive"
+        ? chatRead(service.from("v_brain_revive_board").select(CHAT_COLS.revive).limit(10))
+        : Promise.resolve<ChatRead>({ ok: true, rows: [] }),
+    ]);
+
+    const replyLines: string[] = [];
+    const action = notes.rows.filter((r) => r.severity === "action");
+    if (intent === "help") {
+      replyLines.push("Ask me about: today's bell, open decisions, the act log, usage/settings, push themes, SKU scores, experiments, or revive.");
+      replyLines.push("Send propose:{title, detail?, sku?, theme?} to file a proposal for review (nothing is changed on any marketplace).");
+    } else if (intent === "decisions") {
+      const open = decisionsRead.rows.filter((r) => r.status === "proposed" || r.status === "approved");
+      replyLines.push(open.length + " open of the last " + decisionsRead.rows.length + " decisions.");
+      for (const r of open.slice(0, 5)) replyLines.push("- " + line(r, ["status", "lever", "sku", "proposal"]));
+    } else if (intent === "acts") {
+      replyLines.push(acts.rows.length + " recent act(s).");
+      for (const r of acts.rows.slice(0, 5)) replyLines.push("- " + line(r, ["act_type", "sku", "status", "created_at"]));
+    } else if (intent === "usage") {
+      const s = settings.rows[0] || {};
+      replyLines.push("Acts " + (s.acts_enabled === true ? "on" : "off") + "; weekly usage " + (gov.usageWeekPct ?? "unknown") + "%" + (gov.usageStale ? " (stale)" : "") + ".");
+    } else if (intent === "push") {
+      const off = prefs.rows.filter((r) => r.enabled !== true).map((r) => String(r.theme));
+      replyLines.push(prefs.ok ? (off.length ? "Push off for: " + off.join(", ") + "." : "All push themes are on.") : "Push prefs aren't readable yet.");
+    } else if (intent === "scores") {
+      replyLines.push(scores.ok ? "Top SKU scores:" : "SKU scores aren't available.");
+      for (const r of scores.rows) replyLines.push("- " + line(r, ["sku", "product_name", "overall_score", "overall_state"]));
+    } else if (intent === "experiments") {
+      replyLines.push(experiments.ok ? experiments.rows.length + " open experiment(s)." : "Experiments aren't available.");
+      for (const r of experiments.rows.slice(0, 5)) replyLines.push("- " + line(r, ["sku", "lever", "status", "days_left"]));
+    } else if (intent === "revive") {
+      replyLines.push(revive.ok ? revive.rows.length + " SKU(s) on the revive board." : "Revive board isn't available.");
+      for (const r of revive.rows.slice(0, 5)) replyLines.push("- " + line(r, ["sku", "platform"]));
+    } else {
+      replyLines.push(notes.rows.length + " open bell item(s), " + action.length + " needing action.");
+      for (const r of (action.length ? action : notes.rows).slice(0, 5)) replyLines.push("- " + line(r, ["theme", "sku", "title"]));
+    }
+
+    // Optional write tool: one proposed decision + one linked warn bell. Idempotent per day/title/sku.
+    const propose = reqBody.propose && typeof reqBody.propose === "object" && !Array.isArray(reqBody.propose)
+      ? reqBody.propose as Record<string, unknown>
+      : null;
+    let wrote: Record<string, unknown> | null = null;
+    if (propose) {
+      const title = typeof propose.title === "string" ? propose.title.trim().slice(0, 200) : "";
+      if (!title) {
+        return json({ ok: false, mode: "chat", error: "propose_title_required", intent, reply: replyLines.join("\n"), written: 0 }, 400);
+      }
+      const detail = typeof propose.detail === "string" ? propose.detail.trim().slice(0, 1000) : (message || null);
+      const sku = typeof propose.sku === "string" && propose.sku.trim() ? propose.sku.trim().slice(0, 100) : null;
+      const theme = isBrainPushTheme(propose.theme) ? propose.theme : "health";
+      const issueKey = "chat-" + fnv1a(title.toLowerCase() + "|" + (sku ?? ""));
+      const dedupeKey = etDate + ":" + issueKey + (isTest ? ":test" : "");
+      let decisionId: string;
+      let decisionCreated = false;
+      try {
+        const res = await insertDecision(service, {
+          actor: "chat",
+          lever: "chat",
+          usage_class: "heavy",
+          status: "proposed",
+          platform: "all",
+          sku,
+          dedupe_key: dedupeKey,
+          issue_key: issueKey,
+          proposal: title,
+          rationale: detail,
+          policy_flags: { source: "chat", propose_only: true },
+          is_test: isTest,
+        });
+        decisionId = res.id;
+        decisionCreated = res.created;
+      } catch (e) {
+        const msg = errMsg(e);
+        console.error(LOG_PREFIX, "chat_decision_failed", msg);
+        return json({ ok: false, mode: "chat", error: "chat_decision_failed", detail: msg, intent, written: 0 }, 500);
+      }
+      const { error: bellErr } = await service
+        .from("brain_notifications")
+        .upsert({
+          dedupe_key: dedupeKey,
+          theme,
+          severity: "warn",
+          sku,
+          title: "Chat proposal: " + title,
+          detail,
+          propose: title,
+          created_for_date: etDate,
+          decision_id: decisionId,
+          payload: { item_id: issueKey, propose_only: true, source: "chat", is_test: isTest },
+        }, { onConflict: "dedupe_key", ignoreDuplicates: true });
+      if (bellErr) {
+        console.error(LOG_PREFIX, "chat_bell_failed", bellErr.message);
+        return json({ ok: false, mode: "chat", error: "chat_bell_failed", detail: bellErr.message, decision_id: decisionId, intent }, 500);
+      }
+      wrote = { decision_id: decisionId, decision_created: decisionCreated, bell_dedupe_key: dedupeKey, severity: "warn", is_test: isTest };
+      replyLines.push(decisionCreated ? "Filed your proposal for review (no marketplace change)." : "That proposal is already filed today.");
+    }
+
+    const readErrors: Record<string, string> = {};
+    for (const [k, r] of Object.entries({ notes, decisions: decisionsRead, acts, settings, prefs, scores, experiments, revive })) {
+      if (!r.ok && r.error) readErrors[k] = r.error;
+    }
+    return json({
+      ok: true,
+      mode: "chat",
+      intent,
+      reply: replyLines.join("\n"),
+      usage_week_pct: gov.usageWeekPct,
+      read_errors: readErrors,
+      wrote,
+      written: wrote && wrote.decision_created ? 1 : 0,
+    }, 200);
+  }
+
+  // brain/09-trust-and-seatbelts phase 7 — 8 AM ET heartbeat (light). Dispatches BEFORE runAllSensors
+  // (and every other mode) so a sensor crash can never block the health check and sensors never run twice.
+  // Read-only unless the 7 AM ET store build missed/failed after 07:30 ET; then decision FIRST, bell second.
+  // Either write failing => HTTP 500 with the health payload (never a bell row with null decision_id).
+  if (mode === "heartbeat") {
+    const { data: healthRaw, error: healthErr } = await service.rpc("brain_check_morning_pulse_health");
+    if (healthErr) {
+      console.error(LOG_PREFIX, "heartbeat_check_failed", healthErr.message);
+      return json({ ok: false, mode: "heartbeat", dry_run: dryRun, error: "heartbeat_check_failed", detail: healthErr.message, written: 0 }, 500);
+    }
+    const health = (healthRaw && typeof healthRaw === "object" ? healthRaw : { raw: healthRaw ?? null }) as Record<string, unknown>;
+    if (dryRun || health.before_window === true || health.healthy === true) {
+      return json({ ok: true, mode: "heartbeat", dry_run: dryRun, health, written: 0 }, 200);
+    }
+
+    // Unhealthy (or malformed => treated as unhealthy; fail closed toward alerting Justin).
+    const etDate = typeof health.et_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(health.et_date)
+      ? health.et_date
+      : easternDateKey();
+    const issueKey = "health-missed-pulse-7am";
+    const dedupeKey = etDate + ":" + issueKey;
+    const reason = typeof health.reason === "string" && health.reason ? health.reason : "unknown";
+    const title = "7 AM Pulse build missed or failed";
+    const detail = "The 7 AM ET brain-notifications store build did not complete cleanly (" + reason + "). The bell may be stale today.";
+    const propose = "Check pg_cron brain-notifications-build-7am-et and the brain-ebay-pulse logs, then re-run mode:\"store\" if needed.";
+
+    let decisionId: string;
+    let decisionCreated = false;
+    try {
+      const res = await insertDecision(service, {
+        actor: "heartbeat",
+        lever: "health",
+        usage_class: "light",
+        status: "proposed",
+        platform: "all",
+        dedupe_key: dedupeKey,
+        issue_key: issueKey,
+        proposal: propose,
+        rationale: detail,
+        metrics_before: { health },
+      });
+      decisionId = res.id;
+      decisionCreated = res.created;
+    } catch (e) {
+      const msg = errMsg(e);
+      console.error(LOG_PREFIX, "heartbeat_decision_failed", msg);
+      return json({ ok: false, mode: "heartbeat", dry_run: false, error: "heartbeat_decision_failed", detail: msg, health, written: 0 }, 500);
+    }
+
+    const { error: bellErr } = await service
+      .from("brain_notifications")
+      .upsert({
+        dedupe_key: dedupeKey,
+        theme: "health",
+        severity: "action",
+        sku: null,
+        title,
+        detail,
+        propose,
+        created_for_date: etDate,
+        decision_id: decisionId,
+        payload: { item_id: issueKey, propose_only: true, health },
+      }, { onConflict: "dedupe_key", ignoreDuplicates: true });
+    if (bellErr) {
+      console.error(LOG_PREFIX, "heartbeat_bell_failed", bellErr.message);
+      return json({ ok: false, mode: "heartbeat", dry_run: false, error: "heartbeat_bell_failed", detail: bellErr.message, decision_id: decisionId, health, written: 0 }, 500);
+    }
+    // Re-run safety: an existing bell for this key that somehow lacks decision_id gets linked.
+    const { error: linkErr } = await service
+      .from("brain_notifications")
+      .update({ decision_id: decisionId })
+      .eq("dedupe_key", dedupeKey)
+      .is("decision_id", null);
+    if (linkErr) {
+      console.error(LOG_PREFIX, "heartbeat_bell_link_failed", linkErr.message);
+      return json({ ok: false, mode: "heartbeat", dry_run: false, error: "heartbeat_bell_link_failed", detail: linkErr.message, decision_id: decisionId, health }, 500);
+    }
+    return json({ ok: true, mode: "heartbeat", dry_run: false, health, decision_id: decisionId, decision_created: decisionCreated, dedupe_key: dedupeKey, written: 1 }, 200);
+  }
+
 
   // brain/06-sku-score phase 7 — nightly SKU score (light). Runs before sensors so a sensor
   // error can never fail scoring; store/preview/send paths below are untouched.
@@ -474,6 +899,9 @@ Deno.serve(async (req) => {
       return json({ ok: false, error: "store_failed", detail: error.message }, 500);
     }
     const written = (data || []).length;
+    // brain/11 phase 6: only rows THIS upsert actually wrote (re-runs return 0 keys => 0 pushes).
+    const writtenKeys = new Set(((data || []) as { dedupe_key: string }[]).map((d) => d.dedupe_key));
+    const freshAction = rows.filter((r) => writtenKeys.has(r.dedupe_key) && r.severity === "action");
 
     // Existing bell rows (ignored by the upsert) that still have no decision get linked now.
     const decisionsLinked = decisions.ids.size
@@ -486,11 +914,16 @@ Deno.serve(async (req) => {
     // Expiry (phase 8): after the store step; fails open (store still succeeds).
     const expiry = await runExpiry(service, createdForDate, rows);
 
+    // brain/11 phase 6: one admin digest push (light). Awaited so JSON carries push_error; never fails the store.
+    const push = await sendActionDigest(service, supabaseUrl, cronSecret, freshAction, createdForDate);
+
     return json({
       ok: true,
       mode: "store",
       dry_run: false,
       created_for_date: createdForDate,
+      push,
+      push_error: push.push_error ?? null,
       row_count: rows.length,
       written,
       skipped_existing: rows.length - written,
@@ -531,6 +964,19 @@ Deno.serve(async (req) => {
       sent: false,
       skipped: "not_actionable",
       item_count: 0,
+    });
+  }
+
+  // brain/11 phase 6: email is the fallback channel; brain_settings.email_fallback === false skips it.
+  const fallback = await readEmailFallback(service);
+  if (!fallback.email_fallback) {
+    return json({
+      ok: true,
+      mode: "send",
+      sent: false,
+      skipped: "email_fallback_off",
+      email_fallback_check: fallback.check,
+      item_count: pkg.items.length,
     });
   }
 

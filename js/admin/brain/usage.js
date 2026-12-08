@@ -2,6 +2,7 @@
 
 import { getSb, escHtml, isMissingRelation, invokeSafeAct } from "./client.js";
 import { renderEmpty, renderWaits } from "./empty.js";
+import { mount as mountPushPrefs } from "./push-prefs.js"; // plan 11 phase 7
 
 const COLS = "id, acts_enabled, act_type_enabled, daily_caps, fail_streak_limit, streak_reset_at, usage_week_pct, usage_entered_at, updated_at, updated_by";
 const HEAVY_USAGE_LIMIT_PCT = 70; // mirrors brainGovernorCore.ts
@@ -188,6 +189,15 @@ function readForm(panel) {
   return form;
 }
 
+/** Plan 11 phase 7: push prefs subsection below the settings form (re-mounted after each render). */
+function mountPrefsSection(panel) {
+  const box = document.createElement("div");
+  box.className = "mt-4";
+  box.setAttribute("data-push-prefs", "");
+  panel.appendChild(box);
+  mountPushPrefs(box).catch((err) => console.debug("[brain] push prefs mount failed:", err));
+}
+
 async function loadSettings(sb) {
   const { data, error } = await sb.from("brain_settings").select(COLS).eq("id", 1).limit(1).maybeSingle();
   return { row: data || null, error };
@@ -217,7 +227,7 @@ export async function mount(panel) {
   }
 
   let orig = row;
-  panel.innerHTML = render(orig);
+  panel.innerHTML = render(orig); mountPrefsSection(panel);
 
   if (panel.dataset.usageBound === "1") return;
   panel.dataset.usageBound = "1";
@@ -241,7 +251,7 @@ export async function mount(panel) {
     btn.textContent = "Save changes";
     if (!res.ok) { if (msgEl) msgEl.textContent = "Not saved: " + res.message; return; }
     const fresh = await loadSettings(sb);
-    if (fresh.row) { orig = fresh.row; panel.innerHTML = render(orig); }
+    if (fresh.row) { orig = fresh.row; panel.innerHTML = render(orig); mountPrefsSection(panel); }
     const m = panel.querySelector("[data-usage-msg]");
     if (m) m.textContent = "Saved: " + keys.join(", ") + ".";
   });

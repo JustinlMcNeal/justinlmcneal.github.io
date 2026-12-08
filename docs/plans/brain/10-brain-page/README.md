@@ -4,7 +4,7 @@
 
 **Done when:** A signed-in admin opens `/pages/admin/brain.html` from desktop and mobile nav; each tab renders live rows or a clear `Waits on plan NN` empty state; Gate shows trailing-30-day Orders-page profit vs `$100` / `$150` / `$200` with the PROFIT-SOT 500-row warning when it applies; Usage reads `brain_settings` and saves only through `settings_update`; hash deep-links work; the page is on `main`.
 
-**Status:** Not started
+**Status:** Done (2026-12-08)
 
 **Auto-chain:** off
 
@@ -106,3 +106,48 @@ NOT:  solo beside anything; two chats editing brain.html, index.js, admin-nav.ht
 ## Inspiration
 
 Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#10-brain-page`](../INSPIRATION.md#10-brain-page). Sources: [`../inspiration/`](../inspiration/).
+
+
+## Phase 1 findings
+
+_Recorded 2026-12-07 (read-only: migrations + live `information_schema.columns` via `brain-exec-sql.mjs`, plus code reads). No code, SQL, or deploy changes._
+
+**Promote gate:** Plan 05 Status = `Done (2026-12-07 …)`, Plan 09 Status = `Done (2026-12-07)` → gate met. This README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and the roadmap row all read **Active**; `**Auto-chain:** on`, `**Auto-run-gated:** off`.
+
+**Live columns (public schema):**
+
+- `brain_notifications`: id, dedupe_key, theme, severity, sku, title, detail, propose, payload, created_for_date, created_at, dismissed_at, acted_at, decision_id
+- `brain_decisions`: id, ts, actor, sku, platform, lever, proposal, rationale, status, status_note, metrics_before, metrics_after, policy_flags, usage_class, notification_id, dedupe_key, issue_key, is_test, decided_at, decided_by, updated_at
+- `v_brain_decisions_recent` (exists, 20261208): all `brain_decisions` columns + `repeat_days`
+- `v_brain_decisions_open` (exists, 20261208): all `brain_decisions` columns + `days_open`
+- `brain_act_log`: id, notification_id, act_type, product_id, variant_id, sku, before_qty, after_qty, sync_run_id, status, undo_of, error, created_at, created_by, decision_id
+- `brain_settings` (20261222): id, acts_enabled, act_type_enabled, daily_caps, fail_streak_limit, streak_reset_at, usage_week_pct, usage_entered_at, updated_at, updated_by
+
+**Optional-plan views — all three exist live** (tabs still keep the runtime `isMissingRelation` degrade):
+
+- `v_brain_sku_scores_heat` (20261219_brain_sku_scores.sql): sku, product_id, product_name, ebay_status, overall_score, overall_state, overall_confidence, overall_delta_7d, overall_top_drag, overall_excluded_reason, ebay_score, ebay_state, ebay_confidence, ebay_delta_7d, ebay_top_drag, ebay_excluded_reason, site_score, site_state, site_confidence, site_delta_7d, site_top_drag, site_excluded_reason, amazon_score, amazon_state, amazon_confidence, amazon_delta_7d, amazon_top_drag, amazon_excluded_reason, is_virtual_bundle, coefficients_version, computed_at. (Note: `product_id` is present in addition to the README lock list.)
+- `v_brain_experiments_active` (20261220): id, sku, platform, lever, hypothesis, change_text, change_fingerprint, before_patch, after_patch, status, outcome, status_note, closed_reason, baseline_snapshot_id, after_snapshot_id, decision_id, act_log_id, started_at, window_days, window_ends_at, closed_at, stretch_days, stretch_reason, settlement_grace_until, metrics_before, metrics_after, harm, harm_reason, contamination_reason, revert_eligible, reverted_on_channel_at, is_test, relaunch_week, package, revive_step, skips, next_action, policy_flags, created_at, updated_at, days_in, days_left, is_due
+- `v_brain_revive_board` (20261221): sku, product_name, platform, ebay_status, ebay_do_not_list, revive_cycle_key, current_step, current_lever, current_status, current_outcome, next_action, tried_count, skipped_count, skips, package, relaunch_week, decision_id, started_at, window_ends_at, updated_at. Revive tab must hide any act control when `ebay_do_not_list` is true (none planned anyway).
+
+**Degrade map (runtime, if relation missing):** Scores → `Waits on plan 06`; Experiments → `Waits on plan 07`; Revive → `Waits on plan 08`; Usage → `Waits on plan 09`; Today/Decisions → `Waits on plan 05`; Acts → `Waits on plan 04` (brain_act_log). Zero rows → friendly empty, not waits.
+
+**`fetchOrderKpis` (js/admin/lineItemsOrders/api.js:794, not edited):**
+
+- Unfiltered / `platform` empty or `all`: counts/revenue from `rpc_order_kpis(p_q, p_status, p_date_from, p_date_to)`, but `profit_cents` is **re-summed client-side from the newest 500 summary rows** (`.limit(500)`). → Gate must warn when `orders_count > 500` (profit undercounts).
+- Platform path (`platform: 'ebay'`): reads summary rows `.limit(10000)` + exact head count. → warn when slice `orders_count > 10000`.
+- `dateFrom`/`dateTo` are `YYYY-MM-DD` strings; `applyDateRange` turns them into `gte order_date ${dateFrom}T00:00:00Z` / `lte ${dateTo}T23:59:59Z` (**UTC day bounds**, not ET). Gate passes ET `en-CA` keys per lock and should label the window "Orders-page dates" — do not fork the math.
+- Returns: orders_count, revenue_cents, profit_cents, unfulfilled_count, refunded_count, refunded_cents.
+
+**`settings_update` payload (brain-safe-act → `validateAndMergeSettingsPatch` in `_shared/brainGovernorCore.ts`):** body `{ mode: "settings_update", ...patch }`. Patch keys: `acts_enabled` (bool), `act_type_enabled` (object of `^[a-z0-9_]{1,64}$` → bool, shallow-merged over current), `daily_caps` (object; key `_global` or flag key → int 0..10000, `null` deletes the key; shallow-merged), `fail_streak_limit`, `usage_week_pct`. Passthrough: `mode`, `note` (≤500 chars), `is_test`. Any other key → `invalid_settings_payload`; unreadable row → `settings_unavailable`. Runs even when `acts_enabled` is false. Send changed keys only.
+
+**Current `BELL_THEME_PAGES` (js/shared/adminNav.js:101):** stock_sync → inventory.html; multi_buy, listing_health, ads, soft_profit, **revive**, velocity → ebay-listings.html; support → lineItemsOrders.html. No `health` / `experiment` entries yet — phase 2 retargets revive and adds health/experiment.
+
+
+## Phase 11 click-through (2026-12-07)
+
+- **brain.html check:** viewport `width=device-width, initial-scale=1.0`, `/manifest.json`, theme-color and icons match `reviews.html`. Tabs use `flex-wrap`, `<640px` sets buttons to 44px min-height and inputs/selects to 16px. No edit to brain.html or any tab file was needed.
+- **How:** Headless Microsoft Edge on DESKTOP-OBNQ0IS against a local static server. A throwaway harness (since deleted) mounted each of the eight tab modules in turn, without the admin guard and with the anon client, at 1280px and at a 390px frame.
+- **Tabs clicked:** Today, Decisions, Experiments, Scores, Revive, Acts, Gate, Usage. Every tab mounted and showed its plain error/empty card ("Could not load … permission denied …"). That is the graceful no-data path for a signed-out client. All three optional views exist live (Phase 1), so a `Waits on plan NN` degrade can't come up against live data. That branch stays in code via `isMissingRelation`.
+- **Phone width (390px):** no horizontal overflow on any tab. The tab bar wraps to 3 rows (3/4/1) and every tab button is 44px tall. **Desktop (1280px):** a single row of 38px tabs, no overflow.
+- **Signed-out:** `/pages/admin/brain.html#gate` redirects to Admin Login (with `next`).
+- **Not done:** live signed-in data rows were not exercised (no admin session in headless Edge). Nothing was saved, no Undo was clicked, nothing was pushed. Justin can eyeball signed-in rows on his phone after phase 13.

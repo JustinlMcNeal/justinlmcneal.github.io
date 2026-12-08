@@ -724,9 +724,12 @@
 
       btn.disabled = true; btn.textContent = "Sending..."; status.textContent = "";
       try {
+        // Hotfix 2026-12-07: send-push-notification now requires the signed-in admin session token.
+        const { data: sessionData } = await supabase.auth.getSession();
+        const accessToken = sessionData?.session?.access_token || "";
         const resp = await fetch(`${SUPABASE_URL}/functions/v1/send-push-notification`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${""}` },
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${accessToken}` },
           body: JSON.stringify({ title, body, url, target }),
         });
         const result = await resp.json();

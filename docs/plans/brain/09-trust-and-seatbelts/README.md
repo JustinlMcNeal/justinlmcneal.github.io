@@ -4,9 +4,9 @@
 
 **Done when:** `brain_settings` and `brain_check_morning_pulse_health` are live with RLS and `service_role`-only RPC grants; `brain-safe-act` has zero hard-coded `DAILY_CAP`, refuses acts when settings are unreadable/disabled/unconfigured, trips `acts_enabled = false` after `fail_streak_limit` consecutive real write failures, and exposes admin-only `settings_update` (failing closed if `brainLog.ts` cannot log); `brain-ebay-pulse` `mode:"heartbeat"` runs before sensors and raises one linked `health` / `action` bell item if the 7 AM ET `store` build missed or failed by 7:30 AM ET; heavy work pauses when `usage_week_pct` is `null` or `>= 70`; `SECURITY-AUDIT.md`, `RESTORE-DRILL.sql` + `brain-backup-restore-drill.mjs`, `DB-PASSWORD-ROTATION.md`, `EVIDENCE.md`, and `RUNBOOK.md` exist and all gated drills pass with zero drift.
 
-**Status:** Active
+**Status:** Done (2026-12-07)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Auto-run-gated:** on
 
@@ -188,3 +188,8 @@ Success response (HTTP 200):
 - Refusal responses: `{ ok: false, error: "invalid_settings_payload" | "settings_unavailable" | "decision_log_failed" | "settings_write_failed", reason, errors?, detail?, decision_id? }`.
 
 Offline check: `node scripts/brain/brain-governor-selftest.mjs` -> 97 passed, 0 failed (exit 0). Deno is not installed; the function was reviewed by diff only.
+
+
+## Phase 12: 8 AM ET heartbeat cron (live 2026-12-07)
+
+`brain-pulse-heartbeat-8am-et` (jobid 112) is scheduled and active: `0 12,13 * * *` UTC with the America/New_York hour = 8 guard, POSTing `{"mode":"heartbeat"}` to `brain-ebay-pulse` (timeout 60 s). The 7 AM job `brain-notifications-build-7am-et` (jobid 109) is untouched and active. Evidence: [EVIDENCE.md](EVIDENCE.md#phase-12---8-am-et-heartbeat-cron-2026-12-07-smojo-auto-run-gated).
