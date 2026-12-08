@@ -3,7 +3,7 @@
 **Every** PHASES row has a block. Chat slug: `Do KK brain/new-item-sourcing phase N`.
 One phase per job. Authoring: [`../../../plan-authoring.md`](../../../plan-authoring.md).
 
-Hard rules for every block: never call eBay, Amazon, TikTok, social, 1688, Alibaba, AliExpress, or Apify APIs, never apply migrations or deploy, never spend money, never commit or push to main, never print secrets. Phases 9, 10, and 11 are gated. Workers do not run them.
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Prove behavior with `node scripts/brain/19-new-item-sourcing-pN-selftest.mjs`.
 
 ---
 
@@ -19,8 +19,10 @@ Do: If 13 or 17 is not Done, write the blocker and stop. If both are Done, mark 
 Exit when: findings and the evaluation are in the README; phase 1 Done.
 Do not: call Apify or a supplier; add a function; edit parcelPlanMath.js.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
 ```
 
 ## Phase 2 - Research ban-risk policy
@@ -35,7 +37,7 @@ Do: Write docs/ops/brain-research-ban-risk.md. Allowed: official APIs, first-par
 Exit when: the file states those bans; phase 2 Done.
 Do not: run a scraper; call Apify.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 2 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -48,11 +50,13 @@ Read: README + PHASES phase 3; parcelPlanMath.js (cite it, do not import it).
 
 Do: Add supabase/functions/_shared/brainTrialMath.ts. Compute unit CNY + seller freight + inbound (fixedCny + perKgCny * chargedKg, chargedKg = rawGrams * volumeFactor, fallbacks 300, 55, 1.25) + US label + fees + ads. Return profit versus about $2 and a bundle-path note. Pure function.
 
-Exit when: deno check passes; the three fallbacks appear in the file; phase 3 Done.
+Exit when: `node scripts/brain/19-new-item-sourcing-p3-selftest.mjs` exits 0; the three fallbacks appear in the file; phase 3 Done.
 Do not: import the browser module; call a network.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 3 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 4 - Trial table migration file
@@ -67,7 +71,7 @@ Do: Write public.brain_trial_candidates with working_name, source (baestao, 1688
 Exit when: the file matches that RLS pattern; phase 4 Done.
 Do not: apply it.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 4 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -80,11 +84,13 @@ Read: README findings + PHASES phase 5; DO-NOT-LIST.md.
 
 Do: Add supabase/functions/_shared/brainTrialPolicy.ts. Refuse branded or IP unless the paste says the channel clearly allows it. Flag liquids and electronics and leave them proposed. A do-not-list name is site-only and cannot be shortlisted for eBay. Shortlist helper: at most 4 SKUs and about $50 total.
 
-Exit when: deno check passes; phase 5 Done.
+Exit when: `node scripts/brain/19-new-item-sourcing-p5-selftest.mjs` exits 0; phase 5 Done.
 Do not: auto-shortlist a flagged liquid or electronic.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 6 - Trial modes on Pulse
@@ -96,11 +102,13 @@ Read: README + PHASES phase 6; brain-ebay-pulse/index.ts; the math and policy mo
 
 Do: If brain-ebay-pulse has uncommitted edits from another plan, stop and say so. Add admin modes trial_preview, trial_save, and trial_reject. Preview returns math and flags only. Save inserts a candidate and a decision row with lever trial_sku. Reject sets status rejected and keeps the row. Fail closed when the kill switch cannot be read. No outbound HTTP.
 
-Exit when: deno check passes; phase 6 Done.
+Exit when: `node scripts/brain/19-new-item-sourcing-p6-selftest.mjs` exits 0; phase 6 Done.
 Do not: deploy; call 1688, Apify, or eBay.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 7 - Find supplier alts button
@@ -115,7 +123,7 @@ Do: Add js/admin/brainSourcing.js and one sourcing section on brain.html. Fields
 Exit when: node --check passes; brain.html contains the section; phase 7 Done.
 Do not: call a supplier; edit adminNav.js.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 7 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -128,16 +136,20 @@ Read: README + PHASES phase 8; brainTrialMath.ts; brainTrialPolicy.ts; plan 13 R
 
 Do: Add supabase/functions/_shared/brainTrialSlot.ts. From shortlisted rows, return at most 4 SKUs totaling at most about $50, with landed fields the parcel proposal can attach. Refuse an over-cap set. Do not write an order.
 
-Exit when: deno check passes; phase 8 Done.
+Exit when: `node scripts/brain/19-new-item-sourcing-p8-selftest.mjs` exits 0; phase 8 Done.
 Do not: edit parcelPlanMath.js; purchase anything.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 9 - Apply trial table (GATED)
 
 ```text
+Auto-run-gated: on — owner standing go 2026-12-07. Smojo runs this locally. SOLO.
+
 Do KK brain/new-item-sourcing phase 9. SOLO.
 Run by Auto with owner go. Workers do not run this phase.
 
@@ -147,11 +159,26 @@ Do: Apply brain_trial_candidates. Confirm RLS and that anon has no grant.
 
 Exit when: the table exists; phase 9 Done.
 Do not: save a candidate; deploy; print secrets.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 9 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 9 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 10 - Redeploy Pulse modes (GATED)
 
 ```text
+Auto-run-gated: on — owner standing go 2026-12-07. Smojo runs this locally. SOLO.
+
 Do KK brain/new-item-sourcing phase 10. SOLO.
 Run by Auto with owner go. Workers do not run this phase.
 
@@ -161,11 +188,26 @@ Do: Redeploy brain-ebay-pulse only. Confirm unauthenticated POST returns 401. Co
 
 Exit when: 401 is confirmed and the count is unchanged; phase 10 Done.
 Do not: create a brain-sourcing function; call a supplier.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 10 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 11 - Dry smoke one candidate (GATED)
 
 ```text
+Auto-run-gated: on — owner standing go 2026-12-07. Smojo runs this locally. SOLO.
+
 Do KK brain/new-item-sourcing phase 11. SOLO.
 Run by Auto with owner go. Workers do not run this phase.
 
@@ -175,6 +217,19 @@ Do: Paste one quote (real or fictional). Preview, save, then reject. Record the 
 
 Exit when: both ids are in the README; phase 11 Done.
 Do not: pay a supplier; scrape; enable Baestao MCP.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 11 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 12 - Sourcing runbook
@@ -189,7 +244,7 @@ Do: Write docs/ops/brain-trial-sourcing.md covering the button, math, hard nos, 
 Exit when: the file exists and the README links it; phase 12 Done.
 Do not: change runtime code.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -204,5 +259,10 @@ Do: Confirm phases 1-12 are Done. Set Status Done (date) on this README, the top
 
 Exit when: those four say Done; phase 13 Done.
 Do not: place a supplier order.
+Then stop.
+
+Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/19-new-item-sourcing -Phase 13 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
