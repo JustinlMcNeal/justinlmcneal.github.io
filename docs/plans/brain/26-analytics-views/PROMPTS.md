@@ -2,7 +2,7 @@
 
 **Every** PHASES row has a block. Chat slug: `Do KK brain/analytics-views phase N`.
 
-Hard rules for every block: never call eBay, Amazon, TikTok, or any other marketplace, never apply migrations or deploy, never run EXPLAIN against live, never spend money, never commit or push to main, never print secrets. Phases 11, 12, and 14 are gated: workers do not run them. Auto runs those with Justin's go.
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Prove behavior with `node scripts/brain/26-analytics-views-pN-selftest.mjs`.
 
 ---
 
@@ -18,8 +18,10 @@ Do: If plan 05 or 06 is not Done, or those files are missing, stop and leave thi
 Exit when: findings are in the README; indexes are Active; phase 1 is Done.
 Do not: edit sensors; apply SQL; call eBay; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
 ```
 
 ## Phase 2 - Baseline query file
@@ -34,7 +36,7 @@ Do: Write COST.md with the current SELECT shape for each of the seven sensors an
 Exit when: COST.md lists seven sensors and contains no live output; phase 2 is Done.
 Do not: run EXPLAIN on live; add an index; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 2 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -50,7 +52,7 @@ Do: One migration, next free prefix. Create v_brain_sku_velocity with security_i
 Exit when: the file exists and has no anon grant; phase 3 is Done.
 Do not: apply it; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 3 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -61,12 +63,12 @@ Do KK brain/analytics-views phase 4.
 
 Read: README; PHASES phase 4; plan 06 profit rule; v_ebay_order_profit.
 
-Do: One migration. Create v_brain_sku_profit_unit, security_invoker. Profit cents only when finance_status is complete and the order has one product_code. Multi-line orders set profit null and still count in units_30d_multiline. Same grants as phase 3. Do not prorate.
+Do: One migration. Create v_brain_sku_profit_unit, security_invoker. Profit cents only when finance_status is complete or estimated_no_ad_fee and COUNT(DISTINCT product_code) = 1. Drop line_items_raw.product_id IS NULL via the orders_raw session bridge. Multi-line orders set profit null and still count in units_30d_multiline. Same grants as phase 3. Do not prorate.
 
 Exit when: the file keeps multi-line profit null; phase 4 is Done.
 Do not: apply it; add a Stripe fee; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 4 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -82,7 +84,7 @@ Do: One migration. Create v_brain_listing_health, security_invoker. Active eBay 
 Exit when: the file excludes ebay_do_not_list; phase 5 is Done.
 Do not: apply it; call the eBay Analytics API; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -98,7 +100,7 @@ Do: One migration. Create v_brain_sku_cover, security_invoker. Sellable qty from
 Exit when: the file exists and the old planner function is not in the migration; phase 6 is Done.
 Do not: apply it; drop a plan 13 function; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -114,7 +116,7 @@ Do: One migration. Create v_brain_sku_ads, security_invoker. Columns: product co
 Exit when: the remainder row is explicit; phase 7 is Done.
 Do not: apply it; call ebay-manage-ads; change a rate; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 7 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -127,11 +129,13 @@ Read: README; PHASES phase 8; the five view files; brainPulseSensors.ts.
 
 Do: Add supabase/functions/_shared/brainAnalyticsCompare.ts. It runs the old sensor reads and the view reads and returns count diffs per sensor. No inserts. No marketplace client.
 
-Exit when: deno check passes for that file; phase 8 is Done.
+Exit when: `node scripts/brain/26-analytics-views-p8-selftest.mjs` exits 0 for that file; phase 8 is Done.
 Do not: deploy; edit brainPulseSensors.ts; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 9 - Sensor flag refactor
@@ -143,11 +147,13 @@ Read: README; PHASES phase 9; brainPulseSensors.ts; brainAnalyticsCompare.ts.
 
 Do: In brainPulseSensors.ts only, branch all seven sensors. Default is the old query. If brain_settings.act_type_enabled has analytics_views true, read the views. If settings cannot be read, keep the old queries. Do not edit brain-ebay-pulse. Leave the flag off in any seed you touch.
 
-Exit when: deno check passes; a search shows the default is off; phase 9 is Done.
+Exit when: `node scripts/brain/26-analytics-views-p9-selftest.mjs` exits 0; a search shows the default is off; phase 9 is Done.
 Do not: deploy; set the flag true; edit adminNav.js; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 9 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 10 - Compare mode
@@ -159,16 +165,20 @@ Read: README; PHASES phase 10; brain-ebay-pulse/index.ts; brainAnalyticsCompare.
 
 Do: Add mode analytics_compare, authorized like mode store. Return the helper diffs. Write one decision (lever analytics_compare, usage_class light). Insert no bell and no listing row.
 
-Exit when: deno check passes; phase 10 is Done.
+Exit when: `node scripts/brain/26-analytics-views-p10-selftest.mjs` exits 0; phase 10 is Done.
 Do not: deploy; flip the flag; call eBay; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 11 - Apply and deploy (GATED: owner go)
 
 ```text
+Auto-run-gated: on — owner standing go 2026-12-07. Smojo runs this locally. SOLO.
+
 Do KK brain/analytics-views phase 11. SOLO.
 
 Read: README; PHASES phase 11; the five view migrations; brain-ebay-pulse/index.ts.
@@ -178,11 +188,26 @@ Do: This phase is gated. Auto runs it with Justin's go. Workers do not run it. A
 Exit when: views are live; the function is deployed; the 401 is in the README; phase 11 is Done.
 Do not: run EXPLAIN; turn the flag on; call a marketplace.
 Stop.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 11 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 12 - Live EXPLAIN and compare (GATED: owner go)
 
 ```text
+Auto-run-gated: on — owner standing go 2026-12-07. Smojo runs this locally. SOLO.
+
 Do KK brain/analytics-views phase 12. SOLO.
 
 Read: COST.md; PHASES phase 12; EVIDENCE.md if it exists.
@@ -192,6 +217,19 @@ Do: This phase is gated. Auto runs it with Justin's go. Workers do not run it. R
 Exit when: EVIDENCE.md has seven timings and a zero diff; phase 12 is Done.
 Do not: add an index in this phase; scrape; spend.
 Stop.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 12 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 13 - Index file from evidence
@@ -206,13 +244,15 @@ Do: If EVIDENCE names a seq scan slower than the old query, add one migration wi
 Exit when: the file matches EVIDENCE; phase 13 is Done.
 Do not: apply it; index a column the evidence did not name; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 13 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
 ## Phase 14 - Apply indexes and flag (GATED: owner go)
 
 ```text
+Auto-run-gated: on — owner standing go 2026-12-07. Smojo runs this locally. SOLO.
+
 Do KK brain/analytics-views phase 14. SOLO.
 
 Read: EVIDENCE.md; the phase 13 migration; PHASES phase 14; brain_settings columns from plan 09.
@@ -222,6 +262,19 @@ Do: This phase is gated. Auto runs it with Justin's go. Workers do not run it. A
 Exit when: the flag is true only after a zero diff; indexes match the file; phase 14 is Done.
 Do not: flip the flag on a nonzero diff; call eBay.
 Stop.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 14 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 14 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 15 - Ops runbook
@@ -236,7 +289,7 @@ Do: Write RUNBOOK.md: the five views, how to read the analytics_views flag, what
 Exit when: RUNBOOK.md exists and is linked; phase 15 is Done.
 Do not: deploy; change the flag; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 15 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -252,4 +305,9 @@ Do: Confirm phases 1-15 are Done, including gated 11, 12, and 14. Set Status Don
 Exit when: those four statuses say Done (date); phase 16 is Done.
 Do not: mark Done with the flag still off after a zero diff; start another plan's code.
 Stop.
+
+Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/26-analytics-views -Phase 16 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
