@@ -2,7 +2,7 @@
 
 **Every** PHASES row has a block. Chat slug: `Do KK brain/cta-ab-rotation phase N`.
 
-Hard rules for every block: never call eBay, Amazon, TikTok, or social APIs; never apply migrations or deploy; never spend money; never commit or push to main; never print secrets; never create a promotion; never edit labelPrint.js or the packing image. Phases 10, 11, and 12 are gated. Workers do not run them.
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Prove behavior with `node scripts/brain/34-cta-ab-rotation-pN-selftest.mjs`.
 
 ## Phase 1 - Promote + findings (solo)
 
@@ -16,8 +16,10 @@ Do: If plan 17 or plan 07 is not Done, stop and leave this plan Not started. Rec
 Exit when: findings are in the README; indexes are Active; phase 1 is Done.
 Do not: edit labelPrint.js; create a promotion; call an API.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
 ```
 
 ## Phase 2 - Attribution contract
@@ -32,7 +34,7 @@ Do: Write ATTRIBUTION.md. Scans are counts by label_type and week. Purchases are
 Exit when: ATTRIBUTION.md exists and forbids a fake join; phase 2 is Done.
 Do not: invent a foreign key; change print files.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 2 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -48,7 +50,7 @@ Do: Add one migration creating v_brain_cta_weekly. Count prints, links, and scan
 Exit when: the view file exists and the check constraint is untouched; phase 3 is Done.
 Do not: apply it; alter label_type.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 3 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -64,7 +66,7 @@ Do: Add one migration creating v_brain_cta_purchases. Count orders by coupon_cod
 Exit when: the view file exists with that comment; phase 4 is Done.
 Do not: apply it; join scans to orders by guessing; write orders.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 4 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -80,7 +82,7 @@ Do: Add one migration creating brain_cta_tests. One open row where status is pro
 Exit when: the file exists with the partial unique index; phase 5 is Done.
 Do not: apply it; insert into brain_experiments; invent a product SKU.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -91,13 +93,15 @@ Do KK brain/cta-ab-rotation phase 6.
 
 Read: README decisions + ATTRIBUTION.md + PHASES phase 6.
 
-Do: Add supabase/functions/_shared/brainCtaProposal.ts. Pure functions. Refuse a second lever while one test is open. Refuse a payload that names labelPrint.js or a promotion insert. Default lever offer, control direct15, window 28. deno check, and a deno test that the second lever is refused.
+Do: Add supabase/functions/_shared/brainCtaProposal.ts. Pure functions. Refuse a second lever while one test is open. Refuse a payload that names labelPrint.js or a promotion insert. Default lever offer, control direct15, window 28. node self-test, and a node self-test that the second lever is refused.
 
-Exit when: deno check and the refusal test pass; phase 6 is Done.
+Exit when: node self-test and the refusal test pass; phase 6 is Done.
 Do not: import the browser print file; call a network; edit the pulse index.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Proof: `node scripts/brain/34-cta-ab-rotation-p6-selftest.mjs` exits 0. Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno; a source-scan self-test is enough for that file.
 ```
 
 ## Phase 7 - Propose and close modes
@@ -107,13 +111,15 @@ Do KK brain/cta-ab-rotation phase 7. SOLO.
 
 Read: README + ATTRIBUTION.md + PHASES phase 7; brain-ebay-pulse/index.ts; _shared/brainLog.ts; _shared/brainCtaProposal.ts.
 
-Do: Add mode cta_propose and mode cta_close. Admin JWT. Propose writes one decision, lever cta_offer, sku shop, platform site, usage_class light. Close sets keep, revert, or inconclusive from the views and does not change print files. deno check.
+Do: Add mode cta_propose and mode cta_close. Admin JWT. Propose writes one decision, lever cta_offer, sku shop, platform site, usage_class light. Close sets keep, revert, or inconclusive from the views and does not change print files. node self-test.
 
-Exit when: deno check passes and the README says revert is a note for the next hand print; phase 7 is Done.
+Exit when: `node scripts/brain/34-cta-ab-rotation-p7-selftest.mjs` exits 0 and the README says revert is a note for the next hand print; phase 7 is Done.
 Do not: deploy; create a promotion; edit labelPrint.js; send SMS.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 7 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 8 - Phone results screen
@@ -128,7 +134,7 @@ Do: Add js/admin/brain/cta.js only. Show weekly prints, scans, and coupon counts
 Exit when: node --check passes; phase 8 is Done.
 Do not: edit brain.html; push; print a label; write promotions.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -144,7 +150,7 @@ Do: If brain.html is missing, mark this phase Blocked on plan 10 and stop. Other
 Exit when: the tag and button exist; phase 9 is Done.
 Do not: edit labelPrint.js or other tab modules; push.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 9 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -161,6 +167,9 @@ Do: Apply the three migrations. Deploy brain-ebay-pulse. Confirm the function co
 Exit when: the views and table are live and the function is deployed; phase 10 is Done.
 Do not: create a promotion; change a print asset; call eBay.
 Stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 11 - Live count evidence
@@ -176,6 +185,9 @@ Do: Read-only query of both views for the last 30 days. Write the counts to EVID
 Exit when: EVIDENCE.md has the counts and the direct15 line; phase 11 is Done.
 Do not: print a label; insert a promotion; send a message.
 Stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 12 - Preview does not print
@@ -191,6 +203,9 @@ Do: Call cta_propose once. Confirm one brain_cta_tests row and one decision row.
 Exit when: evidence shows one proposed test and unchanged print files; phase 12 is Done.
 Do not: mark the test active; change insert art; start a second lever.
 Stop.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 13 - Runbook
@@ -205,7 +220,7 @@ Do: Write RUNBOOK.md. How Justin swaps an insert or a QR card by hand, how he ma
 Exit when: the runbook says the Brain does not print; phase 13 is Done.
 Do not: edit print files; deploy.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 13 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -221,4 +236,9 @@ Do: Confirm phases 1-13 are Done, including gated 10, 11, and 12. Set Status Don
 Exit when: those four statuses say Done (date); phase 14 is Done.
 Do not: mark Done if print files changed; start another plan's code.
 Stop.
+
+Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/34-cta-ab-rotation -Phase 14 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
