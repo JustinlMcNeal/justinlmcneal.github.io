@@ -2,7 +2,7 @@
 
 **Every** PHASES row has a block. Chat slug: `Do KK brain/policy-guard phase N`.
 
-Hard rules for every block: never call eBay, Amazon, TikTok, or social APIs, never apply migrations or deploy, never spend money, never commit or push to main, never print secrets or tokens. Phases 11, 12, and 13 are gated: workers do not run them. Auto runs those with Justin's go.
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Prove behavior with `node scripts/brain/27-policy-guard-pN-selftest.mjs`.
 
 ---
 
@@ -18,8 +18,10 @@ Do: If plan 05 or 09 is not Done, stop and leave this plan Not started. Otherwis
 Exit when: findings are in the README; indexes are Active; phase 1 is Done.
 Do not: call eBay; add a function; edit the fail-open helper; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
 ```
 
 ## Phase 2 - Guard decision memo
@@ -34,7 +36,7 @@ Do: Write DECISION.md. State block vs warn, no blanket freeze, fail closed on lo
 Exit when: DECISION.md matches the README; phase 2 is Done.
 Do not: hard-code patterns in TypeScript; deploy; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 2 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -50,7 +52,7 @@ Do: One migration, next free prefix. Create public.brain_policy_rules (id, chann
 Exit when: the file matches that RLS shape and has no brand-name seed; phase 3 is Done.
 Do not: apply it; grant INSERT to authenticated; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 3 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -66,7 +68,7 @@ Do: One migration that inserts into brain_policy_rules: liquids block on ebay an
 Exit when: those kinds are in the file and the amazon/tiktok rows are disabled; phase 4 is Done.
 Do not: apply it; call Amazon or TikTok; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 4 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -79,11 +81,13 @@ Read: README; DECISION.md; PHASES phase 5; ebayDoNotList.ts; siteBackorderGuard.
 
 Do: Add supabase/functions/_shared/brainPolicy.ts. Load enabled rules. Check ebay_do_not_list with your own query and refuse the write if that query errors. Do not trust the fail-open helper. If siteBackorderGuard exports a function, call it. If not, read site_only_backorder. If that column is missing, refuse marketplace create and allow a site-only note. A table read error refuses. Zero rows still runs the column checks. Return blocks and warns with rule id and a propose string. Do not set a global freeze flag.
 
-Exit when: deno check passes; phase 5 is Done.
+Exit when: `node scripts/brain/27-policy-guard-p5-selftest.mjs` exits 0; phase 5 is Done.
 Do not: edit ebayDoNotList.ts; call eBay; edit brain-safe-act; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 6 - Safe-act wiring and paste mode
@@ -95,11 +99,13 @@ Read: README; PHASES phase 6; brain-safe-act/index.ts; brainPolicy.ts; brainLog.
 
 Do: Call the guard before every preview and confirm in brain-safe-act. A block refuses that SKU only. A warn writes policy_flags on the decision and one brain_notifications row theme policy_warning, severity action. Add admin mode policy_paste: decision status proposed, lever policy_warning, plus one bell. Do not assign acts_enabled. Paste still works when the kill switch is off.
 
-Exit when: deno check passes; a search of the new paths shows no write to acts_enabled; phase 6 is Done.
+Exit when: `node scripts/brain/27-policy-guard-p6-selftest.mjs` exits 0; a search of the new paths shows no write to acts_enabled; phase 6 is Done.
 Do not: deploy; call eBay; edit brain-ebay-pulse; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 7 - Pulse insert filter
@@ -111,11 +117,13 @@ Read: README; PHASES phase 7; brain-ebay-pulse/index.ts; brainPolicy.ts.
 
 Do: Before mode store inserts, run the guard on items that carry a SKU. Drop blocked SKUs. Keep one policy_warning bell for warnings. Do not edit brainPulseSensors.ts.
 
-Exit when: deno check passes; brainPulseSensors.ts is unchanged; phase 7 is Done.
+Exit when: `node scripts/brain/27-policy-guard-p7-selftest.mjs` exits 0; brainPulseSensors.ts is unchanged; phase 7 is Done.
 Do not: deploy; edit brain-safe-act; call eBay; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 7 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 8 - Phone paste form
@@ -130,7 +138,7 @@ Do: Add js/admin/brain/policyPaste.js. One column, 16px text, one submit button,
 Exit when: node --check passes; the form has no eBay URL; phase 8 is Done.
 Do not: edit adminNav.js; push to main; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -146,7 +154,7 @@ Do: Write INGEST.md. Quote GET /sell/compliance/v1/listing_violation_summary and
 Exit when: INGEST.md names the helper or the refusal; phase 9 is Done.
 Do not: call the API; add a function; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 9 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -159,16 +167,20 @@ Read: INGEST.md; PHASES phase 10; brain-ebay-pulse/index.ts.
 
 Do: Add mode policy_ingest. If INGEST.md says there is no helper, return ingest_not_configured and write nothing. If a helper exists, call only listing_violation_summary, then write one decision and one policy_warning bell. Do not call any other eBay path. Do not invoke the mode in this chat.
 
-Exit when: deno check passes; phase 10 is Done.
+Exit when: `node scripts/brain/27-policy-guard-p10-selftest.mjs` exits 0; phase 10 is Done.
 Do not: invoke the mode; deploy; add ebay-compliance-check; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 11 - Apply and deploy (GATED: owner go)
 
 ```text
+Auto-run-gated: on — owner standing go 2026-12-07. Smojo runs this locally. SOLO.
+
 Do KK brain/policy-guard phase 11. SOLO.
 
 Read: README; PHASES phase 11; the two migrations; brain-safe-act/index.ts; brain-ebay-pulse/index.ts.
@@ -178,11 +190,26 @@ Do: This phase is gated. Auto runs it with Justin's go. Workers do not run it. A
 Exit when: the table is live; both functions are deployed; 401s are in the README; phase 11 is Done.
 Do not: call eBay; flip the kill switch; add a function.
 Stop.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 11 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 12 - Paste smoke (GATED: owner go)
 
 ```text
+Auto-run-gated: on — owner standing go 2026-12-07. Smojo runs this locally. SOLO.
+
 Do KK brain/policy-guard phase 12. SOLO.
 
 Read: PHASES phase 12; policyPaste.js; RUNBOOK if present.
@@ -192,11 +219,26 @@ Do: This phase is gated. Auto runs it with Justin's go. Workers do not run it. S
 Exit when: EVIDENCE.md shows one bell and an unchanged kill switch; phase 12 is Done.
 Do not: call eBay; disable other act types; print a buyer name.
 Stop.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 12 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 13 - Official read smoke (GATED: owner go)
 
 ```text
+Auto-run-gated: on — owner standing go 2026-12-07. Smojo runs this locally. SOLO.
+
 Do KK brain/policy-guard phase 13. SOLO.
 
 Read: INGEST.md; PHASES phase 13.
@@ -206,6 +248,19 @@ Do: This phase is gated. Auto runs it with Justin's go. Workers do not run it. C
 Exit when: EVIDENCE.md has the refusal or the counts; phase 13 is Done.
 Do not: add a function; scrape; schedule a job.
 Stop.
+
+Local CLI, exact commands:
+- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
+- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
+- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
+- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
+- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
+- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
+- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+
+On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 13 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 13 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
 
 ## Phase 14 - Fail-closed fixture
@@ -215,13 +270,15 @@ Do KK brain/policy-guard phase 14.
 
 Read: brainPolicy.ts; PHASES phase 14.
 
-Do: Add a deno test beside the helper. A lookup error refuses. A block result does not mention flipping acts_enabled. A warn result includes a propose string. No network.
+Do: Add a node self-test beside the helper. A lookup error refuses. A block result does not mention flipping acts_enabled. A warn result includes a propose string. No network.
 
-Exit when: deno test passes for that file; phase 14 is Done.
+Exit when: `node scripts/brain/27-policy-guard-p14-selftest.mjs` exits 0 for that file; phase 14 is Done.
 Do not: deploy; hit live eBay; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 14 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
+
+Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not import an edge file that uses Deno.
 ```
 
 ## Phase 15 - Ops runbook
@@ -236,7 +293,7 @@ Do: Write RUNBOOK.md: how to paste a warning on a phone, what block vs warn mean
 Exit when: RUNBOOK.md exists and is linked; phase 15 is Done.
 Do not: deploy; disable every rule; do another phase.
 
-Chain: once the PHASES row is Done, run `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 15 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 ```
 
@@ -252,4 +309,9 @@ Do: Confirm phases 1-15 are Done, including gated 11, 12, and 13. Set Status Don
 Exit when: those four statuses say Done (date); phase 16 is Done.
 Do not: mark Done with a gated phase open; start plan 28's code in this chat.
 Stop.
+
+Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
+
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/27-policy-guard -Phase 16 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Then stop.
 ```
