@@ -160,6 +160,25 @@ export async function subscribeToPush() {
   }
 }
 
+// push_subscriptions lockdown 2026-12-08: anon can no longer UPDATE/DELETE push_subscriptions directly.
+// Customer opt-in, refresh and unsubscribe go through send-push-notification modes that run as the service role,
+// are keyed by this browser's own endpoint, and never touch is_admin.
+const PUSH_FN_URL = `${SUPABASE_URL}/functions/v1/send-push-notification`;
+
+async function callPushSubscriptionMode(body) {
+  const resp = await fetch(PUSH_FN_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'apikey': SUPABASE_ANON_KEY,
+      'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
+    },
+    body: JSON.stringify(body)
+  });
+  if (!resp.ok) console.error('[PWA] push subscription ' + body.mode + ' failed:', resp.status);
+  return resp.ok;
+}
+
 export async function unsubscribeFromPush() {
   const reg = swRegistration || await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();
@@ -168,15 +187,9 @@ export async function unsubscribeFromPush() {
   const endpoint = sub.endpoint;
   await sub.unsubscribe();
 
-  // Remove from Supabase
+  // Deactivate in Supabase (row kept; is_admin untouched)
   try {
-    await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}`, {
-      method: 'DELETE',
-      headers: {
-        'apikey': SUPABASE_ANON_KEY,
-        'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
-      }
-    });
+    await callPushSubscriptionMode({ mode: 'unsubscribe', endpoint });
   } catch {}
 
   console.log('[PWA] Unsubscribed from push');
@@ -185,48 +198,17 @@ export async function unsubscribeFromPush() {
 async function saveSubscription(sub) {
   const subJSON = sub.toJSON();
   try {
-    const resp = await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'apikey': SUPABASE_ANON_KEY,
-        'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
-        'Prefer': 'return=minimal'
-      },
-      body: JSON.stringify({
+    const ok = await callPushSubscriptionMode({
+      mode: 'upsert_subscription',
+      subscription: {
         endpoint: subJSON.endpoint,
-        keys_p256dh: subJSON.keys?.p256dh || null,
-        keys_auth: subJSON.keys?.auth || null,
-        user_agent: navigator.userAgent,
-        subscribed_at: new Date().toISOString(),
-        is_active: true
-      })
-    });
-    if (!resp.ok) {
-      // Endpoint may already exist (unique constraint) — try updating instead
-      if (resp.status === 409) {
-        await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(subJSON.endpoint)}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': SUPABASE_ANON_KEY,
-            'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
-            'Prefer': 'return=minimal'
-          },
-          body: JSON.stringify({
-            keys_p256dh: subJSON.keys?.p256dh || null,
-            keys_auth: subJSON.keys?.auth || null,
-            user_agent: navigator.userAgent,
-            is_active: true
-          })
-        });
-        console.log('[PWA] Subscription updated in DB');
-      } else {
-        console.error('[PWA] Subscription save failed:', resp.status);
+        keys: {
+          p256dh: subJSON.keys?.p256dh || null,
+          auth: subJSON.keys?.auth || null
+        }
       }
-    } else {
-      console.log('[PWA] Subscription saved to DB');
-    }
+    });
+    if (ok) console.log('[PWA] Subscription saved to DB');
   } catch (err) {
     console.error('[PWA] Failed to save subscription:', err);
   }

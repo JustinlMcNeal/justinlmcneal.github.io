@@ -136,6 +136,96 @@ function collectThemes(body: Record<string, unknown>): string[] | null {
 }
 
 
+/**
+ * Public customer push-subscription writes (push_subscriptions lockdown 2026-12-08).
+ * anon/authenticated lost UPDATE/DELETE on push_subscriptions, so pwa.js calls these modes instead.
+ * Keyed by the browser's own push endpoint (an unguessable URL only that browser holds). Never writes is_admin:
+ * a new row gets is_admin=false, an existing row keeps whatever is_admin it has. Never sends a push.
+ */
+async function handlePublicSubscriptionMode(req: Request, body: Record<string, unknown>): Promise<Response> {
+  const sub = body.subscription && typeof body.subscription === "object"
+    ? body.subscription as Record<string, unknown>
+    : body;
+  const endpoint = typeof sub.endpoint === "string" ? sub.endpoint.trim() : "";
+  if (!/^https:\/\//i.test(endpoint) || endpoint.length < 20 || endpoint.length > 2048) {
+    return json({ error: "invalid endpoint" }, 400);
+  }
+  const supabase = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+  );
+
+  if (body.mode === "unsubscribe") {
+    const { error } = await supabase
+      .from("push_subscriptions")
+      .update({ is_active: false })
+      .eq("endpoint", endpoint);
+    if (error) {
+      console.error("[send-push] unsubscribe failed:", error.message);
+      return json({ error: "unsubscribe_failed" }, 500);
+    }
+    return json({ success: true, mode: "unsubscribe" });
+  }
+
+  const rawKeys = (sub.keys && typeof sub.keys === "object" ? sub.keys : sub) as Record<string, unknown>;
+  const p256dh = String(rawKeys.p256dh ?? rawKeys.keys_p256dh ?? "").trim();
+  const authKey = String(rawKeys.auth ?? rawKeys.keys_auth ?? "").trim();
+  const keyRe = /^[A-Za-z0-9_\-+/=]+$/;
+  if (p256dh.length < 20 || p256dh.length > 200 || !keyRe.test(p256dh) ||
+      authKey.length < 8 || authKey.length > 100 || !keyRe.test(authKey)) {
+    return json({ error: "invalid subscription keys" }, 400);
+  }
+  const userAgent = (req.headers.get("user-agent") || "").slice(0, 300) || null;
+  const now = new Date().toISOString();
+
+  const { data: existing, error: findErr } = await supabase
+    .from("push_subscriptions")
+    .select("id")
+    .eq("endpoint", endpoint)
+    .maybeSingle();
+  if (findErr) {
+    console.error("[send-push] upsert_subscription lookup failed:", findErr.message);
+    return json({ error: "subscription_save_failed" }, 500);
+  }
+
+  if (existing) {
+    const { error } = await supabase
+      .from("push_subscriptions")
+      .update({ keys_p256dh: p256dh, keys_auth: authKey, user_agent: userAgent, is_active: true, subscribed_at: now })
+      .eq("id", existing.id);
+    if (error) {
+      console.error("[send-push] upsert_subscription refresh failed:", error.message);
+      return json({ error: "subscription_save_failed" }, 500);
+    }
+    return json({ success: true, mode: "upsert_subscription", created: false });
+  }
+
+  const { error: insErr } = await supabase
+    .from("push_subscriptions")
+    .insert({
+      endpoint,
+      keys_p256dh: p256dh,
+      keys_auth: authKey,
+      user_agent: userAgent,
+      is_active: true,
+      is_admin: false,
+      subscribed_at: now,
+    });
+  if (insErr) {
+    // Lost a race with a concurrent insert of the same endpoint: refresh it instead (still never touches is_admin).
+    if (insErr.code === "23505") {
+      const { error } = await supabase
+        .from("push_subscriptions")
+        .update({ keys_p256dh: p256dh, keys_auth: authKey, user_agent: userAgent, is_active: true, subscribed_at: now })
+        .eq("endpoint", endpoint);
+      if (!error) return json({ success: true, mode: "upsert_subscription", created: false });
+    }
+    console.error("[send-push] upsert_subscription insert failed:", insErr.message);
+    return json({ error: "subscription_save_failed" }, 500);
+  }
+  return json({ success: true, mode: "upsert_subscription", created: true });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, {
@@ -152,10 +242,6 @@ Deno.serve(async (req) => {
     return json({ error: "POST required" }, 405);
   }
 
-  // Accepted callers (see authorizeCaller): service_role bearer, cron secret, admin JWT. Everyone else got 401/403 above.
-  const auth = await authorizeCaller(req);
-  if (auth.denied) return auth.denied;
-
   let body: any;
   try {
     body = await req.json();
@@ -165,6 +251,19 @@ Deno.serve(async (req) => {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return json({ error: "JSON object body required" }, 400);
   }
+
+  // push_subscriptions lockdown 2026-12-08: public customer subscription modes (pwa.js opt-in / refresh / unsubscribe).
+  // No caller auth beyond the public anon key, because customers are not signed in. They run as the service role
+  // inside this function, only ever touch the caller's own endpoint, never write is_admin, and never send a push.
+  //   { mode:"upsert_subscription", subscription:{ endpoint, keys:{ p256dh, auth } } } -> insert, or refresh keys + is_active=true
+  //   { mode:"unsubscribe", endpoint }                                                 -> is_active=false (row kept)
+  if (body.mode === "upsert_subscription" || body.mode === "unsubscribe") {
+    return await handlePublicSubscriptionMode(req, body);
+  }
+
+  // Accepted callers (see authorizeCaller): service_role bearer, cron secret, admin JWT. Everyone else got 401/403 above.
+  const auth = await authorizeCaller(req);
+  if (auth.denied) return auth.denied;
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
