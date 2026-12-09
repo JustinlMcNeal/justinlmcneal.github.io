@@ -97,6 +97,9 @@ function wireLogout() {
 // brain-safe-act edge function (preview first, then confirm). "Recent acts" reads the last
 // five brain_act_log rows (admin RLS) and offers Undo. The browser never calls eBay itself;
 // every check and refusal lives in brain-safe-act. Fails quietly if the table/function is missing.
+// Listing acts (brain/14-listing-acts phase 9): listing_draft text items show before/after, then
+// Confirm change (listing_preview, then listing_confirm), then Undo (listing_undo) once applied.
+// Image-gap items are proposals only: no Apply. The browser never calls eBay itself.
 
 const BELL_THEME_PAGES = {
   stock_sync: '/pages/admin/inventory.html',
@@ -110,7 +113,24 @@ const BELL_THEME_PAGES = {
   velocity: '/pages/admin/ebay-listings.html',
   support: '/pages/admin/brain.html#support',
   restock: '/pages/admin/parcelImports.html#parcelPlanner',
+  listing_draft: '/pages/admin/ebay-listings.html',
 };
+
+const LISTING_THEME = 'listing_draft';
+const LISTING_ACT_TYPE = 'ebay_listing_text';
+
+/** Long descriptions are clipped for the bell only; the full text is what gets sent. */
+function clipBellText(s, max = 600) {
+  const t = String(s ?? '');
+  return t.length > max ? t.slice(0, max) + '\u2026' : t;
+}
+
+/** Bell payload kind for a listing_draft row: 'text' or 'image_gap' (unknown counts as proposal only). */
+function listingKind(row) {
+  const p = row?.payload && typeof row.payload === 'object' ? row.payload : {};
+  if (p.kind === 'text' && p.propose_only !== true && p.apply !== false) return 'text';
+  return 'image_gap';
+}
 
 /** Today's date (YYYY-MM-DD) in America/New_York, matching created_for_date. */
 function easternDateKey(d = new Date()) {
@@ -153,6 +173,8 @@ const SAFE_ACT_ERRORS = {
   internal_error: 'Unexpected error. Check Recent acts before trying again.',
   unauthorized: 'Sign in as an admin first.',
   forbidden: 'Admins only.',
+  not_listing_draft: 'Only listing drafts can be changed from here.',
+  listing_draft_incomplete: 'This draft is missing its product or new text.',
 };
 
 function safeActMessage(res) {
@@ -237,7 +259,58 @@ async function wireBell() {
   recentBox.className = 'hidden border-t border-black/20 px-3 py-2';
   (empty || list).after(recentBox);
 
+  const renderListingAct = (r) => {
+    const p = r.payload && typeof r.payload === 'object' ? r.payload : {};
+    const st = actState.get(r.id);
+    let body = '';
+    if (listingKind(r) !== 'text') {
+      const gaps = Array.isArray(p.gaps) ? p.gaps : [];
+      const notes = Array.isArray(p.notes) ? p.notes : (typeof p.notes === 'string' ? [p.notes] : []);
+      const gapLines = gaps.map((g) => (g && typeof g === 'object')
+        ? String(g.code || 'gap') + (g.sku ? ' (' + g.sku + ')' : '')
+        : String(g));
+      body += gapLines.length
+        ? '<ul class="mt-1 text-[11px] text-black/80">' + gapLines.map((t) => '<li>' + escapeBellText(t) + '</li>').join('') + '</ul>'
+        : '';
+      body += notes.length
+        ? '<p class="mt-1 text-[11px] text-black/60 break-words">' + notes.map((t) => escapeBellText(t)).join(' ') + '</p>'
+        : '';
+      body += '<p class="mt-1 text-[10px] text-black/50">Proposal only. No Apply.</p>';
+      return { body, btn: '' };
+    }
+    const field = st?.preview?.field || p.field || p.lever || 'text';
+    const before = st?.done?.before_text ?? st?.preview?.before_text ?? p.before_text ?? null;
+    const after = st?.done?.after_text ?? st?.preview?.after_text ?? p.after_text ?? '';
+    const busy = st?.phase === 'loading';
+    body += '<div class="mt-1 text-[11px] border border-black/10 rounded">'
+      + '<p class="px-2 pt-1 text-[10px] font-bold uppercase tracking-wide text-black/50">eBay ' + escapeBellText(field) + '</p>'
+      + '<p class="px-2 text-red-700 break-words whitespace-pre-wrap"><span class="font-semibold">Before:</span> '
+      + (before === null || before === undefined
+        ? '<span class="italic text-black/50">' + escapeBellText(st?.preview?.before_note || 'Live eBay text, read when you confirm.') + '</span>'
+        : escapeBellText(clipBellText(before)))
+      + '</p>'
+      + '<p class="px-2 pb-1 text-green-700 break-words whitespace-pre-wrap"><span class="font-semibold">After:</span> ' + escapeBellText(clipBellText(after)) + '</p>'
+      + '</div>';
+    if (st?.phase === 'preview' && st.preview?.cap) {
+      body += '<p class="text-[10px] text-black/50">One field only. ' + escapeBellText(st.preview.cap.remaining) + ' of ' + escapeBellText(st.preview.cap.limit) + ' changes left today.</p>';
+    }
+    if (st?.msg) {
+      const color = st.phase === 'done' || st.phase === 'undone' ? 'text-green-700' : st.phase === 'error' ? 'text-red-700' : 'text-black/60';
+      body += '<p class="mt-1 text-[11px] ' + color + ' break-words">' + escapeBellText(st.msg) + '</p>';
+    }
+    let btn = '';
+    if (st?.phase === 'preview' && st.preview?.notification_id) {
+      btn = '<button type="button" data-bell-confirm class="text-[11px] font-bold px-2 py-0.5 bg-red-600 text-white rounded hover:bg-red-700">Confirm change</button>';
+    } else if (st?.phase === 'done' && st.done?.act_log_id) {
+      btn = '<button type="button" data-bell-listing-undo class="text-[11px] px-2 py-0.5 border border-black/30 rounded hover:border-black">Undo</button>';
+    } else if (st?.phase !== 'done' && st?.phase !== 'undone') {
+      btn = '<button type="button" data-bell-preview class="text-[11px] font-bold px-2 py-0.5 border border-black rounded hover:bg-black hover:text-white"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking\u2026' : 'Review change') + '</button>';
+    }
+    return { body, btn };
+  };
+
   const renderSafeAct = (r) => {
+    if (r.theme === LISTING_THEME) return renderListingAct(r);
     if (r.theme !== 'stock_sync') return null;
     const st = actState.get(r.id);
     const busy = st?.phase === 'loading';
@@ -272,7 +345,9 @@ async function wireBell() {
     recentBox.classList.remove('hidden');
     const items = recentActs.map((a) => {
       const canUndo = a.status === 'applied' && a.act_type !== 'undo' && !a.undo_of;
-      const qty = (a.before_qty ?? '?') + ' \u2192 ' + (a.after_qty ?? '?');
+      const qty = a.act_type === LISTING_ACT_TYPE
+        ? 'eBay text change'
+        : (a.before_qty ?? '?') + ' \u2192 ' + (a.after_qty ?? '?');
       return '<li class="py-1 flex items-start gap-2" data-act-id="' + escapeBellText(a.id) + '">'
         + '<div class="min-w-0 flex-1 text-[11px]">'
         + '<span class="font-semibold">' + escapeBellText(a.sku || '?') + '</span> '
@@ -390,6 +465,63 @@ async function wireBell() {
     loadRecentActs();
   };
 
+  const runListingPreview = async (row) => {
+    const p = row.payload && typeof row.payload === 'object' ? row.payload : {};
+    if (listingKind(row) !== 'text') return;
+    if (!p.product_id || !p.lever || typeof p.after_text !== 'string' || !p.after_text) {
+      actState.set(row.id, { phase: 'error', msg: safeActMessage({ error: 'listing_draft_incomplete' }) });
+      render();
+      return;
+    }
+    actState.set(row.id, { phase: 'loading' });
+    render();
+    const body = { mode: 'listing_preview', product_id: p.product_id, lever: p.lever, after_text: p.after_text };
+    if (p.is_test === true) body.is_test = true;
+    const res = await callSafeAct(body);
+    if (res && res.ok && res.mode === 'listing_preview' && res.kind === 'text' && res.notification_id) {
+      actState.set(row.id, { phase: 'preview', preview: res });
+    } else {
+      actState.set(row.id, { phase: 'error', msg: safeActMessage(res) });
+    }
+    render();
+  };
+
+  const runListingConfirm = async (row) => {
+    const prev = actState.get(row.id);
+    const notificationId = prev?.preview?.notification_id || row.id;
+    actState.set(row.id, { phase: 'loading', preview: prev?.preview, msg: 'Changing the eBay text\u2026' });
+    render();
+    const res = await callSafeAct({ mode: 'listing_confirm', notification_id: notificationId });
+    if (res && res.ok && res.mode === 'listing_confirm') {
+      actState.set(row.id, {
+        phase: 'done',
+        preview: prev?.preview,
+        done: res,
+        msg: 'Done. eBay ' + (res.field || 'text') + ' changed on ' + (res.sku || row.sku || '?') + '.',
+      });
+    } else {
+      actState.set(row.id, { phase: 'error', preview: prev?.preview, msg: safeActMessage(res) });
+    }
+    render();
+    loadRecentActs();
+  };
+
+  const runListingUndo = async (row) => {
+    const prev = actState.get(row.id);
+    const actLogId = prev?.done?.act_log_id;
+    if (!actLogId) return;
+    actState.set(row.id, { ...prev, phase: 'loading', msg: 'Putting the old text back\u2026' });
+    render();
+    const res = await callSafeAct({ mode: 'listing_undo', act_log_id: actLogId });
+    if (res && res.ok && res.mode === 'listing_undo') {
+      actState.set(row.id, { ...prev, phase: 'undone', msg: 'Undone. Old eBay ' + (res.field || 'text') + ' is back.' });
+    } else {
+      actState.set(row.id, { ...prev, phase: 'done', msg: 'Undo refused: ' + safeActMessage(res) });
+    }
+    render();
+    loadRecentActs();
+  };
+
   buttons.forEach((b) => b.addEventListener('click', (e) => {
     e.stopPropagation();
     setOpen(panel.classList.contains('hidden'));
@@ -400,12 +532,20 @@ async function wireBell() {
   });
 
   list.addEventListener('click', async (e) => {
-    const btn = e.target.closest('[data-bell-act], [data-bell-dismiss], [data-bell-preview], [data-bell-confirm]');
+    const btn = e.target.closest('[data-bell-act], [data-bell-dismiss], [data-bell-preview], [data-bell-confirm], [data-bell-listing-undo]');
     if (!btn) return;
     e.stopPropagation();
     const li = btn.closest('[data-bell-id]');
     const row = rows.find((r) => String(r.id) === li?.dataset.bellId);
     if (!row) return;
+    if (row.theme === LISTING_THEME && (btn.hasAttribute('data-bell-preview') || btn.hasAttribute('data-bell-confirm') || btn.hasAttribute('data-bell-listing-undo'))) {
+      if (listingKind(row) !== 'text') return; // image-gap rows are proposals only
+      btn.disabled = true;
+      if (btn.hasAttribute('data-bell-listing-undo')) await runListingUndo(row);
+      else if (btn.hasAttribute('data-bell-confirm')) await runListingConfirm(row);
+      else await runListingPreview(row);
+      return;
+    }
     if (btn.hasAttribute('data-bell-preview') || btn.hasAttribute('data-bell-confirm')) {
       if (row.theme !== 'stock_sync') return;
       btn.disabled = true;
@@ -431,6 +571,15 @@ async function wireBell() {
     if (!id) return;
     btn.disabled = true;
     btn.textContent = 'Undoing\u2026';
+    const act = recentActs.find((a) => String(a.id) === String(id));
+    if (act && act.act_type === LISTING_ACT_TYPE) {
+      const res = await callSafeAct({ mode: 'listing_undo', act_log_id: id });
+      recentMsg = res && res.ok && res.mode === 'listing_undo'
+        ? 'Undone: ' + (res.sku || act.sku || '') + ' old eBay ' + (res.field || 'text') + ' is back.'
+        : 'Undo refused: ' + safeActMessage(res);
+      await loadRecentActs();
+      return;
+    }
     const res = await callSafeAct({ mode: 'undo', act_log_id: id });
     recentMsg = res && res.ok && res.mode === 'undo'
       ? 'Undone: ' + (res.sku || '') + ' eBay ' + (res.from_qty ?? '?') + ' \u2192 ' + (res.restored_qty ?? '?') + '.'

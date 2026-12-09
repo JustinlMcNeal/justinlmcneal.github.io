@@ -22,7 +22,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`11-push-and-chat/`](11-push-and-chat/) | Done (2026-12-08) | Push alerts + in-app Brain chat; settles email and parked plan 02 |
 | [`12-support-drafts/`](12-support-drafts/) | Done (2026-12-08) | Buyer-message drafts + approval queue |
 | [`13-restock-parcel/`](13-restock-parcel/) | Done (2026-12-08) | Days-of-cover restock + parcel order generator (8.5 kg cap) |
-| [`14-listing-acts/`](14-listing-acts/) | Not started | Approved title / description / image changes |
+| [`14-listing-acts/`](14-listing-acts/) | Active | Approved title / description / image changes |
 | [`15-bundles-engine/`](15-bundles-engine/) | Not started | Bundle detection + approved push |
 | [`16-pricing-ads-acts/`](16-pricing-ads-acts/) | Not started | Ads, Best Offer, price inside floors (trust milestone) |
 | [`17-site-pod/`](17-site-pod/) | Not started | KK site sensors, fire sale, backorder, CTA rotation |

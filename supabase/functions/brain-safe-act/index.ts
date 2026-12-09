@@ -33,6 +33,20 @@
 // eBay Message API send_message, gated by SUPPORT_CAN_SEND (README can_send mirror, false today),
 // conversation_id, an approved decision and checkActGate("support_send"). Refusals: draft_not_approved /
 // can_send_false / missing_conversation_id / decision_unavailable / gate codes / send_failed.
+// Plan 14 phase 7 (listing acts): admin-only { mode: "listing_preview", product_id, lever, after_text?, is_test? }
+// is DB-only (never calls eBay): it writes a proposed decision, a listing_draft bell (decision_id + idempotent
+// dedupe_key) and one previewed brain_act_log row (lever + after_text; before_text stays null until confirm).
+// lever "image_gap" writes a propose-only bell (no act row, no Apply). { mode: "listing_confirm", notification_id }
+// re-reads do-not-list (fail closed), the settings gate (acts_enabled + act-type flag + daily cap, fail closed),
+// refuses a second open experiment on the SKU, then calls ebay-manage-listing get_item (abort unless it works) and
+// update_item with ONE text field plus the live quantity. Logs before_text / after_text / lever, moves the decision
+// to acted and opens a plan 07 experiment (canonicalLever title, windowFor('title')). Never sends images, never
+// ends or deletes a listing. Rules live in _shared/brainListingAct.ts.
+// Plan 14 phase 8: admin-only { mode: "listing_undo", act_log_id } puts the saved before_text back on one applied
+// ebay_listing_text act under 7 days: re-checks do-not-list + settings/cap (fail closed), refuses an earlier undo,
+// reads the live item with get_item (abort unless it works) and refuses unless the live text still equals after_text,
+// then ONE update_item (that field + live qty). Logs a new act row with undo_of, marks the original undone, reverts the
+// open experiment and moves the decision acted -> reverted. Never ends a listing.
 // Every refusal returns { ok:false, error, reason }. Lookup errors fail closed.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
@@ -57,7 +71,30 @@ import {
   tripKillSwitchOnStreak,
   validateAndMergeSettingsPatch,
 } from "../_shared/brainGovernor.ts";
-import { canMove, type DecisionStatus, isStatus } from "../_shared/brainLogCore.ts";
+import { canMove, type DecisionInsert, type DecisionStatus, isStatus } from "../_shared/brainLogCore.ts";
+import { easternDateKey } from "../_shared/brainGovernorCore.ts";
+import { checkEbayAction, loadListingGuardRow } from "../_shared/brainListingGuard.ts";
+import { activateExperiment, proposeExperiment } from "../_shared/brainExperiment.ts";
+import {
+  type BellRow,
+  buildConfirmActRow,
+  buildUndoActRow,
+  checkLiveMatchesApplied,
+  buildExperimentPlan,
+  buildUpdateItemBody,
+  checkListingRequest,
+  evaluateListingConfirm,
+  evaluateListingUndo,
+  IMAGE_GAP_LEVER,
+  isNoChange,
+  LISTING_ACT_TYPE,
+  listingRefusal,
+  type ListingRefusal,
+  OPEN_EXPERIMENT_STATUSES,
+  planImageGapPreview,
+  planTextPreview,
+  readLiveListing,
+} from "../_shared/brainListingAct.ts";
 import {
   loadEbayVariationChildCandidate,
   validateVariationChildCandidateForQty,
@@ -73,7 +110,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -1254,6 +1291,636 @@ async function handleSupportSend(
   });
 }
 
+// ---------------------------------------------------------------------------
+// Plan 14 phase 7: listing_preview / listing_confirm (rules in _shared/brainListingAct.ts).
+// ---------------------------------------------------------------------------
+
+const LISTING_FN = "ebay-manage-listing";
+
+type ListingCtx = { supabaseUrl: string; supabaseAnonKey: string; authHeader: string };
+
+function refuseListing(
+  r: ListingRefusal,
+  base: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+  status = 200,
+): Response {
+  return refuse(r.code, r.reason, { ...base, ...(r.detail ? { detail: r.detail } : {}), ...extra }, status);
+}
+
+/** The ONLY route from brain-safe-act to ebay-manage-listing: get_item / update_item, guard-checked first. */
+async function callManageListing(
+  ctx: ListingCtx,
+  body: Record<string, unknown>,
+  // deno-lint-ignore no-explicit-any
+): Promise<{ httpStatus: number; data: any; threw: string | null }> {
+  const allowed = checkEbayAction(body.action);
+  if (!allowed.ok) return { httpStatus: 0, data: null, threw: allowed.reason };
+  try {
+    const resp = await fetch(`${ctx.supabaseUrl}/functions/v1/${LISTING_FN}`, {
+      method: "POST",
+      headers: {
+        Authorization: ctx.authHeader,
+        apikey: ctx.supabaseAnonKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json().catch(() => null);
+    return { httpStatus: resp.status, data, threw: null };
+  } catch (e) {
+    return { httpStatus: 0, data: null, threw: errMsg(e) };
+  }
+}
+
+type BellWrite =
+  | { ok: true; notificationId: string; decisionId: string; bellCreated: boolean }
+  | { ok: false; code: string; reason: string; detail: string };
+
+/**
+ * Decision first (keyed by the bell dedupe_key), then the listing_draft bell carrying decision_id.
+ * A repeat preview with the same key reuses both rows (no bell ever has a null decision_id).
+ */
+async function writeListingBell(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  bell: BellRow,
+  decision: DecisionInsert,
+): Promise<BellWrite> {
+  let decisionId: string;
+  try {
+    decisionId = (await insertDecision(service, decision)).id;
+  } catch (e) {
+    return {
+      ok: false,
+      code: "decision_log_failed",
+      reason: "Could not record the listing draft in the decision log, so no bell was written.",
+      detail: errMsg(e),
+    };
+  }
+  const up = await service
+    .from("brain_notifications")
+    .upsert({ ...bell, decision_id: decisionId }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+    .select("id");
+  if (up.error) {
+    return { ok: false, code: "bell_write_failed", reason: "Could not write the listing_draft bell.", detail: up.error.message };
+  }
+  const rows = Array.isArray(up.data) ? up.data : [];
+  if (rows.length > 0) return { ok: true, notificationId: rows[0].id, decisionId, bellCreated: true };
+  const { data: existing, error: exErr } = await service
+    .from("brain_notifications")
+    .select("id, decision_id")
+    .eq("dedupe_key", bell.dedupe_key)
+    .maybeSingle();
+  if (exErr || !existing) {
+    return {
+      ok: false,
+      code: "bell_write_failed",
+      reason: "Could not read back the listing_draft bell.",
+      detail: exErr?.message ?? "bell missing after upsert",
+    };
+  }
+  if (!existing.decision_id) {
+    const { error: linkErr } = await service
+      .from("brain_notifications")
+      .update({ decision_id: decisionId })
+      .eq("id", existing.id)
+      .is("decision_id", null);
+    if (linkErr) {
+      return { ok: false, code: "bell_link_failed", reason: "Could not link the bell to its decision.", detail: linkErr.message };
+    }
+    return { ok: true, notificationId: existing.id, decisionId, bellCreated: false };
+  }
+  return { ok: true, notificationId: existing.id, decisionId: existing.decision_id, bellCreated: false };
+}
+
+/**
+ * listing_preview: DB-only. Never calls eBay or ebay-manage-listing. Text levers write a proposed
+ * decision + listing_draft bell + one previewed brain_act_log row; lever image_gap writes a
+ * propose-only bell (no act row, no Apply). Every refusal returns a reason and writes nothing.
+ */
+async function handleListingPreview(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "listing_preview" };
+  const bad = checkListingRequest(body);
+  if (bad) return refuseListing(bad, base, {}, 400);
+  const productId = typeof body.product_id === "string" ? body.product_id.trim() : "";
+  if (!UUID_RE.test(productId)) return refuseListing(listingRefusal("invalid_product_id"), base, {}, 400);
+  base.product_id = productId;
+  const lever = typeof body.lever === "string" ? body.lever.trim() : body.lever;
+  base.lever = lever ?? null;
+  const isTest = body.is_test === true;
+  const etDate = easternDateKey(new Date());
+  // Fail closed: loadListingGuardRow reads products.ebay_do_not_list itself (never the empty-on-error helper).
+  const guardLookup = await loadListingGuardRow(service, productId);
+
+  if (lever === IMAGE_GAP_LEVER) {
+    const { data: product, error: pErr } = await service
+      .from("products")
+      .select("id, code, ebay_sku, catalog_image_url, catalog_hover_url, primary_image_url")
+      .eq("id", productId)
+      .maybeSingle();
+    if (pErr) return refuse("product_lookup_failed", "Could not read the product, so nothing was written.", { ...base, detail: pErr.message }, 500);
+    const { data: variants, error: vErr } = await service
+      .from("product_variants")
+      .select("sku, preview_image_url")
+      .eq("product_id", productId);
+    if (vErr) return refuse("variants_lookup_failed", "Could not read the variants, so nothing was written.", { ...base, detail: vErr.message }, 500);
+    const { data: gallery, error: gErr } = await service
+      .from("product_gallery_images")
+      .select("variant_id, url, position, is_active")
+      .eq("product_id", productId);
+    const plan = planImageGapPreview({
+      requestBody: body,
+      guardLookup,
+      product,
+      variants: variants ?? [],
+      // An unread gallery becomes a "gallery unknown" note on the proposal, never a guess.
+      gallery: gErr ? null : (gallery ?? []),
+      etDate,
+      isTest,
+    });
+    if (!plan.ok) return refuseListing(plan, base);
+    const w = await writeListingBell(service, plan.bell, plan.decision);
+    if (!w.ok) return refuse(w.code, w.reason, { ...base, detail: w.detail }, 500);
+    return json({
+      ok: true,
+      ...base,
+      kind: "image_gap",
+      propose_only: true,
+      apply: false,
+      sku: plan.sku,
+      gaps: plan.gaps,
+      notification_id: w.notificationId,
+      decision_id: w.decisionId,
+      dedupe_key: plan.dedupeKey,
+      bell_created: w.bellCreated,
+      act_log_id: null,
+      is_test: isTest,
+    });
+  }
+
+  // Text levers: seatbelt gate first (acts_enabled + act-type flag + cap; unreadable = refuse).
+  const gate = await loadActGate(service, LISTING_ACT_TYPE);
+  const { data: product, error: pErr } = await service
+    .from("products")
+    .select("id, code, name, ebay_sku, ebay_category_id")
+    .eq("id", productId)
+    .maybeSingle();
+  if (pErr) return refuse("product_lookup_failed", "Could not read the product, so nothing was written.", { ...base, detail: pErr.message }, 500);
+  const { data: variants, error: vErr } = await service
+    .from("product_variants")
+    .select("title, sku, option_name, option_value, option_values")
+    .eq("product_id", productId);
+  if (vErr) return refuse("variants_lookup_failed", "Could not read the variants, so nothing was written.", { ...base, detail: vErr.message }, 500);
+
+  const plan = planTextPreview({
+    requestBody: body,
+    lever,
+    guardLookup,
+    gate: gate.ok ? { ok: true } : { ok: false, code: gate.code, reason: gate.reason },
+    product,
+    variants: variants ?? [],
+    afterText: body.after_text,
+    etDate,
+    isTest,
+  });
+  if (!plan.ok) return refuseListing(plan, base);
+
+  const w = await writeListingBell(service, plan.bell, plan.decision);
+  if (!w.ok) return refuse(w.code, w.reason, { ...base, detail: w.detail }, 500);
+
+  // One previewed act row per bell: a repeat preview reuses it.
+  const { data: prior, error: priorErr } = await service
+    .from("brain_act_log")
+    .select("id")
+    .eq("notification_id", w.notificationId)
+    .eq("act_type", LISTING_ACT_TYPE)
+    .eq("status", "previewed")
+    .limit(1);
+  if (priorErr) {
+    return refuse("act_log_lookup_failed", "Could not check for an existing previewed act row.", {
+      ...base,
+      detail: priorErr.message,
+      notification_id: w.notificationId,
+      decision_id: w.decisionId,
+    }, 500);
+  }
+  let actLogId: string | null = Array.isArray(prior) && prior.length ? prior[0].id : null;
+  if (!actLogId) {
+    const { data: actRow, error: actErr } = await service
+      .from("brain_act_log")
+      .insert({ ...plan.actRow, notification_id: w.notificationId, decision_id: w.decisionId, created_by: userId })
+      .select("id")
+      .maybeSingle();
+    if (actErr) {
+      return refuse(
+        "act_log_insert_failed",
+        "The bell was written but the previewed act row was not (the 20270201 text columns may not be applied yet).",
+        { ...base, detail: actErr.message, notification_id: w.notificationId, decision_id: w.decisionId },
+        500,
+      );
+    }
+    actLogId = actRow?.id ?? null;
+  }
+
+  return json({
+    ok: true,
+    ...base,
+    kind: "text",
+    sku: plan.sku,
+    lever: plan.lever,
+    field: plan.field,
+    before_text: null,
+    before_note: "The live eBay text is read by get_item inside listing_confirm.",
+    after_text: plan.afterText,
+    draft_source: plan.draftSource,
+    draft_reason: plan.draftReason,
+    notification_id: w.notificationId,
+    decision_id: w.decisionId,
+    act_log_id: actLogId,
+    dedupe_key: plan.dedupeKey,
+    bell_created: w.bellCreated,
+    cap: gate.ok ? gate.cap : null,
+    is_test: isTest,
+  });
+}
+
+/**
+ * listing_confirm: every check re-runs and fails closed (evaluateListingConfirm), then get_item (abort unless
+ * it works), then ONE update_item with one text field + the live quantity. Never images, never end/delete.
+ */
+async function handleListingConfirm(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "listing_confirm" };
+  const bad = checkListingRequest(body);
+  if (bad) return refuseListing(bad, base, {}, 400);
+  const notificationId = typeof body.notification_id === "string" ? body.notification_id.trim() : "";
+  if (!UUID_RE.test(notificationId)) return refuseListing(listingRefusal("invalid_notification_id"), base, {}, 400);
+  base.notification_id = notificationId;
+
+  const { data: bell, error: bellError } = await service
+    .from("brain_notifications")
+    .select("id, dedupe_key, theme, sku, dismissed_at, acted_at, decision_id, payload")
+    .eq("id", notificationId)
+    .maybeSingle();
+
+  // deno-lint-ignore no-explicit-any
+  let actRow: any = null;
+  let actRowError: unknown = null;
+  if (bell && !bellError) {
+    const r = await service
+      .from("brain_act_log")
+      .select("id, act_type, status, lever, sku, product_id, after_text")
+      .eq("notification_id", notificationId)
+      .eq("act_type", LISTING_ACT_TYPE)
+      .eq("status", "previewed")
+      .order("created_at", { ascending: false })
+      .limit(1);
+    actRowError = r.error ?? null;
+    actRow = Array.isArray(r.data) && r.data.length ? r.data[0] : null;
+  }
+
+  // Re-read do-not-list straight from products (fail closed on error / null).
+  const productId = typeof actRow?.product_id === "string" ? actRow.product_id : "";
+  const guardLookup = productId ? await loadListingGuardRow(service, productId) : { row: null, error: "product_id_missing" };
+
+  // Seatbelts from brain_settings (acts_enabled, act_type_enabled, daily_caps). Unreadable = refuse.
+  const gate = await loadActGate(service, LISTING_ACT_TYPE);
+
+  // One open experiment per SKU (plan 07). Not read = refuse.
+  let openExperiments: { rows: Array<{ id?: string | null }> | null; error: unknown } | null = null;
+  const sku = typeof actRow?.sku === "string" ? actRow.sku.trim() : "";
+  if (sku) {
+    const r = await service
+      .from("brain_experiments")
+      .select("id, status")
+      .eq("sku", sku)
+      .in("status", [...OPEN_EXPERIMENT_STATUSES])
+      .eq("is_test", false)
+      .limit(1);
+    openExperiments = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+  }
+
+  let decision: { status?: unknown; error?: unknown } | null = null;
+  const bellDecisionId = typeof bell?.decision_id === "string" ? bell.decision_id : "";
+  if (UUID_RE.test(bellDecisionId)) {
+    const r = await service.from("brain_decisions").select("id, status").eq("id", bellDecisionId).maybeSingle();
+    decision = r.error ? { error: r.error } : r.data ? { status: r.data.status } : null;
+  }
+
+  const plan = evaluateListingConfirm({
+    requestBody: body,
+    bell,
+    bellError,
+    actRow,
+    actRowError,
+    guardLookup,
+    gate: gate.ok ? { ok: true } : { ok: false, code: gate.code, reason: gate.reason },
+    openExperiments,
+    decision,
+  });
+  if (!plan.ok) return refuseListing(plan, base);
+  const cap = gate.ok ? gate.cap : null;
+  const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: plan.lever };
+
+  if (plan.needsApprove) {
+    try {
+      await transitionDecision(service, plan.decisionId, "approved", "listing_confirm: Justin confirmed in the bell");
+    } catch (e) {
+      return refuse("decision_unavailable", "The decision could not move to approved, so nothing was changed.", {
+        ...base,
+        ...ids,
+        detail: errMsg(e),
+      });
+    }
+  }
+
+  // Before-text source: our own read-only get_item. Abort unless it works (update_item would PUT blind).
+  const got = await callManageListing(ctx, { action: "get_item", sku: plan.sku });
+  const live = readLiveListing(got.threw ? { success: false, error: got.threw } : got.data, plan.lever);
+  if (!live.ok) return refuseListing(live, base, { ...ids, cap });
+  if (isNoChange(plan.lever, live.beforeText, plan.afterText)) {
+    return refuseListing(listingRefusal("no_change"), base, { ...ids, before_text: live.beforeText, cap });
+  }
+
+  const built = buildUpdateItemBody({ sku: plan.sku, lever: plan.lever, afterText: plan.afterText, quantity: live.quantity });
+  if (!built.ok) return refuseListing(built, base, { ...ids, cap });
+
+  // The one live write: one text field + the live quantity.
+  const put = await callManageListing(ctx, built.body);
+  const wrote = !put.threw && put.httpStatus >= 200 && put.httpStatus < 300 && put.data?.success === true;
+
+  if (!wrote) {
+    const error = ("update_failed: " + (put.threw ?? `HTTP ${put.httpStatus} ${String(put.data?.error ?? "")}`.trim())).slice(0, 500);
+    const { error: logErr } = await service
+      .from("brain_act_log")
+      .insert(buildConfirmActRow({ status: "failed", plan, beforeText: live.beforeText, notificationId, createdBy: userId, error }));
+    if (logErr) console.error(LOG_PREFIX, "listing_failed_row_insert_failed", logErr.message);
+    const killSwitchTripped = await tripAfterWriteFailures(service, "listing_confirm", isLoggedRealWriteFailure(!logErr, error));
+    let decisionTransitionError: string | null = null;
+    try {
+      await transitionDecision(service, plan.decisionId, "failed", error);
+    } catch (e) {
+      decisionTransitionError = errMsg(e);
+    }
+    return refuse("update_failed", "eBay did not accept the listing change; the old text should still be live.", {
+      ...base,
+      ...ids,
+      detail: error,
+      act_logged: !logErr,
+      kill_switch_tripped: killSwitchTripped,
+      cap,
+      ...(decisionTransitionError ? { decision_transition_error: decisionTransitionError } : {}),
+    });
+  }
+
+  // Written. Bookkeeping is best-effort and reported (the change is already live).
+  const bookkeepingErrors: string[] = [];
+  const { data: applied, error: appliedErr } = await service
+    .from("brain_act_log")
+    .insert(buildConfirmActRow({ status: "applied", plan, beforeText: live.beforeText, notificationId, createdBy: userId }))
+    .select("id")
+    .maybeSingle();
+  if (appliedErr) bookkeepingErrors.push(`act_log_insert_failed: ${appliedErr.message}`);
+  const actLogId: string | null = applied?.id ?? null;
+
+  const { error: bellActErr } = await service
+    .from("brain_notifications")
+    .update({ acted_at: new Date().toISOString() })
+    .eq("id", notificationId)
+    .is("acted_at", null);
+  if (bellActErr) bookkeepingErrors.push(`bell_acted_failed: ${bellActErr.message}`);
+
+  let decisionStatus = "approved";
+  try {
+    await transitionDecision(service, plan.decisionId, "acted", `listing_confirm: ${plan.lever} on ${plan.sku}`, {
+      metrics_after: { lever: plan.lever, field: plan.field, act_log_id: actLogId, write: "update_item" },
+    });
+    decisionStatus = "acted";
+  } catch (e) {
+    bookkeepingErrors.push(`decision_transition_failed: ${errMsg(e)}`);
+  }
+
+  let experimentId: string | null = null;
+  let windowDays: number | null = null;
+  const ep = buildExperimentPlan({
+    sku: plan.sku,
+    lever: plan.lever,
+    beforeText: live.beforeText,
+    afterText: plan.afterText,
+    decisionId: plan.decisionId,
+    isTest: plan.isTest,
+  });
+  if (!ep.ok) {
+    bookkeepingErrors.push(`experiment_plan_refused: ${ep.code}`);
+  } else {
+    windowDays = ep.windowDays;
+    try {
+      const pr = await proposeExperiment(service, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
+      if (pr.ok) {
+        experimentId = pr.experiment_id;
+        await activateExperiment(service, {
+          experiment_id: pr.experiment_id,
+          act_log_id: actLogId,
+          before_patch: { [plan.lever]: live.beforeText },
+          after_patch: { [plan.lever]: plan.afterText },
+          window_days: ep.windowDays,
+        });
+      } else {
+        bookkeepingErrors.push(`experiment_refused: ${pr.refused}${pr.detail ? ` (${pr.detail})` : ""}`);
+      }
+    } catch (e) {
+      bookkeepingErrors.push(`experiment_failed: ${errMsg(e)}`);
+    }
+  }
+
+  if (bookkeepingErrors.length) console.error(LOG_PREFIX, "listing_confirm_bookkeeping", notificationId, bookkeepingErrors.join("; "));
+  console.log(LOG_PREFIX, "listing_confirm", plan.sku, plan.lever);
+  return json({
+    ok: true,
+    ...base,
+    ...ids,
+    field: plan.field,
+    before_text: live.beforeText,
+    after_text: plan.afterText,
+    act_log_id: actLogId,
+    decision_status: decisionStatus,
+    experiment_id: experimentId,
+    window_days: windowDays,
+    cap: cap ? { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) } : null,
+    ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+/**
+ * listing_undo (phase 8): put the saved before_text back on one applied listing text act. Every check
+ * re-runs and fails closed (evaluateListingUndo): applied, not an undo, under 7 days, no earlier undo,
+ * still not do-not-list, settings + cap allow it. Then our own get_item (abort unless it works) and the
+ * live text must still equal after_text. ONE update_item with the before_text field + the live quantity.
+ * Logs a new act row with undo_of and marks the original undone. Never ends a listing, never images.
+ */
+async function handleListingUndo(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "listing_undo" };
+  const bad = checkListingRequest(body);
+  if (bad) return refuseListing(bad, base, {}, 400);
+  const actLogId = typeof body.act_log_id === "string" ? body.act_log_id.trim() : "";
+  if (!UUID_RE.test(actLogId)) return refuseListing(listingRefusal("invalid_act_log_id"), base, {}, 400);
+  base.act_log_id = actLogId;
+
+  const { data: actRow, error: actRowError } = await service
+    .from("brain_act_log")
+    .select("id, notification_id, act_type, status, lever, sku, product_id, before_text, after_text, undo_of, created_at, decision_id")
+    .eq("id", actLogId)
+    .maybeSingle();
+
+  // An applied undo already pointing at this act = refuse (racing double-click). Not read = refuse.
+  let priorUndos: { rows: Array<{ id?: string | null }> | null; error: unknown } | null = null;
+  if (actRow && !actRowError) {
+    const r = await service
+      .from("brain_act_log")
+      .select("id")
+      .eq("undo_of", actLogId)
+      .eq("status", "applied")
+      .limit(1);
+    priorUndos = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+  }
+
+  // Re-read do-not-list straight from products (fail closed on error / null).
+  const productId = typeof actRow?.product_id === "string" ? actRow.product_id : "";
+  const guardLookup = productId ? await loadListingGuardRow(service, productId) : { row: null, error: "product_id_missing" };
+
+  // Seatbelts: an undo is one write in the listing text family. Unreadable = refuse.
+  const gate = await loadActGate(service, LISTING_ACT_TYPE);
+
+  const plan = evaluateListingUndo({
+    requestBody: body,
+    actRow,
+    actRowError,
+    priorUndos,
+    guardLookup,
+    gate: gate.ok ? { ok: true } : { ok: false, code: gate.code, reason: gate.reason },
+  });
+  if (!plan.ok) return refuseListing(plan, base);
+  const cap = gate.ok ? gate.cap : null;
+  const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: plan.lever };
+
+  // Live read first (only inside this mode): abort unless it works, and the live text must still be ours.
+  const got = await callManageListing(ctx, { action: "get_item", sku: plan.sku });
+  const live = readLiveListing(got.threw ? { success: false, error: got.threw } : got.data, plan.lever);
+  if (!live.ok) return refuseListing(live, base, { ...ids, cap });
+  const drift = checkLiveMatchesApplied(plan.lever, live.beforeText, plan.appliedText);
+  if (drift) return refuseListing(drift, base, { ...ids, live_text: live.beforeText, cap });
+
+  const built = buildUpdateItemBody({ sku: plan.sku, lever: plan.lever, afterText: plan.restoreText, quantity: live.quantity });
+  if (!built.ok) return refuseListing(built, base, { ...ids, cap });
+
+  // The one live write: the saved before_text field + the live quantity.
+  const put = await callManageListing(ctx, built.body);
+  const wrote = !put.threw && put.httpStatus >= 200 && put.httpStatus < 300 && put.data?.success === true;
+
+  if (!wrote) {
+    const error = ("undo_failed: " + (put.threw ?? ("HTTP " + put.httpStatus + " " + String(put.data?.error ?? "")).trim())).slice(0, 500);
+    const { data: failedRow, error: logErr } = await service
+      .from("brain_act_log")
+      .insert(buildUndoActRow({ status: "failed", plan, liveText: live.beforeText, createdBy: userId, error }))
+      .select("id")
+      .maybeSingle();
+    if (logErr) console.error(LOG_PREFIX, "listing_undo_failed_row_insert_failed", logErr.message);
+    const killSwitchTripped = await tripAfterWriteFailures(service, "listing_undo", isLoggedRealWriteFailure(!logErr, error));
+    return refuse("undo_failed", "eBay did not accept the undo; the Brain text should still be live.", {
+      ...base,
+      ...ids,
+      detail: error,
+      undo_log_id: failedRow?.id ?? null,
+      act_logged: !logErr,
+      kill_switch_tripped: killSwitchTripped,
+      cap,
+    });
+  }
+
+  // Restored. Bookkeeping is best-effort and reported (the old text is already live).
+  const bookkeepingErrors: string[] = [];
+  const { data: undoRow, error: undoLogErr } = await service
+    .from("brain_act_log")
+    .insert(buildUndoActRow({ status: "applied", plan, liveText: live.beforeText, createdBy: userId }))
+    .select("id")
+    .maybeSingle();
+  if (undoLogErr) bookkeepingErrors.push("undo_log_insert_failed: " + undoLogErr.message);
+
+  const { data: marked, error: markErr } = await service
+    .from("brain_act_log")
+    .update({ status: "undone" })
+    .eq("id", plan.actLogId)
+    .eq("status", "applied")
+    .select("id");
+  if (markErr) bookkeepingErrors.push("undo_mark_failed: " + markErr.message);
+  const originalMarked = !markErr && Array.isArray(marked) && marked.length > 0;
+
+  // Experiment opened by listing_confirm: active -> reverted (plan 07: revert only when undo runs).
+  let experimentClosed = 0;
+  const { data: closedExp, error: expErr } = await service
+    .from("brain_experiments")
+    .update({ status: "reverted", outcome: "revert", closed_reason: "listing_undo", status_note: "listing_undo of act " + plan.actLogId })
+    .eq("act_log_id", plan.actLogId)
+    .eq("status", "active")
+    .select("id");
+  if (expErr) bookkeepingErrors.push("experiment_close_failed: " + expErr.message);
+  else experimentClosed = Array.isArray(closedExp) ? closedExp.length : 0;
+
+  // Decision: acted -> reverted (legal move only; anything else is left as is and reported).
+  let decisionStatus: string | null = null;
+  if (plan.decisionId && originalMarked) {
+    try {
+      const { data: dRow, error: dErr } = await service.from("brain_decisions").select("id, status").eq("id", plan.decisionId).maybeSingle();
+      if (dErr) throw new Error("decision_read_failed: " + dErr.message);
+      const current = String(dRow?.status || "");
+      if (current === "acted" && canMove(current, "reverted")) {
+        await transitionDecision(service, plan.decisionId, "reverted", "listing_undo: " + plan.lever + " on " + plan.sku + " (act " + plan.actLogId + ")");
+        decisionStatus = "reverted";
+      } else {
+        decisionStatus = current || null;
+      }
+    } catch (e) {
+      bookkeepingErrors.push("decision_transition_failed: " + errMsg(e));
+    }
+  }
+
+  if (bookkeepingErrors.length) console.error(LOG_PREFIX, "listing_undo_bookkeeping", plan.actLogId, bookkeepingErrors.join("; "));
+  console.log(LOG_PREFIX, "listing_undo", plan.sku, plan.lever, plan.actLogId);
+  return json({
+    ok: true,
+    ...base,
+    ...ids,
+    field: plan.field,
+    live_text_before_undo: live.beforeText,
+    restored_text: plan.restoreText,
+    undo_log_id: undoRow?.id ?? null,
+    original_marked_undone: originalMarked,
+    decision_status: decisionStatus,
+    experiments_reverted: experimentClosed,
+    cap: cap ? { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) } : null,
+    ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+
 async function handle(req: Request): Promise<Response> {  if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: corsHeadersJson });
   }
@@ -1298,8 +1965,14 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "settings_update"
     : body?.mode === "support_send"
     ? "support_send"
+    : body?.mode === "listing_preview"
+    ? "listing_preview"
+    : body?.mode === "listing_confirm"
+    ? "listing_confirm"
+    : body?.mode === "listing_undo"
+    ? "listing_undo"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update" or "support_send".', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo".', {}, 400);
   if (mode === "settings_update") {
     // Not gated by the kill switch: this is how acts_enabled gets turned back on.
     return await handleSettingsUpdate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
@@ -1317,6 +1990,23 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
       return refuse("invalid_draft_id", "draft_id must be a brain_support_drafts uuid.", {}, 400);
     }
     return await handleSupportSend(createClient(supabaseUrl, supabaseServiceKey), draftId, admin.userId);
+  }
+  if (mode === "listing_preview") {
+    return await handleListingPreview(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
+  }
+  if (mode === "listing_confirm") {
+    return await handleListingConfirm(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
+  }
+  if (mode === "listing_undo") {
+    return await handleListingUndo(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
   }  const notificationId = typeof body?.notification_id === "string" ? body.notification_id.trim() : "";
   if (!UUID_RE.test(notificationId)) {
     return refuse("invalid_notification_id", "notification_id must be a bell item uuid.", {}, 400);

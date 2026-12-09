@@ -22,7 +22,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/11-push-and-chat/`](brain/11-push-and-chat/) | Done (2026-12-08) | Push + in-app Brain chat; settles email and plan 02 |
 | [`brain/12-support-drafts/`](brain/12-support-drafts/) | Done (2026-12-08) | Buyer-message drafts + approval queue |
 | [`brain/13-restock-parcel/`](brain/13-restock-parcel/) | Done (2026-12-08) | Days-of-cover restock + parcel generator |
-| [`brain/14-listing-acts/`](brain/14-listing-acts/) | Not started | Approved title / description / image changes |
+| [`brain/14-listing-acts/`](brain/14-listing-acts/) | Active | Approved title / description / image changes |
 | [`brain/15-bundles-engine/`](brain/15-bundles-engine/) | Not started | Bundle detection + approved push |
 | [`brain/16-pricing-ads-acts/`](brain/16-pricing-ads-acts/) | Not started | Ads, Best Offer, price inside floors |
 | [`brain/17-site-pod/`](brain/17-site-pod/) | Not started | KK site sensors, fire sale, backorder, CTA rotation |

@@ -17,6 +17,7 @@ export type PulseItem = {
     | "experiment"
     | "health"
     | "restock"
+    | "listing_draft"
     | "other";
   severity: PulseSeverity;
   sku?: string;
