@@ -2013,7 +2013,24 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     if (!UUID_RE.test(actLogId)) {
       return refuse("invalid_act_log_id", "act_log_id must be a brain_act_log uuid.", {}, 400);
     }
-    return await handleUndo(createClient(supabaseUrl, supabaseServiceKey), actLogId, admin.userId);
+    // Routing only: the Brain page Acts tab and older bell JS send mode "undo" for every row.
+    // An ebay_listing_text act goes to listing_undo, which re-runs all of its own checks
+    // (applied, not an undo, 7-day window, do-not-list, settings + cap, live text = applied text).
+    // Lookup error or missing row falls through to the qty undo, which refuses as before.
+    const undoService = createClient(supabaseUrl, supabaseServiceKey);
+    const { data: undoTypeRow, error: undoTypeErr } = await undoService
+      .from("brain_act_log")
+      .select("act_type")
+      .eq("id", actLogId)
+      .maybeSingle();
+    if (!undoTypeErr && undoTypeRow?.act_type === LISTING_ACT_TYPE) {
+      return await handleListingUndo(undoService, body, admin.userId, {
+        supabaseUrl,
+        supabaseAnonKey,
+        authHeader,
+      });
+    }
+    return await handleUndo(undoService, actLogId, admin.userId);
   }
   if (mode === "support_send") {
     const draftId = typeof body?.draft_id === "string" ? body.draft_id.trim() : "";

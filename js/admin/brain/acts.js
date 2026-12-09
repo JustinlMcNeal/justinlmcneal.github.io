@@ -5,6 +5,7 @@ import { renderEmpty, renderWaits } from "./empty.js";
 
 const LIMIT = 100;
 const STATUSES = ["applied", "undone", "failed"]; // previewed rows stay hidden
+const LISTING_ACT_TYPE = "ebay_listing_text";
 const COLS = "id, act_type, sku, product_id, variant_id, before_qty, after_qty, status, undo_of, error, created_at, created_by, decision_id, notification_id";
 
 function fmtTs(ts) {
@@ -104,13 +105,21 @@ export async function mount(panel) {
     if (!btn || btn.disabled) return;
     const id = btn.getAttribute("data-act-undo");
     if (!id) return;
-    if (!window.confirm("Undo this act? This restores the previous quantity on the channel.")) return;
+    const row = rows.find((r) => String(r.id) === String(id));
+    const isListing = row?.act_type === LISTING_ACT_TYPE;
+    const question = isListing
+      ? "Undo this act? This puts the old eBay text back on the listing."
+      : "Undo this act? This restores the previous quantity on the channel.";
+    if (!window.confirm(question)) return;
     const msgEl = btn.parentElement?.querySelector("[data-act-msg]");
     btn.disabled = true;
     btn.textContent = "Undoing\u2026";
-    const res = await invokeSafeAct({ mode: "undo", act_log_id: id });
+    const res = await invokeSafeAct({ mode: isListing ? "listing_undo" : "undo", act_log_id: id });
     const d = res.data || {};
-    if (res.ok) {
+    if (res.ok && isListing) {
+      if (msgEl) msgEl.textContent = "Undone." + (d.sku ? " " + d.sku : "") + " old eBay " + (d.field || "text") + " is back.";
+      btn.remove();
+    } else if (res.ok) {
       const detail = d.sku ? " " + d.sku + " " + (d.from_qty ?? "?") + " \u2192 " + (d.restored_qty ?? "?") + "." : "";
       if (msgEl) msgEl.textContent = "Undone." + detail;
       btn.remove();

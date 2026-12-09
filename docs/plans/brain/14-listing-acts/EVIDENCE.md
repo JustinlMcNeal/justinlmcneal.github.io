@@ -46,3 +46,18 @@ Owner go: Justin in Grok Bot chat, 2026-12-08 22:21 ET ("Go phase 12"). Covers p
 - UX: listing_preview now does one read-only get_item and saves before_text into the bell payload and detail. Bell shows **Current** next to **New**. Generic **Act** hidden on listing_draft items; Dismiss kept.
 - p7 selftest "preview is DB-only" updated to "writes DB-only; only eBay call is read-only get_item" (asserts no update_item). p4-p8 selftests pass.
 - Re-ran p12 preview: reused f96cb1f2 (bell_created false); payload before_text now the original title. Decision d5c1965e failed -> approved is a legal move, so Justin can retry on the same item.
+
+### Listing text daily cap raised 1 -> 2 (2026-12-08 23:13 ET)
+
+- Justin approved (widget answer: "Yes, raise the listing edit cap to 2").
+- Change: `brain_settings` (id 1) `daily_caps.ebay_listing_text` 1 -> **2** via `jsonb_set` through `node scripts/supabase/brain-exec-sql.mjs`. Only that key changed; `daily_caps.ebay_qty_lower` stays 10, `act_type_enabled` unchanged, `acts_enabled` true. Read-back: `{"ebay_qty_lower": 10, "ebay_listing_text": 2}`.
+- Reason: undo counts toward the daily cap (plan 04: "Undo counts too"; plan 14 RUNBOOK: undo needs the cap to allow it). The applied confirm `a9f5708f-5f8a-4df6-803e-c3af4ab68b02` used 1/1, so Justin's Undo was refused with daily_cap_reached before any eBay call. Cap 2 leaves room for the one undo. No safety check changed.
+
+### Undo refused "Only ebay_qty_lower acts can be undone" — routing fix (2026-12-08 23:28 ET)
+
+- Justin pressed Undo on applied act `a9f5708f-5f8a-4df6-803e-c3af4ab68b02` (cap now 2) and got: "Only ebay_qty_lower acts can be undone (this row is ebay_listing_text)." That text is only produced by the generic qty `undo` mode (`brain-safe-act` handleUndo).
+- Root cause: the bell's Recent acts (adminNav.js) does route listing acts to listing_undo, but the Brain page **Acts** tab (`js/admin/brain/acts.js`, loaded by brain/index.js) always sent `mode: "undo"`. That tab has its own Undo button per act row.
+- Fix 1 (server, covers every caller): in brain-safe-act, mode `undo` first reads the row's act_type; if it is `ebay_listing_text` it hands off to `handleListingUndo` with the same body, so all listing_undo checks run (applied, not an undo, 7-day window, do-not-list, settings + cap, live text = applied text). Any other type, lookup error, or missing row falls through to the qty undo unchanged.
+- Fix 2 (frontend): acts.js sends `listing_undo` for ebay_listing_text rows and asks "puts the old eBay text back" instead of "previous quantity".
+- Deployed brain-safe-act; deployed source = local, includes the hand-off. p4-p8 selftests pass.
+- Cap check: today only one counted listing row (a9f5708f applied); previewed/failed rows don't count; cap 2 -> 1 slot left for the undo.
