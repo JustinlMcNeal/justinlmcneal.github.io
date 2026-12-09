@@ -13,7 +13,7 @@ export const TRANSIT_WINDOWS = {
 
 export const SHIP_OUT_WINDOWS = {
   inStock: "1–2 business days",
-  backorder: "3–4 weeks",
+  backorder: "4–6 weeks",
 };
 
 export const DEFAULT_FREE_SHIPPING_THRESHOLD = 50;

@@ -83,6 +83,10 @@ export const THEME_LEVERS: Readonly<Record<string, string>> = Object.freeze({
   listing_draft: "title", // brain/14 phase 7: listing text draft bell (plan 07 canonicalLever title)
   bundle_draft: "bundle", // brain/15 phase 6: bundle / buy-2 discount draft bell (plan 07 canonicalLever bundle)
   price_draft: "price", // brain/16 phase 6: price / ad / Best Offer draft bell (decision stamps ebay_price / ebay_ads / best_offer)
+  site_profit: "price", // brain/17 phase 3: site profit / fire-sale / backorder ping (store buildProposalRow)
+  site_coupon: "promo", // brain/17 phase 3: site coupon usage / direct15 note
+  site_review: "support", // brain/17 phase 3: site review backlog / low ratings
+  site_cta: "promo", // brain/17 phase 3: 15% CTA scan copy notes (rotation stays propose-only)
 });
 
 /** Pulse theme -> decision lever. Anything unknown (or missing) -> "other". */

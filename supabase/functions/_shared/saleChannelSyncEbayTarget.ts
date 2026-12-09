@@ -14,6 +14,7 @@ import { syncEbayVariationChildQuantity } from "./inventoryEbayVariationSyncUtil
 import type { InventorySyncRunContext } from "./inventoryAmazonSyncUtils.ts";
 import type { SaleChannelTargetResult } from "./saleChannelSyncTypes.ts";
 import { isEbayDoNotListProduct } from "./ebayDoNotList.ts";
+import { checkSiteBackorderGuard } from "./siteBackorderGuard.ts";
 
 export type SaleEbayTargetInput = {
   // deno-lint-ignore no-explicit-any
@@ -247,7 +248,7 @@ export async function runSaleEbayTarget(
 
   const { data: row } = await input.supabase
     .from("v_inventory_channel_sync_candidates")
-    .select("ebay_item_group_key, product_active_variant_count, ebay_sync_action")
+    .select("ebay_item_group_key, product_active_variant_count, ebay_sync_action, ebay_current_qty")
     .eq("variant_id", input.variantId)
     .maybeSingle();
 
@@ -258,6 +259,23 @@ export async function runSaleEbayTarget(
       status: "manual",
       message: "eBay listing ended — relist not run from sale sync (Adjust/manual).",
       warnings: ["sale_sync_mapping_manual"],
+    };
+  }
+
+  // brain/17-site-pod phase 6: refuse qty raise on site_only_backorder SKUs (fail closed); lowers toward 0 stay allowed.
+  const siteBackorder = await checkSiteBackorderGuard(input.supabase, {
+    productId: input.productId,
+    action: "qty_set",
+    currentQty: row?.ebay_current_qty,
+    targetQty: Math.max(0, Math.trunc(input.availableQty)),
+  });
+  if (!siteBackorder.allowed) {
+    return {
+      channel: "ebay",
+      path: "site_only_backorder",
+      status: "skipped",
+      message: siteBackorder.message,
+      warnings: [siteBackorder.reason],
     };
   }
 

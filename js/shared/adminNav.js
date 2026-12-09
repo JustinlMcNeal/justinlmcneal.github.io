@@ -123,6 +123,10 @@ const BELL_THEME_PAGES = {
   listing_draft: '/pages/admin/ebay-listings.html',
   bundle_draft: '/pages/admin/ebay-listings.html',
   price_draft: '/pages/admin/ebay-listings.html',
+  site_profit: '/pages/admin/brain.html#site',
+  site_coupon: '/pages/admin/brain.html#site',
+  site_review: '/pages/admin/brain.html#site',
+  site_cta: '/pages/admin/brain.html#site',
 };
 
 const LISTING_THEME = 'listing_draft';

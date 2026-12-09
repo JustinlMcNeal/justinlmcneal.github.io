@@ -28,6 +28,7 @@ import {
   resolveSellerSku,
   type RelistCandidateRow,
 } from "./ebayRelistCandidateLoaders.ts";
+import { checkSiteBackorderGuard } from "./siteBackorderGuard.ts";
 
 export type RelistOutcomeStatus = "success" | "failed" | "skipped" | "manual" | "dry_run";
 
@@ -141,6 +142,20 @@ export async function handleEbayRelistFromProduct(params: HandleRelistParams): P
       quantity: reqQty,
       message: "eBay do-not-list — relist blocked for this product.",
       errors: ["ebay_do_not_list"],
+      syncContext: syncCtx,
+    }));
+  }
+
+  // brain/17-site-pod phase 6: site_only_backorder SKUs stay KK site only; refuse relist (fail closed).
+  const siteBackorder = await checkSiteBackorderGuard(client, { productId, action: "relist" });
+  if (!siteBackorder.allowed) {
+    return finish(buildResponse({
+      status: "skipped",
+      productId,
+      variantId,
+      quantity: reqQty,
+      message: siteBackorder.message,
+      errors: [siteBackorder.reason],
       syncContext: syncCtx,
     }));
   }

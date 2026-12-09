@@ -15,6 +15,12 @@ import {
   processEbayQuantityPatches,
 } from "../_shared/inventoryEbaySyncUtils.ts";
 import { syncEbayVariationChildQuantity } from "../_shared/inventoryEbayVariationSyncUtils.ts";
+import {
+  checkSiteBackorderGuard,
+  decideSiteBackorder,
+  flagStateFor,
+  loadSiteOnlyBackorderFlags,
+} from "../_shared/siteBackorderGuard.ts";
 
 const LOG_PREFIX = "[sync-ebay-inventory-quantity]";
 const UUID_RE = /^[0-9a-f-]{36}$/i;
@@ -144,6 +150,23 @@ Deno.serve(async (req) => {
     }
 
     try {
+      // brain/17-site-pod phase 6: refuse qty raise on site_only_backorder SKUs (fail closed).
+      const siteBackorder = await checkSiteBackorderGuard(serviceClient, {
+        productId: resolved.productId,
+        action: "qty_set",
+        targetQty: resolved.quantity,
+      });
+      if (!siteBackorder.allowed) {
+        return json({
+          ok: false,
+          mode,
+          error: siteBackorder.reason,
+          message: siteBackorder.message,
+          productId: resolved.productId,
+          variantId: resolved.variantId,
+        }, 409);
+      }
+
       const result = await syncEbayVariationChildQuantity({
         supabase: serviceClient,
         request: {
@@ -198,11 +221,33 @@ Deno.serve(async (req) => {
   const now = new Date().toISOString();
 
   try {
-    const candidates = await loadEbaySyncCandidates(serviceClient, {
+    const loadedCandidates = await loadEbaySyncCandidates(serviceClient, {
       variantIds: variantIds.length ? variantIds : undefined,
       productIds: productIds.length ? productIds : undefined,
       limit,
     });
+
+    // brain/17-site-pod phase 6: drop qty raises on site_only_backorder SKUs (fail closed); lowers toward 0 stay.
+    const siteBackorderFlags = await loadSiteOnlyBackorderFlags(
+      serviceClient,
+      loadedCandidates.map((c) => String(c.product_id)),
+    );
+    const siteBackorderRefused: { variantId: string; productId: string; reason: string }[] = [];
+    const candidates = loadedCandidates.filter((c) => {
+      const d = decideSiteBackorder({
+        flag: flagStateFor(siteBackorderFlags, String(c.product_id)),
+        action: "qty_set",
+        currentQty: c.ebay_current_qty,
+        targetQty: Math.max(0, Number(c.available_qty_nonneg ?? 0)),
+      });
+      if (!d.allowed) {
+        siteBackorderRefused.push({ variantId: String(c.variant_id), productId: String(c.product_id), reason: d.reason });
+      }
+      return d.allowed;
+    });
+    if (siteBackorderRefused.length) {
+      console.warn(LOG_PREFIX + " site_only_backorder refused", JSON.stringify(siteBackorderRefused));
+    }
 
     const run = await createInventorySyncRun(serviceClient, {
       channel: "ebay",

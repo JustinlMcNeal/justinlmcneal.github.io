@@ -29,6 +29,12 @@ import {
 } from "../_shared/inventoryAmazonSyncUtils.ts";
 
 import { hasActiveAmazonSellerConnection, readSyncEnvConfig } from "../_shared/amazonSyncAccountUtils.ts";
+import {
+  checkSiteBackorderGuard,
+  decideSiteBackorder,
+  flagStateFor,
+  loadSiteOnlyBackorderFlags,
+} from "../_shared/siteBackorderGuard.ts";
 
 
 
@@ -270,6 +276,25 @@ Deno.serve(async (req) => {
 
 
 
+      // brain/17-site-pod phase 6: inactive restock brings a listing back; refuse site_only_backorder (fail closed).
+      const { data: sobVariant } = await serviceClient
+        .from("product_variants")
+        .select("product_id")
+        .eq("id", variantIds[0])
+        .maybeSingle();
+      const siteBackorder = await checkSiteBackorderGuard(serviceClient, {
+        productId: String(sobVariant?.product_id || ""),
+        action: "relist",
+      });
+      if (!siteBackorder.allowed) {
+        return json({
+          ok: false,
+          mode: "inactive_restock",
+          error: siteBackorder.reason,
+          message: siteBackorder.message,
+        }, 409);
+      }
+
       const inactiveResult = await handleAmazonInactiveRestockSync({
 
         client: serviceClient,
@@ -322,7 +347,7 @@ Deno.serve(async (req) => {
 
 
 
-    const candidates = await loadAmazonSyncCandidates(serviceClient, {
+    const loadedCandidates = await loadAmazonSyncCandidates(serviceClient, {
 
       variantIds: variantIds.length ? variantIds : undefined,
 
@@ -333,6 +358,28 @@ Deno.serve(async (req) => {
     });
 
 
+
+    // brain/17-site-pod phase 6: drop qty raises on site_only_backorder SKUs (fail closed); lowers toward 0 stay.
+    const siteBackorderFlags = await loadSiteOnlyBackorderFlags(
+      serviceClient,
+      loadedCandidates.map((c) => String(c.product_id)),
+    );
+    const siteBackorderRefused: { variantId: string; productId: string; reason: string }[] = [];
+    const candidates = loadedCandidates.filter((c) => {
+      const d = decideSiteBackorder({
+        flag: flagStateFor(siteBackorderFlags, String(c.product_id)),
+        action: "qty_set",
+        currentQty: c.amazon_current_qty,
+        targetQty: Math.max(0, Number(c.available_qty_nonneg ?? 0)),
+      });
+      if (!d.allowed) {
+        siteBackorderRefused.push({ variantId: String(c.variant_id), productId: String(c.product_id), reason: d.reason });
+      }
+      return d.allowed;
+    });
+    if (siteBackorderRefused.length) {
+      console.warn(LOG_PREFIX + " site_only_backorder refused", JSON.stringify(siteBackorderRefused));
+    }
 
     const run = await createInventorySyncRun(serviceClient, {
 

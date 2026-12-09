@@ -2,11 +2,11 @@
  * KK storefront available stock helpers (Phase 7B).
  * Sellable qty = on_hand - reserved; exposed as variant.stock for customer UI.
  *
- * Backorder policy: available <= 0 is orderable (3–4 week backlog), not blocked.
+ * Backorder policy: available <= 0 is orderable (4–6 week backlog), not blocked.
  */
 
 /** Shared storefront shipping copy (product + checkout). */
-export const KK_BACKORDER_WEEKS = "3–4 weeks";
+export const KK_BACKORDER_WEEKS = "4–6 weeks";
 export const KK_IN_STOCK_SHIP = "1–2 business days";
 
 /** @param {number|null|undefined} available */
@@ -54,9 +54,9 @@ export function kkEstimatedDeliveryRange(hasBackorder) {
     d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
   if (hasBackorder) {
-    // 3–4 weeks ≈ 15–20 business days from order
-    const from = addBusinessDays(now, 15);
-    const to = addBusinessDays(now, 20);
+    // 4–6 weeks ≈ 20–30 business days from order
+    const from = addBusinessDays(now, 20);
+    const to = addBusinessDays(now, 30);
     return `${fmt(from)} – ${fmt(to)}`;
   }
 

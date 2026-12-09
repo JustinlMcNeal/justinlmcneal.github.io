@@ -20,6 +20,10 @@ export type PulseItem = {
     | "listing_draft"
     | "bundle_draft"
     | "price_draft"
+    | "site_profit"
+    | "site_coupon"
+    | "site_review"
+    | "site_cta"
     | "other";
   severity: PulseSeverity;
   sku?: string;

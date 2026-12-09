@@ -25,6 +25,10 @@
 // brain/13-restock-parcel phase 6: mode:"restock" — LIGHT, compute-only calibrate (same auth as store/score),
 // branches BEFORE runAllSensors, returns the parcel proposal JSON and writes zero bell rows / decisions.
 // The daily store path gets the same proposal from sensorRestockParcel (decision via buildProposalRow).
+// brain/17-site-pod phase 7: modes site_fire_sale_preview | site_fire_sale_confirm | site_fire_sale_undo |
+// site_backorder_flag — admin JWT only, LIGHT, branch BEFORE runAllSensors via _shared/brainSiteActCore.ts (pure).
+// One product-scoped promotions row per confirm; undo sets is_active false; flag-on refuses while eBay/Amazon is live.
+// Settings fail closed. No Stripe, no eBay/Amazon calls, no email/push, never creates direct15.
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bearerToken, constantTimeEqual, corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { runAllSensors } from "../_shared/brainPulseSensors.ts";
@@ -40,7 +44,7 @@ import {
   shouldSendPulse,
 } from "../_shared/brainPulseUtils.ts";
 import type { BrainNotificationRow } from "../_shared/brainPulseUtils.ts";
-import { insertDecision } from "../_shared/brainLog.ts";
+import { insertDecision, transitionDecision } from "../_shared/brainLog.ts";
 import { loadSkuScoresForPulse, runSkuScore, type PulseSkuScores } from "../_shared/brainScore.ts";
 import { rankPulseItemsByScore } from "../_shared/brainScoreCore.ts";
 import { buildProposalRow, type DecisionInsert } from "../_shared/brainLogCore.ts";
@@ -50,6 +54,7 @@ import { loadGovernorState } from "../_shared/brainGovernor.ts";
 import { createSupportDraft, ingestSupportMessages, isSupportAction, moveSupportDraft, parsePasteBody, SupportError } from "../_shared/brainSupport.ts";
 import { getAccessToken } from "../_shared/ebayUtils.ts";
 import { buildRestockParcelProposal } from "../_shared/parcelProposal.ts";
+import { isSiteActMode, runSiteAct, type SiteActMode } from "../_shared/brainSiteActCore.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
@@ -59,7 +64,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "chat" = heavy class (brain/11-push-and-chat phase 6): admin JWT only, runs before sensors, no cron. */
 /** "support" = light class (brain/12-support-drafts phase 6): admin JWT only, runs before sensors, no cron. */
 /** "restock" = light class (brain/13-restock-parcel phase 6): compute-only parcel proposal, runs before sensors, writes nothing. */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock";
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | SiteActMode;
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -509,6 +514,8 @@ Deno.serve(async (req) => {
       ? "support"
       : body?.mode === "restock"
       ? "restock"
+      : isSiteActMode(body?.mode)
+      ? body.mode
       : "preview";
     confirm = Boolean(body?.confirm);
     dryRun = body?.dry_run === true;
@@ -520,6 +527,19 @@ Deno.serve(async (req) => {
   }
 
   const service = createClient(supabaseUrl, supabaseServiceKey);
+
+  // brain/17-site-pod phase 7 — site fire sale + site-only backorder flag (LIGHT). Dispatches BEFORE runAllSensors
+  // and every other mode. Admin JWT only (cron secret / service key => 403). Settings fail closed (kill switch,
+  // act_type_enabled, daily_caps). Writes only promotions / products.site_only_backorder / brain_decisions.
+  if (isSiteActMode(mode)) {
+    const res = await runSiteAct(service, mode, {
+      isCron,
+      adminUserId,
+      body: reqBody,
+      deps: { loadGovernorState, insertDecision, transitionDecision },
+    });
+    return json(res.body, res.http);
+  }
 
   // brain/12-support-drafts phase 6 — buyer-message drafts (LIGHT). Dispatches BEFORE runAllSensors and
   // every other mode. Admin JWT only (cron secret / service key => 403). Works with acts_enabled false and

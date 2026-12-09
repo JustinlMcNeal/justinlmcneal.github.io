@@ -15,6 +15,7 @@ import {
   readSyncEnvConfig,
 } from "./amazonSyncAccountUtils.ts";
 import type { SaleChannelTargetResult } from "./saleChannelSyncTypes.ts";
+import { checkSiteBackorderGuard } from "./siteBackorderGuard.ts";
 
 export type SaleAmazonTargetInput = {
   // deno-lint-ignore no-explicit-any
@@ -144,6 +145,24 @@ export async function runSaleAmazonTarget(
     ...item,
     quantity: targetQty,
   }));
+
+  // brain/17-site-pod phase 6: refuse qty raise on site_only_backorder SKUs (fail closed); lowers toward 0 stay allowed.
+  const currentQtys = candidates.map((c) => c.amazon_current_qty);
+  const siteBackorder = await checkSiteBackorderGuard(input.supabase, {
+    productId: input.productId,
+    action: "qty_set",
+    currentQty: currentQtys.some((q) => q == null) ? null : Math.min(...(currentQtys as number[])),
+    targetQty,
+  });
+  if (!siteBackorder.allowed) {
+    return {
+      channel: "amazon",
+      path: "site_only_backorder",
+      status: "skipped",
+      message: siteBackorder.message,
+      warnings: [siteBackorder.reason],
+    };
+  }
 
   const now = new Date().toISOString();
   const run = await createInventorySyncRun(input.supabase, {

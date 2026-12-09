@@ -11,6 +11,7 @@
  */
 import type { PulseItem } from "./brainPulseUtils.ts";
 import { buildRestockParcelProposal } from "./parcelProposal.ts";
+import { runSiteSensors } from "./brainSiteSensors.ts";
 
 // deno-lint-ignore no-explicit-any
 type Sb = any;
@@ -557,6 +558,8 @@ export async function runAllSensors(client: Sb): Promise<PulseItem[]> {
     sensorRevive(client),
     sensorVelocity(client),
     sensorRestockParcel(client),
+    // brain/17 phase 3: site sensors (read-only, proposeOnly; store stamps levers via THEME_LEVERS, no insertDecision here)
+    runSiteSensors(client) as Promise<PulseItem[]>,
   ]);
   return batches.flat();
 }
