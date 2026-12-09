@@ -2696,6 +2696,58 @@ serve(async (req) => {
 
       const existing = current.data as Record<string, unknown>;
 
+      // ORDER_DISCOUNT promotions (e.g. "Charms/Beanies - buy 2+ save 10%") allow exactly ONE discount
+      // rule. The VOLUME_DISCOUNT normalization below prepends a qty-1 0% baseline rule, which eBay rejects
+      // with 38257 ("This promotion type supports only one discount rule for the item promotion.").
+      // For ORDER_DISCOUNT: keep the live rules exactly as read (minQuantity, ruleOrder, benefit key) and
+      // only change the percent of the matching tier. Refuse rather than add, drop or renumber rules.
+      const existingRules = Array.isArray(existing.discountRules)
+        ? (existing.discountRules as Array<Record<string, unknown>>)
+        : [];
+      const hasQty1Rule = existingRules.some((r) => {
+        const spec = r?.discountSpecification as Record<string, unknown> | undefined;
+        return Number(spec?.minQuantity) === 1;
+      });
+      if (existing.promotionType === "ORDER_DISCOUNT" || (existingRules.length === 1 && !hasQty1Rule)) {
+        const wanted = new Map<number, number>();
+        for (const raw of tiers as Array<{ minQuantity: number; percentOff: number }>) {
+          const q = Number(raw?.minQuantity);
+          const pct = Number(raw?.percentOff);
+          if (Number.isFinite(q) && q >= 2 && Number.isFinite(pct) && pct >= 0) wanted.set(q, pct);
+        }
+        if (!wanted.size) throw new Error("ORDER_DISCOUNT update needs one tier at quantity 2+");
+        const matched = new Set<number>();
+        const orderRules = existingRules.map((r) => {
+          const spec = (r?.discountSpecification ?? {}) as Record<string, unknown>;
+          const ben = (r?.discountBenefit ?? {}) as Record<string, unknown>;
+          const q = Number(spec?.minQuantity);
+          if (!wanted.has(q)) return r;
+          matched.add(q);
+          const pct = String(Math.round(wanted.get(q) as number));
+          const benefitKey = "percentageOffItem" in ben && !("percentageOffOrder" in ben) ? "percentageOffItem" : "percentageOffOrder";
+          return { ...r, discountBenefit: { ...ben, [benefitKey]: pct } };
+        });
+        const unmatched = [...wanted.keys()].filter((q) => !matched.has(q));
+        if (unmatched.length || orderRules.length !== existingRules.length || !orderRules.length) {
+          throw new Error(
+            `ORDER_DISCOUNT promotion has no live rule for quantity ${unmatched.join(",") || "(none)"}; refusing to add or reshape rules`,
+          );
+        }
+        const orderPromo: Record<string, unknown> = {
+          ...existing,
+          promotionStatus: "SCHEDULED",
+          discountRules: orderRules,
+        };
+        const orderResult = await ebayFetch(accessToken, "PUT", `${MKTG_API}/item_promotion/${promotionId}`, orderPromo);
+        if (!orderResult.ok && orderResult.status !== 204) {
+          throw new Error(`Update volume discount failed (${orderResult.status}): ${JSON.stringify(orderResult.data)}`);
+        }
+        return new Response(
+          JSON.stringify({ success: true, promotionId }),
+          { headers: corsHeaders }
+        );
+      }
+
       const sortedTiers = [...tiers]
         .map((t: { minQuantity: number; percentOff: number }) => ({
           minQuantity: Number(t.minQuantity),
