@@ -4,9 +4,9 @@
 
 **Done when:** One real listing has a confirmed text change and a successful undo, both logged as an experiment and an act, with do-not-list and the kill switch honored. Image gaps are proposals only. No listing was ended. Every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-08)
 
-**Auto-chain:** on
+**Auto-chain:** off
 **Gated phases:** 11, 12
 **Auto-run-gated:** off
 
@@ -116,7 +116,7 @@ Safe beside plan 13 (parcel), which does not touch these files.
 
 ## Execution locks
 
-- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Promote sets Status Active and **Auto-chain:** off. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
 - Proof is Node 24: `node scripts/brain/14-listing-acts-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
 - SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
 - Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
