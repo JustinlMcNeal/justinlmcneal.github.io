@@ -108,7 +108,7 @@ const BELL_THEME_PAGES = {
   health: '/pages/admin/brain.html#usage',
   experiment: '/pages/admin/brain.html#experiments',
   velocity: '/pages/admin/ebay-listings.html',
-  support: '/pages/admin/lineItemsOrders.html',
+  support: '/pages/admin/brain.html#support',
 };
 
 /** Today's date (YYYY-MM-DD) in America/New_York, matching created_for_date. */

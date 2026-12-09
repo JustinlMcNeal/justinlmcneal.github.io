@@ -29,6 +29,10 @@
 // without mutating), then moves it approved -> acted (or approved -> failed on a DB write error).
 // Plan 11 phase 5: settings_update also accepts boolean email_fallback (brain_settings column from
 // 20261223); it is only selected when the patch carries it, so other updates work before that migration.
+// Plan 12 phase 10: admin-only { mode: "support_send", draft_id } sends one approved support draft via the
+// eBay Message API send_message, gated by SUPPORT_CAN_SEND (README can_send mirror, false today),
+// conversation_id, an approved decision and checkActGate("support_send"). Refusals: draft_not_approved /
+// can_send_false / missing_conversation_id / decision_unavailable / gate codes / send_failed.
 // Every refusal returns { ok:false, error, reason }. Lookup errors fail closed.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
@@ -69,7 +73,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -1055,8 +1059,202 @@ async function handleUndo(
   });
 }
 
-async function handle(req: Request): Promise<Response> {
-  if (req.method === "OPTIONS") {
+// ---------------------------------------------------------------
+// support_send (brain/12-support-drafts phase 10) — always scaffolded, runtime-gated.
+// ---------------------------------------------------------------
+
+/**
+ * Capability flag mirrored from docs/plans/brain/12-support-drafts/README.md `can_send`
+ * (CAPABILITY.md; phase 8 recorded false: commerce.message scope absent). An Edge function
+ * cannot read the README at runtime, so this constant is the code-side copy.
+ * Flip to true ONLY after the README `can_send` becomes true via a phase 8 re-check
+ * (Justin adds commerce.message to the eBay app + re-consents). Never flip it from this plan.
+ */
+const SUPPORT_CAN_SEND = false;
+const SUPPORT_SEND_ACT_TYPE = "support_send";
+const SUPPORT_SEND_URL = `${EBAY_API}/commerce/message/v1/send_message`;
+/** Commerce Message API messageText limit. */
+const SUPPORT_MESSAGE_MAX = 2000;
+
+/** eBay error ids only (never the response body, which may echo message text). */
+async function ebayErrorIds(res: Response): Promise<string> {
+  try {
+    const j = await res.json();
+    // deno-lint-ignore no-explicit-any
+    const errs = Array.isArray((j as any)?.errors) ? (j as any).errors : [];
+    // deno-lint-ignore no-explicit-any
+    const ids = errs.map((e: any) => e?.errorId).filter((v: unknown) => v !== undefined && v !== null);
+    return ids.length ? ` errorId ${ids.join(",")}` : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Admin-only { mode: "support_send", draft_id }. Order (fail closed, nothing sent on any refusal):
+ * draft approved -> SUPPORT_CAN_SEND -> conversation_id -> draft_text -> decision approved ->
+ * checkActGate("support_send") (act_type_enabled.support_send + int daily_caps.support_send) ->
+ * eBay user token -> exactly one POST send_message. Send failure: error written onto the draft,
+ * no status change. Success: draft approved -> sent, decision approved -> acted, one brain_act_log
+ * row act_type support_send status applied (ids only; never buyer or draft text).
+ * Flags are NOT enabled here and no settings are seeded (owner shallow-merges later).
+ */
+async function handleSupportSend(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  draftId: string,
+  userId: string,
+): Promise<Response> {
+  const base = { mode: "support_send", draft_id: draftId };
+
+  // 1) Draft must exist and be approved.
+  const { data: draft, error: draftErr } = await service
+    .from("brain_support_drafts")
+    .select("id, status, conversation_id, draft_text, decision_id, notification_id")
+    .eq("id", draftId)
+    .maybeSingle();
+  if (draftErr) return refuse("draft_lookup_failed", draftErr.message, base, 500);
+  if (!draft) return refuse("draft_not_found", "That support draft no longer exists.", base, 404);
+  if (draft.status !== "approved") {
+    return refuse("draft_not_approved", `Only approved drafts can be sent (this one is ${draft.status}).`, base);
+  }
+
+  // 2) Capability (README can_send mirror).
+  if (!SUPPORT_CAN_SEND) {
+    return refuse(
+      "can_send_false",
+      "Sending through the eBay Message API is off (can_send = false: commerce.message scope missing). Use Copy instead.",
+      base,
+    );
+  }
+
+  // 3) Conversation id + text to send.
+  const conversationId = typeof draft.conversation_id === "string" ? draft.conversation_id.trim() : "";
+  if (!conversationId) {
+    return refuse("missing_conversation_id", "This draft has no eBay conversation_id, so it can only be copied.", base);
+  }
+  const messageText = typeof draft.draft_text === "string" ? draft.draft_text.trim() : "";
+  if (!messageText) return refuse("empty_draft_text", "The draft has no reply text to send.", base);
+  if (messageText.length > SUPPORT_MESSAGE_MAX) {
+    return refuse("draft_too_long", `The reply is over ${SUPPORT_MESSAGE_MAX} characters; shorten it or copy it.`, base);
+  }
+
+  // 4) Decision log — fail closed: no send that skips the decision log.
+  const decisionId = typeof draft.decision_id === "string" ? draft.decision_id : "";
+  if (!UUID_RE.test(decisionId)) {
+    return refuse("decision_unavailable", "This draft has no decision row, so nothing was sent.", base);
+  }
+  const { data: dRow, error: dErr } = await service
+    .from("brain_decisions")
+    .select("id, status")
+    .eq("id", decisionId)
+    .maybeSingle();
+  if (dErr) return refuse("decision_unavailable", "Could not read the draft's decision; nothing was sent.", { ...base, detail: dErr.message }, 500);
+  if (!dRow || dRow.status !== "approved") {
+    return refuse(
+      "decision_unavailable",
+      `The draft's decision is ${dRow ? dRow.status : "missing"}, not approved; nothing was sent.`,
+      { ...base, decision_id: decisionId },
+    );
+  }
+
+  // 5) Seatbelt gate (settings_unavailable / kill_switch_off / act_type_disabled / daily_cap_unconfigured / daily_cap_reached).
+  const gate = await loadActGate(service, SUPPORT_SEND_ACT_TYPE);
+  if (!gate.ok) return refuse(gate.code, gate.reason, base);
+  const cap = gate.cap;
+
+  // 6) eBay user OAuth token (same helper as confirm / undo).
+  let accessToken: string;
+  try {
+    accessToken = await getAccessToken(createServiceClient());
+  } catch (e) {
+    return refuse("ebay_not_connected", "Could not get an eBay token; nothing sent.", { ...base, detail: errMsg(e), cap }, 503);
+  }
+
+  // 7) Exactly one send_message POST.
+  let sendError: string | null = null;
+  try {
+    const res = await fetch(SUPPORT_SEND_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "X-EBAY-C-MARKETPLACE-ID": "EBAY_US",
+      },
+      body: JSON.stringify({ conversationId, messageText }),
+    });
+    if (!res.ok) sendError = `ebay_send_failed: HTTP ${res.status}${await ebayErrorIds(res)}`;
+    else await res.body?.cancel();
+  } catch (e) {
+    sendError = `ebay_send_failed: ${errMsg(e)}`;
+  }
+
+  if (sendError) {
+    // Error onto the draft only; status stays approved, decision stays approved.
+    const { error: noteErr } = await service
+      .from("brain_support_drafts")
+      .update({ error: sendError })
+      .eq("id", draftId)
+      .eq("status", "approved");
+    if (noteErr) console.error(LOG_PREFIX, "support_send_error_note_failed", draftId, noteErr.message);
+    console.warn(LOG_PREFIX, "support_send failed", draftId, sendError);
+    return refuse("send_failed", "eBay did not accept the reply; the draft is still approved.", {
+      ...base,
+      detail: sendError,
+      decision_id: decisionId,
+      cap,
+    });
+  }
+
+  // 8) Sent: bookkeeping is best-effort and reported (the message already went out).
+  const bookkeepingErrors: string[] = [];
+  const { data: moved, error: moveErr } = await service
+    .from("brain_support_drafts")
+    .update({ status: "sent", status_note: "support_send", error: null })
+    .eq("id", draftId)
+    .eq("status", "approved")
+    .select("id");
+  if (moveErr) bookkeepingErrors.push(`draft_update_failed: ${moveErr.message}`);
+  else if (!Array.isArray(moved) || moved.length === 0) bookkeepingErrors.push("draft_update_failed: draft left approved during send");
+
+  let decisionStatus = "approved";
+  try {
+    await transitionDecision(service, decisionId, "acted", `support_send: draft ${draftId} sent`);
+    decisionStatus = "acted";
+  } catch (e) {
+    bookkeepingErrors.push(`decision_transition_failed: ${errMsg(e)}`);
+  }
+
+  const { data: actRow, error: actErr } = await service
+    .from("brain_act_log")
+    .insert({
+      notification_id: draft.notification_id && UUID_RE.test(String(draft.notification_id)) ? draft.notification_id : null,
+      act_type: SUPPORT_SEND_ACT_TYPE,
+      status: "applied",
+      error: null,
+      created_by: userId,
+      decision_id: decisionId,
+    })
+    .select("id")
+    .maybeSingle();
+  if (actErr) bookkeepingErrors.push(`act_log_insert_failed: ${actErr.message}`);
+
+  if (bookkeepingErrors.length) console.error(LOG_PREFIX, "support_send_bookkeeping", draftId, bookkeepingErrors.join("; "));
+  console.log(LOG_PREFIX, "support_send", draftId);
+  return json({
+    ok: true,
+    ...base,
+    draft_status: moveErr || !Array.isArray(moved) || moved.length === 0 ? "approved" : "sent",
+    decision_id: decisionId,
+    decision_status: decisionStatus,
+    act_log_id: actRow?.id ?? null,
+    cap: { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) },
+    ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+
+async function handle(req: Request): Promise<Response> {  if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: corsHeadersJson });
   }
   if (req.method !== "POST") {
@@ -1098,8 +1296,10 @@ async function handle(req: Request): Promise<Response> {
     ? "undo"
     : body?.mode === "settings_update"
     ? "settings_update"
+    : body?.mode === "support_send"
+    ? "support_send"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo" or "settings_update".', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update" or "support_send".', {}, 400);
   if (mode === "settings_update") {
     // Not gated by the kill switch: this is how acts_enabled gets turned back on.
     return await handleSettingsUpdate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
@@ -1111,7 +1311,13 @@ async function handle(req: Request): Promise<Response> {
     }
     return await handleUndo(createClient(supabaseUrl, supabaseServiceKey), actLogId, admin.userId);
   }
-  const notificationId = typeof body?.notification_id === "string" ? body.notification_id.trim() : "";
+  if (mode === "support_send") {
+    const draftId = typeof body?.draft_id === "string" ? body.draft_id.trim() : "";
+    if (!UUID_RE.test(draftId)) {
+      return refuse("invalid_draft_id", "draft_id must be a brain_support_drafts uuid.", {}, 400);
+    }
+    return await handleSupportSend(createClient(supabaseUrl, supabaseServiceKey), draftId, admin.userId);
+  }  const notificationId = typeof body?.notification_id === "string" ? body.notification_id.trim() : "";
   if (!UUID_RE.test(notificationId)) {
     return refuse("invalid_notification_id", "notification_id must be a bell item uuid.", {}, 400);
   }

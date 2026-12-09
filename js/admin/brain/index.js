@@ -7,7 +7,7 @@ import { initAdminNav } from "/js/shared/adminNav.js";
 import { requireAdmin } from "/js/shared/guard.js";
 import { renderEmpty } from "./empty.js";
 
-export const TAB_IDS = ['today', 'decisions', 'experiments', 'scores', 'revive', 'acts', 'gate', 'usage', 'chat'];
+export const TAB_IDS = ['today', 'decisions', 'experiments', 'scores', 'revive', 'acts', 'gate', 'usage', 'chat', 'support'];
 const DEFAULT_TAB = "today";
 
 const LOADERS = {
@@ -20,6 +20,7 @@ const LOADERS = {
   gate: () => import("./gate.js"),
   usage: () => import("./usage.js"),
   chat: () => import("./chat.js"), // plan 11 phase 7
+  support: () => import("./support.js"), // plan 12 phase 7
 };
 
 const mounted = new Set();

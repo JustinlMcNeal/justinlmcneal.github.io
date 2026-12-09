@@ -16,7 +16,7 @@ $statePath = Join-Path $env:USERPROFILE ".config\kk-crew-dispatch\dispatched.jso
 function Read-State([string]$path) {
   $map = @{}
   if (Test-Path $path) {
-    $raw = Get-Content $path -Raw
+    $raw = [System.IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding($false)))
     if ($raw -and $raw.Trim()) {
       (ConvertFrom-Json $raw).PSObject.Properties | ForEach-Object { $map[$_.Name] = $_.Value }
     }
@@ -26,7 +26,7 @@ function Read-State([string]$path) {
 
 function Save-State([string]$path, [hashtable]$map) {
   New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
-  $map | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding UTF8
+  [System.IO.File]::WriteAllText($path, ($map | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
 }
 
 function Read-Phases([string]$file) {

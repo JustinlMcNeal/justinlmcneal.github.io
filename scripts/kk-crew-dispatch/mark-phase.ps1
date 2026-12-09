@@ -57,19 +57,21 @@ try {
   }
   if (-not $acquired) { throw "Timed out waiting for Local\KKCrewPhasesFileLock" }
 
-  $lines = Get-Content $phasesFile
-  $updated = $false
-  $out = @()
-  foreach ($line in $lines) {
-    if ($line -match "^(\|\s*$Phase\s*\|[^|]*\|)\s*[^|]*\s*(\|.*)$") {
-      $out += ($Matches[1] + " $Status " + $Matches[2])
-      $updated = $true
-    } else {
-      $out += $line
-    }
-  }
-  if (-not $updated) { throw "Phase $Phase row not found in $phasesFile" }
-  Set-Content -Path $phasesFile -Value $out -Encoding UTF8
+  # UTF-8 without BOM, explicit: Windows PowerShell 5.1 Get-Content/Set-Content default to ANSI/BOM and
+  # turn em dashes etc. into mojibake. Keep every other byte (incl. line endings) unchanged.
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  $raw = [System.IO.File]::ReadAllText($phasesFile, $utf8NoBom)
+  if ($raw.Length -gt 0 -and $raw[0] -eq [char]0xFEFF) { $raw = $raw.Substring(1) }
+  # Work on the whole text (no line splitting, so CRLF and the newline after the row stay intact).
+  # (?m) makes ^ match at each line start; [^\S\r\n] is horizontal whitespace; [^|\r\n] never crosses a line.
+  $rowPattern = "(?m)^(\|\s*$Phase\s*\|[^|\r\n]*\|)[^\S\r\n]*[^|\r\n]*?[^\S\r\n]*(\|)"
+  $rowRegex = New-Object System.Text.RegularExpressions.Regex($rowPattern)
+  $hits = $rowRegex.Matches($raw).Count
+  if ($hits -eq 0) { throw "Phase $Phase row not found in $phasesFile" }
+  if ($hits -gt 1) { throw "Phase $Phase row matched $hits times in $phasesFile; refusing to guess" }
+  $safeStatus = $Status.Replace('$', '$$')
+  $updatedText = $rowRegex.Replace($raw, ('${1} ' + $safeStatus + ' ${2}'), 1)
+  [System.IO.File]::WriteAllText($phasesFile, $updatedText, $utf8NoBom)
   Write-Host "Updated $phasesFile phase $Phase -> $Status"
 }
 finally {

@@ -18,6 +18,10 @@
 // imports). (b) store: after a successful non-dry_run upsert, ONE admin digest push for newly written
 // severity=action rows whose theme is enabled in brain_push_prefs (x-cron-secret; failure => push_error,
 // never fails the store). (c) send: skips sendPulseEmail when brain_settings.email_fallback === false.
+// brain/12-support-drafts phase 6: mode:"support" — admin JWT only, LIGHT (ignores kill switch / acts_enabled),
+// branches BEFORE runAllSensors; actions paste|approve|reject|copy via _shared/brainSupport.ts (draft row +
+// proposed decision + support/action bell + best-effort push). No eBay calls, no send.
+// Phase 9: action "ingest" (read-only Message API poll) is runtime-gated by SUPPORT_CAN_READ (false today).
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bearerToken, constantTimeEqual, corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { runAllSensors } from "../_shared/brainPulseSensors.ts";
@@ -40,6 +44,8 @@ import { buildProposalRow, type DecisionInsert } from "../_shared/brainLogCore.t
 import { autoRevertAllowed, cancelStaleProposals, evaluateActiveExperiments } from "../_shared/brainExperiment.ts";
 import { runRevivePass } from "../_shared/brainRevive.ts";
 import { loadGovernorState } from "../_shared/brainGovernor.ts";
+import { createSupportDraft, ingestSupportMessages, isSupportAction, moveSupportDraft, parsePasteBody, SupportError } from "../_shared/brainSupport.ts";
+import { getAccessToken } from "../_shared/ebayUtils.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
@@ -47,7 +53,8 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "evaluate" = light class (brain/07-learning-loop): nightly experiment judge, same auth, runs before sensors. */
 /** "heartbeat" = light class (brain/09-trust-and-seatbelts phase 7): 8 AM ET check that the 7 AM store build fired; runs before sensors. */
 /** "chat" = heavy class (brain/11-push-and-chat phase 6): admin JWT only, runs before sensors, no cron. */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat";
+/** "support" = light class (brain/12-support-drafts phase 6): admin JWT only, runs before sensors, no cron. */
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support";
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -493,6 +500,8 @@ Deno.serve(async (req) => {
       ? "heartbeat"
       : body?.mode === "chat"
       ? "chat"
+      : body?.mode === "support"
+      ? "support"
       : "preview";
     confirm = Boolean(body?.confirm);
     dryRun = body?.dry_run === true;
@@ -504,6 +513,64 @@ Deno.serve(async (req) => {
   }
 
   const service = createClient(supabaseUrl, supabaseServiceKey);
+
+  // brain/12-support-drafts phase 6 — buyer-message drafts (LIGHT). Dispatches BEFORE runAllSensors and
+  // every other mode. Admin JWT only (cron secret / service key => 403). Works with acts_enabled false and
+  // the kill switch on (drafts never touch a marketplace). Decisions/bells carry draft id + template only.
+  if (mode === "support") {
+    if (isCron || !adminUserId) {
+      return json({ ok: false, mode: "support", error: "support_requires_admin_jwt", written: 0 }, 403);
+    }
+    const action = reqBody.action;
+    // brain/12-support-drafts phase 9 — action "ingest" (on-demand, read-only). Runtime-gated by
+    // SUPPORT_CAN_READ in _shared/brainSupport.ts (README can_read). While false => 409 can_read_false
+    // with a plain reason, no token read, no eBay call. Never sends; no webhook topic; no cron.
+    if (action === "ingest") {
+      try {
+        const res = await ingestSupportMessages(service, {
+          supabaseUrl,
+          cronSecret,
+          getToken: () => getAccessToken(service),
+          limit: typeof reqBody.limit === "number" ? reqBody.limit : undefined,
+        });
+        return json({ ok: true, mode: "support", action, ...res, written: res.created.length }, 200);
+      } catch (e) {
+        if (e instanceof SupportError) {
+          console.error(LOG_PREFIX, "support_ingest", e.code);
+          return json({ ok: false, mode: "support", action, error: e.code, detail: e.message, ...e.extra }, e.http);
+        }
+        const msg = errMsg(e);
+        console.error(LOG_PREFIX, "support_ingest_failed", msg);
+        return json({ ok: false, mode: "support", action, error: "support_ingest_failed", detail: msg }, 500);
+      }
+    }
+    if (!isSupportAction(action)) {
+      return json({ ok: false, mode: "support", error: "unknown_action", allowed: ["paste", "approve", "reject", "copy", "ingest"] }, 400);
+    }
+    try {
+      switch (action) {
+        case "paste": {
+          const input = parsePasteBody(reqBody);
+          const res = await createSupportDraft(service, input, { supabaseUrl, cronSecret, actor: "support" });
+          return json({ ok: true, mode: "support", action, ...res, written: 1 }, 200);
+        }
+        case "approve":
+        case "reject":
+        case "copy": {
+          const res = await moveSupportDraft(service, action, reqBody, adminUserId);
+          return json({ ok: true, mode: "support", action, ...res }, 200);
+        }
+      }
+    } catch (e) {
+      if (e instanceof SupportError) {
+        console.error(LOG_PREFIX, "support_" + action, e.code);
+        return json({ ok: false, mode: "support", action, error: e.code, detail: e.message, ...e.extra }, e.http);
+      }
+      const msg = errMsg(e);
+      console.error(LOG_PREFIX, "support_failed", msg);
+      return json({ ok: false, mode: "support", action, error: "support_failed", detail: msg }, 500);
+    }
+  }
 
   // brain/11-push-and-chat phase 6 — admin chat (HEAVY). Dispatches BEFORE runAllSensors and every
   // other mode so a question never scrapes Pulse sensors. Admin JWT only (cron secret / service key => 403).

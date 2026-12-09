@@ -1,4 +1,4 @@
-﻿# KK Brain decision log — phases
+# KK Brain decision log — phases
 
 **One-and-done.** Auto-chain is on (owner order 2026-12-07). Gated phases 11, 12, 13, 14 are run by Cursor Auto under the standing go in the README, with no per-step approval. Authoring: [`../../../plan-authoring.md`](../../../plan-authoring.md).
 

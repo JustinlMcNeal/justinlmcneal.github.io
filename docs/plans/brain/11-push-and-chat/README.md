@@ -4,9 +4,9 @@
 
 **Done when:** `brain_push_prefs` is live (ten themes seeded enabled, admin SELECT, anon revoked); `send-push-notification` refuses unauthenticated callers and forged unsigned `service_role` JWTs (`401`) while still accepting Stripe's real service-role order push and admin JWT / cron-secret Brain pushes; a successful `mode:"store"` run emits **at most one** admin digest push covering newly written `severity = 'action'` items whose themes are enabled (info/warn never push; prefs unread → skip themed push; cron/themed calls force `target:"admin"`); `mode:"chat"` on `brain-ebay-pulse` is admin JWT only, pauses when `usage_week_pct` is null/`>= 70`, reads an allowlisted Brain column set, can insert one `proposed` decision + one `warn` bell row, and never imports act/marketplace clients; Brain UI mounts through Plan 10's `index.js` pattern (`#chat` + Usage prefs subsection — no extra `brain.html` script tags); `email_fallback` lands on `brain_settings` (default `true`), flips to `false` via `settings_update` **only when smoke `sent >= 1`**, and gates `mode:"send"` only; push+chat smoke sit in `EVIDENCE.md`; plan 02 README states the honest delivery status.
 
-**Status:** Active
+**Status:** Done (2026-12-08)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Auto-run-gated:** on
 
@@ -86,7 +86,7 @@ NOT:  solo beside anything; two chats editing send-push-notification, brain-ebay
 ## How to execute
 
 1. Wait until plans **09** and **10** are `Done`. Leave Auto-chain off until promoted.
-2. **One-command start (`Smojo`):** tell Smojo `"complete plan 11-push-and-chat"`. Smojo verifies 09+10 are `Done` and no conflicting shared-file plan is `Active`, sets `**Status:** Active`, `**Auto-chain:** on`, and `**Auto-run-gated:** on` across this README and indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
+2. **One-command start (`Smojo`):** tell Smojo `"complete plan 11-push-and-chat"`. Smojo verifies 09+10 are `Done` and no conflicting shared-file plan is `Active`, sets `**Status:** Done (2026-12-08)`, `**Auto-chain:** off`, and `**Auto-run-gated:** on` across this README and indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
 3. Chat slug: `Do KK brain/push-and-chat phase N` (one phase per chat; Waves 3 & 5 update `PHASES.md` atomically via `mark-phase.ps1`).
 4. Phases 1–9 write files + Node/`node --check`; Phases 10–11 run sequentially (`solo`) using `brain-exec-sql.mjs`, `supabase functions deploy`, and admin smoke invokes, recording proofs in `EVIDENCE.md`.
 5. Phase 14 sets Status `Done (YYYY-MM-DD)` and `**Auto-chain:** off` here, plus `Done (YYYY-MM-DD)` in `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`.
@@ -100,7 +100,7 @@ Soft notes only — does not change locks, phases, or Done criteria. Steal list:
 
 _Recorded 2026-12-08 by Smojo (phase 1, read-only inspection; no deploy, no push, no keys printed)._
 
-- **Gate:** `09-trust-and-seatbelts` = `Done (2026-12-07)`, `10-brain-page` = `Done (2026-12-08)`. Promote gate met; this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md` all read **Active**. `**Auto-chain:** on` and `**Auto-run-gated:** on` preserved.
+- **Gate:** `09-trust-and-seatbelts` = `Done (2026-12-07)`, `10-brain-page` = `Done (2026-12-08)`. Promote gate met; this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md` all read **Active**. `**Auto-chain:** off` and `**Auto-run-gated:** on` preserved.
 - **Callers of `send-push-notification`:** (1) `stripe-webhook/index.ts` ~L802 — `Authorization: Bearer <service role>`, body `{ title, body, url:"/pages/admin/lineItemsOrders.html", tag:"order-…", target:"admin" }`, **no theme**; (2) `pages/admin/settings.html` push composer (~L716–735), behind `PRIVILEGED_ADMIN_ACTIONS_DISABLED = true` (L651). No Brain caller yet.
 - **Auth gap — partly closed already (drift from README "Why"):** the working tree carries an uncommitted **SECURITY-AUDIT F2 hotfix (2026-12-07)** in `send-push-notification/index.ts`: `authorizeCaller` accepts (a) exact `SUPABASE_SERVICE_ROLE_KEY` bearer (constant-time) or a legacy service-role JWT verified via `GET /auth/v1/admin/users` = 200 (forged unsigned JWT → 401), (b) `CRON_SECRET` via `x-cron-secret` or Bearer (constant-time), (c) admin JWT via `requireAdminJson`. CORS already allows `x-cron-secret`. A `dryRun:true` body returns auth/target/subscription count without sending. **Still missing for phase 3:** theme/themes prefs gate, forced `target:"admin"` for themed + cron calls (today `target` defaults to `"all"`), admin `mode:"prefs"`. Phase 3 should extend this hotfix, not rewrite it.
 - **Empty Bearer on settings.html:** the **push send** path is already fixed by the hotfix (session `access_token`, L727–732). Other privileged actions in `settings.html` (L667, L705, L854, L881, L926) still send `Bearer ${""}` and are blocked by `PRIVILEGED_ADMIN_ACTIONS_DISABLED` — out of scope; leave as-is.

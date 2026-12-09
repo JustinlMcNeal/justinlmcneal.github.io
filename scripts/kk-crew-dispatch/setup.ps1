@@ -1,4 +1,4 @@
-﻿# Register a Grok Bot webhook peer for KK Crew dispatch.
+# Register a Grok Bot webhook peer for KK Crew dispatch.
 # Usage: .\setup.ps1 -Name smojo -Url 'https://…' [-Default]
 # Sender key: prompted securely, or env GROKBOT_KEY for one-shot (not logged).
 
@@ -29,7 +29,7 @@ if ($Remove) {
   $cfg = Get-Content $configPath -Raw | ConvertFrom-Json
   $cfg.bots = @($cfg.bots | Where-Object { $_.name -ne $Remove })
   if ($cfg.default -eq $Remove) { $cfg.default = ($cfg.bots | Select-Object -First 1).name }
-  $cfg | ConvertTo-Json -Depth 6 | Set-Content $configPath -Encoding utf8
+  [System.IO.File]::WriteAllText($configPath, ($cfg | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
   Write-Host "Removed $Remove"
   exit 0
 }
@@ -68,7 +68,7 @@ $bot = [pscustomobject]@{ name = $Name; url = $Url; key = $key }
 $cfg.bots = @($cfg.bots) + @($bot)
 if ($Default -or -not $cfg.default) { $cfg.default = $Name }
 
-$cfg | ConvertTo-Json -Depth 6 | Set-Content $configPath -Encoding utf8
+[System.IO.File]::WriteAllText($configPath, ($cfg | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
 # Best-effort lockdown (ignore failures — config still usable)
 try {
   $grant = '{0}:(R,W)' -f $env:USERNAME

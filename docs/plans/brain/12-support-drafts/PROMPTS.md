@@ -10,9 +10,9 @@ Hard rules for every block: no marketplace write and no buyer send unless this b
 ```text
 Do KK brain/support-drafts phase 1. SOLO.
 
-Read: this plan README + PHASES phase 1; ENDGAME function-cap lock; docs/plans/brain/02-ebay-pulse/SUPPORT-DRAFT-HOOK.md; supabase/functions/_shared/ebayUtils.ts scopes; ebay-refresh-token; pages/admin/settings.html EBAY_SCOPES; ebay-webhook topics; docs/ebayAPI/ebayAPI_001.md §3.3; ebay-sync-orders orders_raw/line_items_raw writes; plan 09/10/11 README Status + mount/push contracts; count supabase/functions folders; confirm migration prefix 20261224 unused.
+Read: this plan README + PHASES phase 1; ENDGAME function-cap lock; docs/plans/brain/02-ebay-pulse/SUPPORT-DRAFT-HOOK.md; supabase/functions/_shared/ebayUtils.ts scopes; ebay-refresh-token; pages/admin/settings.html EBAY_SCOPES; ebay-webhook topics; docs/ebayAPI/ebayAPI_001.md §3.3; ebay-sync-orders orders_raw/line_items_raw writes; plan 09/10/11 README Status + mount/push contracts; count supabase/functions folders; confirm migration prefix 20261226 unused.
 
-Do: If plan 09, 10, or 11 Status does not start with Done, stop and leave Not started. Otherwise mark this README + docs/plans/README.md + docs/plans/brain/README.md + roadmap Active; set **Auto-chain:** on and leave **Auto-run-gated:** off. Append "## Phase 1 findings": scope strings, webhook topics, no message client, safe order columns for drafts, locked homes (pulse mode support + safe-act support_send), free 20261224, can_read/can_send = unproven.
+Do: If plan 09, 10, or 11 Status does not start with Done, stop and leave Not started. Otherwise mark this README + docs/plans/README.md + docs/plans/brain/README.md + roadmap Active; set **Auto-chain:** on and leave **Auto-run-gated:** off. Append "## Phase 1 findings": scope strings, webhook topics, no message client, safe order columns for drafts, locked homes (pulse mode support + safe-act support_send), free 20261226, can_read/can_send = unproven.
 
 On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged.
 
@@ -30,7 +30,7 @@ Do KK brain/support-drafts phase 2. SOLO.
 
 Read: README Decisions schema lock + PHASES phase 2; supabase/migrations/20261117_brain_act_log.sql; 20261208_brain_decisions.sql (view/security_invoker pattern).
 
-Do: Write supabase/migrations/20261224_brain_support_drafts.sql (NOT APPLIED, idempotent): public.brain_support_drafts with README columns (source paste|api, platform default ebay, external_id, conversation_id, item_id, order_ref, sku, buyer_text, draft_text, order_context jsonb default {}, status draft|approved|sent|copied|rejected|expired, status_note, decision_id, notification_id, error, is_test default false, timestamps, approved_by); partial unique (platform, external_id) where external_id is not null; BEFORE trigger rejecting illegal status moves per README; v_brain_support_queue security_invoker NOT is_test open statuses draft|approved; RLS act-log pattern; revoke anon/PUBLIC. No sample buyer text.
+Do: Write supabase/migrations/20261226_brain_support_drafts.sql (NOT APPLIED, idempotent): public.brain_support_drafts with README columns (source paste|api, platform default ebay, external_id, conversation_id, item_id, order_ref, sku, buyer_text, draft_text, order_context jsonb default {}, status draft|approved|sent|copied|rejected|expired, status_note, decision_id, notification_id, error, is_test default false, timestamps, approved_by); partial unique (platform, external_id) where external_id is not null; BEFORE trigger rejecting illegal status moves per README; v_brain_support_queue security_invoker NOT is_test open statuses draft|approved; RLS act-log pattern; revoke anon/PUBLIC. No sample buyer text.
 
 Exit when: file matches locks; phase 2 Done.
 Do not: apply; insert a real message; do another phase.
@@ -60,7 +60,7 @@ Then stop.
 ```text
 Do KK brain/support-drafts phase 4. Parallel group A (own files: scripts/supabase/brain-support-selftest.sql, brain-support-check.sql, brain-support-rollback.sql only).
 
-Read: PHASES phase 4; migration 20261224 file from phase 2.
+Read: PHASES phase 4; migration 20261226 file from phase 2.
 
 Do: selftest.sql — one DO block asserting illegal status move fails, duplicate (platform,external_id) ignored/blocked, anon has no SELECT, queue view hides is_test, ending RAISE EXCEPTION 'brain_support_selftest_passed'. check.sql — SELECT-only drift. rollback.sql — drop view/triggers/table in reverse order.
 
@@ -190,10 +190,10 @@ Then stop.
 Do KK brain/support-drafts phase 12. SOLO.
 **Auto-run-gated:** off — wait for Justin's go in this chat.
 
-Read: PHASES phase 12; migration 20261224; scripts/supabase/brain-support-*.sql; supabase/config.toml.
+Read: PHASES phase 12; migration 20261226; scripts/supabase/brain-support-*.sql; supabase/config.toml.
 
 Do:
-1. `node scripts/supabase/brain-exec-sql.mjs --file supabase/migrations/20261224_brain_support_drafts.sql` (never `supabase db push`).
+1. `node scripts/supabase/brain-exec-sql.mjs --file supabase/migrations/20261226_brain_support_drafts.sql` (never `supabase db push`).
 2. `node scripts/supabase/brain-exec-sql.mjs --file scripts/supabase/brain-support-selftest.sql --expect-error brain_support_selftest_passed`.
 3. RLS/anon audit as in check.sql; security advisor clean (0 new warnings).
 4. Deploy `brain-ebay-pulse` and `brain-safe-act` with `--project-ref yxdzvzscufkvewecvagq --no-verify-jwt` (function count unchanged; never `functions download` in repo root).

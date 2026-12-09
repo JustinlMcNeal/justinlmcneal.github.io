@@ -30,3 +30,15 @@
 - Fix: send-push-notification modes `register_admin_device` and `admin_device_status` (admin JWT only via auth.getUser + is_admin; never send a push) + a "This device" card in Brain > Usage (push-prefs.js).
 - Deployed send-push-notification v67 (2026-12-08 4:11 PM ET). Probe `node scripts/supabase/brain-push-register-probe.mjs`: no auth 401, anon-key bearer 401, service-role bearer 403 -> PASSED.
 - push_subscriptions has no user_id column, so none is stored. Active admin subscriptions at deploy: 0 (5 non-admin). Phase 11 stays Blocked until the owner taps Register this device.
+
+
+## Phase 11 - Push smoke, chat smoke, email flag (2026-12-08 ~6:15 PM ET, Smojo, gated, Auto-run-gated on) - DONE
+
+- Script: `node scripts/brain/brain-push-chat-smoke.mjs --usage 26.2` -> `PUSH_CHAT_SMOKE_PASSED` (no tokens/keys/emails printed; admin JWT minted via generateLink+verifyOtp, signed out in finally).
+- Active admin push_subscriptions: **1** (active total 6). Admin device registered 2026-12-08 6:12 PM ET.
+- Smoke push (ONE, real service-role bearer, themes ["stock_sync"], target forced admin, tag brain-smoke-p11-1796771727561, url /pages/admin/brain.html#today): HTTP 200, **sent = 1**, failed = 0.
+- Paused proof (usage_week_pct was null): chat with propose -> usage_heavy_paused, written 0; chat decisions/bells 0 -> 0 (wrote nothing).
+- usage_week_pct set to 26.2 via settings_update (is_test, decision ecd30bfb-ee00-4d61-af51-2ab85270dea7) - owner's real Super-plan weekly usage at run time.
+- Chat read-only smoke (admin JWT, "what needs me today?"): HTTP 200 ok, intent today, read_errors {}, written 0, reply "25 open bell item(s), 1 needing action."; chat decisions/bells unchanged.
+- email_fallback: sent >= 1, so set **false** via settings_update (is_test, decision 28a5eb5b-c402-4613-9bca-77bc1b2949f1). Final live: email_fallback = false, usage_week_pct = 26.20.
+- Zero customer pushes, zero buyer email, zero marketplace calls, no junk chat rows, no secrets printed, nothing pushed to main.

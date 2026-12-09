@@ -4,7 +4,7 @@
 
 **Done when:** Pulse can detect the v1 theme set, email Justin with propose-first packages, honor do-not-list / soft profit / revive-before-end, and a short ops runbook exists. Live price/end `--apply` stays propose-only unless a later phase + owner trust unlocks it.
 
-**Status:** Parked for email (owner decision 2026-12-05). Function deployed; admin preview verified. Delivery waits for the web-app notification system. See [`RUNBOOK.md`](RUNBOOK.md).
+**Status:** Parked (updated 2026-12-08 by plan 11 phase 12). Function deployed; admin preview verified. Delivery is now **admin Web Push** (plan [`11-push-and-chat`](../11-push-and-chat/EVIDENCE.md)): phase 11 smoke sent 1 admin push (sent = 1, failed = 0), so `brain_settings.email_fallback` is **false** and Pulse `mode:"send"` email is off (helper kept; set `email_fallback` true via `settings_update` to re-enable). Stays Parked: this plan's Done-when (email packages + ops runbook sign-off) is not met as written. See [`RUNBOOK.md`](RUNBOOK.md).
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · scope [`../01-foundation/PULSE-V1-SCOPE.md`](../01-foundation/PULSE-V1-SCOPE.md) · handoff [`../01-foundation/HANDOFF.md`](../01-foundation/HANDOFF.md) · bridge [`../01b-dispatch-bridge/`](../01b-dispatch-bridge/) · roadmap [`../../roadmap.md`](../../roadmap.md)
 
