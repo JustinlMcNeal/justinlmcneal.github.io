@@ -13,9 +13,9 @@
 -- Failures start with   brain_push_selftest_FAILED:
 --
 -- Asserts:
---   1. exactly the ten seed themes exist (stock_sync, multi_buy,
+--   1. exactly the eleven seed themes exist (stock_sync, multi_buy,
 --      listing_health, ads, soft_profit, revive, velocity, support,
---      health, experiment), all enabled, no extra themes
+--      health, experiment, restock [added by plan 13]), all enabled, no extra themes
 --   2. theme is unique: a duplicate theme insert is rejected
 --   3. new rows default enabled = true; enabled NOT NULL enforced
 --   4. anon has zero table privileges; authenticated has SELECT only
@@ -39,10 +39,10 @@ DECLARE
   v_default   text;
   v_seeds     text[] := ARRAY['stock_sync', 'multi_buy', 'listing_health', 'ads',
                               'soft_profit', 'revive', 'velocity', 'support',
-                              'health', 'experiment'];
+                              'health', 'experiment', 'restock'];
 BEGIN
   -- ---------------------------------------------------------------
-  -- 1. Ten seed themes, all enabled, nothing extra
+  -- 1. Eleven seed themes (incl. restock), all enabled, nothing extra
   -- ---------------------------------------------------------------
   SELECT array_agg(s ORDER BY s) INTO v_missing
     FROM unnest(v_seeds) AS s
@@ -59,8 +59,8 @@ BEGIN
   END IF;
 
   SELECT count(*) INTO v_count FROM public.brain_push_prefs;
-  IF v_count <> 10 THEN
-    RAISE EXCEPTION 'brain_push_selftest_FAILED: expected 10 brain_push_prefs rows, found %', v_count;
+  IF v_count <> 11 THEN
+    RAISE EXCEPTION 'brain_push_selftest_FAILED: expected 11 brain_push_prefs rows, found %', v_count;
   END IF;
 
   SELECT count(*) INTO v_count FROM public.brain_push_prefs WHERE enabled IS DISTINCT FROM true;

@@ -3,6 +3,7 @@
 import {
   deletePlanItem,
   fetchLastPurchase,
+  fetchLatestRestockProposal,
   fetchPlanItems,
   fetchRestockSuggestions,
   fetchShippingHistory,
@@ -43,6 +44,8 @@ const READINESS_STYLES = {
 let items = [];
 /** @type {object[]} */
 let suggestions = [];
+/** Latest Brain restock bell row (theme restock), read-only. @type {object | null} */
+let brainRestock = null;
 /** @type {ReturnType<typeof fitShippingModel> | null} */
 let fittedModel = null;
 let settings = loadSettings();
@@ -67,17 +70,22 @@ export async function initParcelPlanner({ authed }) {
 async function reloadAll() {
   setStatus("Loading plan…");
   try {
-    const [planRows, history, restock] = await Promise.all([
+    const [planRows, history, restock, brainRow] = await Promise.all([
       fetchPlanItems(),
       fetchShippingHistory(),
       fetchRestockSuggestions().catch((err) => {
         console.warn("[parcelPlanner] restock suggestions", err);
         return [];
       }),
+      fetchLatestRestockProposal().catch((err) => {
+        console.warn("[parcelPlanner] brain restock proposal", err);
+        return null;
+      }),
     ]);
     items = planRows;
     fittedModel = fitShippingModel(history);
     suggestions = restock;
+    brainRestock = brainRow;
     renderAll();
     setStatus("");
   } catch (err) {
@@ -96,6 +104,7 @@ function renderAll() {
   renderSettings();
   renderTable();
   renderSuggestions();
+  renderBrainRestock();
   renderComputed();
 }
 
@@ -245,6 +254,77 @@ function renderSuggestions() {
       </li>`,
     )
     .join("")}</ul>`;
+}
+
+const RESTOCK_REASON_TEXT = {
+  soft_cap_zero: "Soft cash cap is $0 — trailing 30-day Orders profit is missing or not positive, so Brain proposed no lines.",
+  empty_after_filters: "Restock candidates existed, but none could be filled (missing weight or ¥ price, or over the 8.5 kg cap).",
+};
+
+/** Read-only panel for the latest Brain restock proposal (plan brain/13 phase 8). No order / checkout action. */
+function renderBrainRestock() {
+  const el = document.getElementById("parcelPlannerBrainRestock");
+  if (!el) return;
+  const row = brainRestock;
+  if (!row) {
+    el.innerHTML = `<p class="text-xs text-gray-400">No Brain restock proposal yet. Brain stays quiet when every selling product has enough cover.</p>`;
+    return;
+  }
+  const p = row.payload && typeof row.payload === "object" ? row.payload : {};
+  const lines = Array.isArray(p.lines) ? p.lines : [];
+  const trials = Array.isArray(p.trial_slots) ? p.trial_slots : [];
+  const themed = Array.isArray(p.themed_slots) ? p.themed_slots : [];
+  const num = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+  const money = (v) => (num(v) == null ? "—" : usd(v));
+  const kg = (g) => (num(g) == null ? "—" : `${(num(g) / 1000).toFixed(2)} kg`);
+  const slotBudget = (slots) => slots.reduce((sum, s) => sum + (num(s?.budget_usd) || 0), 0);
+  const status = row.acted_at ? "acted" : row.dismissed_at ? "dismissed" : "open";
+  const reason = p.reason ? RESTOCK_REASON_TEXT[p.reason] || String(p.reason) : "";
+  const totalProfit = lines.reduce((sum, l) => sum + (num(l.line_profit_usd) ?? (num(l.expected_profit_usd) || 0) * (num(l.qty) || 0)), 0);
+  const cash = num(p.cash_usd);
+  const cap = num(p.soft_cap_usd);
+  const overCap = cash != null && cap != null && cash > cap + 0.005;
+
+  const tableRows = lines
+    .map(
+      (l) => `<tr class="align-top">
+        <td class="px-2 py-1.5"><p class="font-bold leading-snug">${escapeHtml(l.code || "")}${l.themed ? ' <span class="text-[9px] font-black uppercase text-pink-700">themed</span>' : ""}</p><p class="text-[10px] text-gray-500">${escapeHtml(l.name || "")}</p></td>
+        <td class="px-2 py-1.5 text-[10px] text-gray-500">${escapeHtml(l.variant_label || l.variant || "product-level")}</td>
+        <td class="px-2 py-1.5 text-right font-mono">${num(l.qty) ?? "—"}</td>
+        <td class="px-2 py-1.5 text-right font-mono">${money(l.landed_usd)}</td>
+        <td class="px-2 py-1.5 text-right font-mono">${money(l.expected_profit_usd)}</td>
+        <td class="px-2 py-1.5 text-right font-mono font-bold">${money(l.line_profit_usd)}</td>
+      </tr>`,
+    )
+    .join("");
+
+  el.innerHTML = `
+    <div class="flex flex-wrap items-center gap-2 text-[10px] text-gray-500">
+      <span class="inline-flex px-2 py-0.5 rounded-full border border-gray-400 font-black uppercase tracking-[.1em]">${escapeHtml(row.severity || "info")}</span>
+      <span>For ${escapeHtml(row.created_for_date || "")} · bell item ${escapeHtml(status)}</span>
+    </div>
+    <p class="mt-2 text-sm font-bold leading-snug">${escapeHtml(row.title || "Restock parcel proposal")}</p>
+    ${row.detail ? `<p class="text-xs text-gray-600 mt-1">${escapeHtml(row.detail)}</p>` : ""}
+    ${reason ? `<p class="mt-2 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-400 rounded-lg px-3 py-2">${escapeHtml(reason)}</p>` : ""}
+    <dl class="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2">
+      ${kpi("Physical weight", kg(p.physical_g), "hard cap 8.50 kg")}
+      ${kpi("Charged weight", kg(p.charged_g), "hard cap 8.50 kg")}
+      ${kpi("Cash vs soft cap", `${money(cash)} / ${money(cap)}`, overCap ? "over soft cap" : "min($500, 50% of 30d profit)")}
+      ${kpi("Expected profit", lines.length ? usd(totalProfit) : "—", `${lines.length} line${lines.length === 1 ? "" : "s"}`)}
+      ${kpi("Trial slots", String(trials.length), trials.length ? `${usd(slotBudget(trials))} reserved` : "none")}
+      ${kpi("Themed slots", String(themed.length), themed.length ? `${usd(slotBudget(themed))} budget` : "none")}
+    </dl>
+    ${
+      lines.length
+        ? `<div class="mt-3 overflow-x-auto"><table class="w-full text-xs min-w-[520px]">
+            <thead><tr class="text-[9px] font-black uppercase tracking-[.1em] text-gray-500 text-left">
+              <th class="px-2 py-1">Product</th><th class="px-2 py-1">Variant</th><th class="px-2 py-1 text-right">Qty</th><th class="px-2 py-1 text-right">Landed / unit</th><th class="px-2 py-1 text-right">Profit / unit</th><th class="px-2 py-1 text-right">Line profit</th>
+            </tr></thead>
+            <tbody class="divide-y divide-gray-100">${tableRows}</tbody>
+          </table></div>`
+        : `<p class="mt-3 text-xs text-gray-400">No lines in this proposal.</p>`
+    }
+    <p class="mt-3 text-[10px] text-gray-500">Brain only proposes. It never orders, checks out, or contacts a supplier — add lines to the plan above and order on Baestao yourself.</p>`;
 }
 
 function renderSettings() {
@@ -660,6 +740,12 @@ function skeletonHtml() {
         </div>
         <button type="submit" class="${BTN_PRIMARY}">Add to plan</button>
       </form>
+    </article>
+
+    <article class="${CARD} p-4 sm:p-6">
+      <h3 class="text-base font-black tracking-tight">Brain restock proposal</h3>
+      <p class="text-xs text-gray-500 mt-1">Read-only. Latest KK Brain parcel proposal from the admin bell (30-day sell-through, 45-day cover). Brain does not order.</p>
+      <div id="parcelPlannerBrainRestock" class="mt-3"></div>
     </article>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">

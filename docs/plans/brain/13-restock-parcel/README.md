@@ -4,7 +4,7 @@
 
 **Done when:** `brain_restock_cover` + `brain_restock_cash_cap` are live; `_shared/parcelProposalCore.ts` passes `node scripts/brain/brain-restock-selftest.mjs` and SQL self-test passes on live; a live **`mode:"store"`** run writes one `restock` bell item whose decision comes from store `buildProposalRow` (`lever = restock_parcel` via `THEME_LEVERS`) — either a filled action proposal (lines + landed + expected profit; physical **and** charged ≤ 8.5 kg; cash ≤ both soft caps; ~$50 trial reserve) **or** an explicit warn (`soft_cap_zero` / `empty_after_filters`) when that is the honest outcome; `stop_restocking` / `propose_end` SKUs are excluded when Plan 08's board exists; payload carries lines/reason; Act opens Parcel Planner (no Confirm/Order); no supplier or marketplace call was made. Every earlier PHASES row is Done.
 
-**Status:** Not started
+**Status:** Done (2026-12-08)
 
 **Auto-chain:** off
 
@@ -14,7 +14,7 @@
 
 Gated phases apply SQL, deploy `brain-ebay-pulse`, calibrate `mode:"restock"`, and run one live `mode:"store"` smoke — zero marketplace writes, zero spend, zero customer email/push, zero push to `main`. Smojo runs them under owner standing go (2026-12-07) via local CLI. Phases 1–9 write docs, SQL, and code files only.
 
-**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/FUTURE.md`](../01-foundation/FUTURE.md) · [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · [`../01-foundation/PROFIT-SOT.md`](../01-foundation/PROFIT-SOT.md) · [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md) · [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · scores [`../06-sku-score/`](../06-sku-score/) · revive [`../08-revive-workflow/`](../08-revive-workflow/) · push prefs [`../11-push-and-chat/`](../11-push-and-chat/)
+**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · runbook [`docs/ops/brain-restock-parcel.md`](../../../ops/brain-restock-parcel.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/FUTURE.md`](../01-foundation/FUTURE.md) · [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · [`../01-foundation/PROFIT-SOT.md`](../01-foundation/PROFIT-SOT.md) · [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md) · [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · scores [`../06-sku-score/`](../06-sku-score/) · revive [`../08-revive-workflow/`](../08-revive-workflow/) · push prefs [`../11-push-and-chat/`](../11-push-and-chat/)
 
 ## Why
 
@@ -155,3 +155,51 @@ Safe beside plan 14 or 15 **except** when those share `brain-safe-act` / bell fi
 ## Inspiration
 
 Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#13-restock-parcel`](../INSPIRATION.md#13-restock-parcel). Sources: [`../inspiration/`](../inspiration/).
+
+
+## Phase 1 findings
+
+Recorded 2026-12-08 by Smojo (phase 1, solo). Read-only: no SQL applied, no product code changed, no marketplace or supplier call.
+
+| Topic | Locked finding |
+|---|---|
+| Gate | `06-sku-score` Status = `Done (2026-12-07)`. `_shared/brainLog.ts` and `_shared/brainLogCore.ts` exist. Plan stays **Active** (README, `docs/plans/README.md`, `docs/plans/brain/README.md`, `docs/plans/roadmap.md`); **Auto-chain:** off, **Auto-run-gated:** on (unchanged). |
+| Migration prefix | `20261225` is **free**. Neighbours on disk: `20261223_brain_push_prefs.sql`, `20261224_push_subs_lockdown.sql`, `20261226_brain_support_drafts.sql`. Use `supabase/migrations/20261225_brain_restock_cover.sql`. |
+| Profit date column | `v_order_summary_plus.order_date` (verified live in information_schema alongside `profit_cents`). Cash cap filters `order_date >= now() - interval '30 days'`. View is security_invoker (`20261103_security_phase3_security_invoker_views.sql`). |
+| Label tiers | `js/admin/ebayListings/profitPreview.js` `estimateLabelCost(weightG)`: ≤4 oz $4.85 · ≤8 oz $5.30 · ≤12 oz $5.75 · ≤15.99 oz $6.20 · ≤1 lb $6.50 · ≤2 lb $8.50 · ≤3 lb $9.75 · ≤4 lb $10.50 · ≤5 lb $11.25 · ≤10 lb $14.00 · ≤15 lb $18.00 · ≤20 lb $22.00 · ≤70 lb $35.00 · else null (skip). Plus FVF 13.25%, fixed $0.40, ad 8%. |
+| Parcel math | `parcelPlanMath.js` `FALLBACK_MODEL = { fixedCny: 300, perKgCny: 55, volumeFactor: 1.25, fxRate: 7.21 }`, `MIN_CHARGED_KG = 0.5`; `shipCny = fixedCny + perKgCny * max(chargedKg, 0.5)`, `chargedKg = rawG * volumeFactor / 1000`; fit uses median volume ratio + latest FX. |
+| Cover | Default **45** days with **1.5×** suggest buffer (same buffer as old helper). Product-level grain. |
+| Old helper | `parcel_planner_restock_suggestions` (`20261115_parcel_plan_items.sql`): 90d window, raw `product_variants.stock` (active), joins `line_items_raw.product_id` to `products.code`, last mapping from parcel items (`unit_price_cny`, `item_weight_grams`). **Leave it unchanged.** |
+| Sellable | `get_channel_sync_available_qty(p_variant_id uuid)` (`20260930_inventory_phase10ac_virtual_bundle_channel_qty.sql`), granted authenticated + service_role. Virtual parents via `inventory_bundle_rules.rule_type = 'virtual_bundle'` (`20260920_inventory_phase10a_bundle_preview.sql`). `cancelled_before_ship` exists in order line data (`20260822_…`, `20261002_…`). |
+| No invented columns | No season column, no `products.backorder` column. Themed slots use the named beanie codes / empty slots only. |
+| Bell RLS | `brain_notifications`: authenticated = SELECT/UPDATE (admin policies); inserts are service_role only. Mode `restock` writes nothing; store path writes. |
+| Pulse types | `PulseItem.theme` union today lacks `restock` (stock_sync, multi_buy, listing_health, ads, soft_profit, revive, velocity, support, gates, experiment, health, other) — Phase 6 adds `restock` + optional `payload`. `buildNotificationRows` already spreads `scorePayload(item.sku, scoreCtx)`. `runAllSensors(client)` is the sensor home. |
+| Levers / ranking | `THEME_LEVERS` (`brainLogCore.ts`) has no `restock` yet → Phase 6 adds `restock: "restock_parcel"`. `HERO_THEMES = ["stock_sync", "velocity"]` in `brainScoreCore.ts` → add `restock`. |
+| adminNav | `BELL_THEME_PAGES` (`js/shared/adminNav.js`) has no `restock` key; Confirm stays `stock_sync`-only (guards at the Confirm builder/handler). |
+| Plan 08 (soft) | `v_brain_revive_board` present (`20261221_brain_revive_board.sql`, security_invoker) with `next_action` and `package`; comment names Plan 13 `stop_restocking` as a consumer. Filter: `next_action = 'propose_end'` or `package->>'stop_restocking' = 'true'`; fail-open if missing. |
+| Plan 11 (soft) | `brain_push_prefs` present (`20261223_brain_push_prefs.sql`, `theme text UNIQUE`, `enabled` default true, seeded 10 themes, no `restock`). Phase 2 seeds `restock` with `ON CONFLICT (theme) DO NOTHING` inside an exists-check `DO` block. |
+| Functions | `supabase/config.toml` has **18** `[functions.*]` blocks; `supabase/functions/` has 101 function dirs (excl. `_shared`). **Extend, do not add** — no new Edge Function (402 cap hit 2026-12-05). |
+| Pulse modes | `brain-ebay-pulse/index.ts` modes today: send, store, score, evaluate, heartbeat, chat, support, preview. Home = **hybrid**: `mode:"restock"` compute-only early-return after auth + `sensorRestockParcel` in `runAllSensors` for daily `mode:"store"`. |
+| Usage class | **light**. No new cron. |
+
+## Loader + payload keys (Phase 5)
+
+Loader: `supabase/functions/_shared/parcelProposal.ts` -> `buildRestockParcelProposal(supabase, { coverDays?, now?, rates?, skipFit? })` returns `{ item, meta }`. Compute-only (selects + read-only RPCs; zero writes, `meta.writes = 0`). Phase 6 `mode:"restock"` and `sensorRestockParcel` both call it.
+
+- `item: null` -> quiet (zero cover candidates after stop_restocking / score-excluded filters), or RPC error (`meta.status = "error"`, `meta.error`).
+- `severity: "warn"` -> `payload.reason` = `soft_cap_zero` or `empty_after_filters`, `lines: []`.
+- `severity: "action"` -> `theme: "restock"`, `id: "restock-parcel"`, `proposeOnly: true`.
+
+| Payload key | Meaning |
+|---|---|
+| `lines[]` | `{ product_id, code, name, qty, unit_weight_g, unit_price_cny, sell_price_usd, landed_usd, expected_profit_usd, line_profit_usd, themed, score_overall }` (per-unit landed/profit; `line_profit_usd` = per-unit x qty) |
+| `physical_g` | Total raw parcel grams (<= 8500) |
+| `charged_g` | Raw grams x volume factor (<= 8500) |
+| `cash_usd` | Items + full shipping, USD |
+| `soft_cap_usd` | min(500, 0.5 x trailing-30d Orders profit) |
+| `trial_slots[]` | Empty trial slots `{ kind: "trial", budget_usd }` (count = length) |
+| `themed_slots[]` | Empty themed slots `{ kind: "themed", budget_usd, holiday? }` (count = length) |
+| `url` | `/pages/admin/parcelImports.html#parcelPlanner` |
+| `reason?` | Warn reason only (`soft_cap_zero` / `empty_after_filters`) |
+
+Fail-open sources (noted in `meta.sources` / `meta.notes`): shipping fit from the 20 newest non-voided `parcel_imports` (same columns + least-squares as `parcelPlannerApi` / `parcelPlanMath.fitShippingModel`; missing pieces fall back to 300 / 55 / 1.25 / FX 7.21), `brain_sku_scores` `platform = 'overall'` (higher score wins ties; `state = 'excluded'` skipped), `v_brain_revive_board` stop filter (`next_action = 'propose_end'` or `package->>'stop_restocking' = 'true'`, matched on `sku` = product code; skipped with a note if the view is missing).

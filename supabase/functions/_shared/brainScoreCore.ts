@@ -53,7 +53,7 @@ export const CROSS_LEARN_GAP = 20;
 export const CANCELLED_BEFORE_SHIP = "cancelled_before_ship";
 
 /** Pulse themes that protect heroes (high score first within a tier). */
-export const HERO_THEMES = ["stock_sync", "velocity"] as const;
+export const HERO_THEMES = ["stock_sync", "velocity", "restock"] as const;
 /** Pulse fix themes (low score first within a tier). Anything not hero is a fix theme. */
 export const FIX_THEMES = ["revive", "listing_health", "soft_profit", "ads", "multi_buy", "other"] as const;
 export const SEVERITY_TIERS = ["action", "warn", "info"] as const;
@@ -857,7 +857,7 @@ function lookup(map: ScoreLookup | null | undefined, sku: string | null | undefi
 }
 
 export function isHeroTheme(theme: string): boolean {
-  return theme === "stock_sync" || theme === "velocity";
+  return (HERO_THEMES as readonly string[]).includes(theme);
 }
 
 /**

@@ -18,7 +18,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 11 | brain | [10-brain-page](brain/10-brain-page/) | Done (2026-12-08) | Admin Brain page |
 | 12 | brain | [`11-push-and-chat`](brain/11-push-and-chat/) | Done (2026-12-08) | Push + in-app chat; settles email and parked plan 02 |
 | 13 | brain | [`12-support-drafts`](brain/12-support-drafts/) | Done (2026-12-08) | Buyer-message drafts + approval queue |
-| 14 | brain | [`13-restock-parcel`](brain/13-restock-parcel/) | Not started | Days-of-cover restock + parcel generator |
+| 14 | brain | [`13-restock-parcel`](brain/13-restock-parcel/) | Done (2026-12-08) | Days-of-cover restock + parcel generator |
 | 15 | brain | [`14-listing-acts`](brain/14-listing-acts/) | Not started | Approved title / description / image changes |
 | 16 | brain | [`15-bundles-engine`](brain/15-bundles-engine/) | Not started | Bundle detection + approved push |
 | 17 | brain | [`16-pricing-ads-acts`](brain/16-pricing-ads-acts/) | Not started | Ads, Best Offer, price inside floors |

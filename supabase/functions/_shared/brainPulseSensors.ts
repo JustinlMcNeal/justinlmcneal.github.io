@@ -10,6 +10,7 @@
  * - v_ebay_order_profit(kk_order_id, ebay_net_profit_cents, finance_status)
  */
 import type { PulseItem } from "./brainPulseUtils.ts";
+import { buildRestockParcelProposal } from "./parcelProposal.ts";
 
 // deno-lint-ignore no-explicit-any
 type Sb = any;
@@ -514,6 +515,38 @@ export async function sensorVelocity(client: Sb): Promise<PulseItem[]> {
   return items.slice(0, 15);
 }
 
+/** brain/13-restock-parcel phase 6 — one parcel order-list proposal (0–1 items, theme "restock", never
+ *  stock_sync). Compute-only: the store path writes the bell row and its proposed decision. A loader
+ *  error becomes an info item (never stored on the bell). Quiet healthy-cover nights emit nothing. */
+export async function sensorRestockParcel(client: Sb): Promise<PulseItem[]> {
+  try {
+    const { item, meta } = await buildRestockParcelProposal(client);
+    if (meta.status === "error") {
+      return [{
+        id: "restock-parcel-gap",
+        theme: "restock",
+        severity: "info",
+        title: "Restock parcel sensor read failed",
+        detail: meta.error || "restock loader error",
+        propose: "Check brain_restock_cover / brain_restock_cash_cap (migration 20261225) and re-run mode:\"restock\".",
+        proposeOnly: true,
+      }];
+    }
+    if (!item || item.theme !== "restock") return [];
+    return [item as PulseItem];
+  } catch (e) {
+    return [{
+      id: "restock-parcel-gap",
+      theme: "restock",
+      severity: "info",
+      title: "Restock parcel sensor crashed",
+      detail: e instanceof Error ? e.message : String(e),
+      propose: "Check the restock loader (_shared/parcelProposal.ts) and re-run mode:\"restock\".",
+      proposeOnly: true,
+    }];
+  }
+}
+
 export async function runAllSensors(client: Sb): Promise<PulseItem[]> {
   const batches = await Promise.all([
     sensorStockSync(client),
@@ -523,6 +556,7 @@ export async function runAllSensors(client: Sb): Promise<PulseItem[]> {
     sensorSoftProfit(client),
     sensorRevive(client),
     sensorVelocity(client),
+    sensorRestockParcel(client),
   ]);
   return batches.flat();
 }

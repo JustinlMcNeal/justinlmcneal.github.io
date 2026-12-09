@@ -109,6 +109,7 @@ const BELL_THEME_PAGES = {
   experiment: '/pages/admin/brain.html#experiments',
   velocity: '/pages/admin/ebay-listings.html',
   support: '/pages/admin/brain.html#support',
+  restock: '/pages/admin/parcelImports.html#parcelPlanner',
 };
 
 /** Today's date (YYYY-MM-DD) in America/New_York, matching created_for_date. */

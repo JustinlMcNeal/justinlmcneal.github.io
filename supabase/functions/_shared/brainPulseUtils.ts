@@ -16,6 +16,7 @@ export type PulseItem = {
     | "gates"
     | "experiment"
     | "health"
+    | "restock"
     | "other";
   severity: PulseSeverity;
   sku?: string;
@@ -24,6 +25,8 @@ export type PulseItem = {
   propose: string;
   /** If true, never auto-act — email only */
   proposeOnly: boolean;
+  /** brain/13-restock-parcel phase 6: optional extra bell payload (e.g. restock lines/caps/url). Merged before score meta. */
+  payload?: Record<string, unknown>;
 };
 
 export type PulsePackage = {
@@ -249,6 +252,7 @@ export function buildNotificationRows(
         item_id: item.id,
         propose_only: item.proposeOnly,
         generated_at: pkg.generatedAtIso,
+        ...(item.payload || {}),
         ...scorePayload(item.sku, scoreCtx),
       },
       created_for_date: createdForDate,

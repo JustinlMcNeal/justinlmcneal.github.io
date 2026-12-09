@@ -22,6 +22,9 @@
 // branches BEFORE runAllSensors; actions paste|approve|reject|copy via _shared/brainSupport.ts (draft row +
 // proposed decision + support/action bell + best-effort push). No eBay calls, no send.
 // Phase 9: action "ingest" (read-only Message API poll) is runtime-gated by SUPPORT_CAN_READ (false today).
+// brain/13-restock-parcel phase 6: mode:"restock" — LIGHT, compute-only calibrate (same auth as store/score),
+// branches BEFORE runAllSensors, returns the parcel proposal JSON and writes zero bell rows / decisions.
+// The daily store path gets the same proposal from sensorRestockParcel (decision via buildProposalRow).
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bearerToken, constantTimeEqual, corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { runAllSensors } from "../_shared/brainPulseSensors.ts";
@@ -46,6 +49,7 @@ import { runRevivePass } from "../_shared/brainRevive.ts";
 import { loadGovernorState } from "../_shared/brainGovernor.ts";
 import { createSupportDraft, ingestSupportMessages, isSupportAction, moveSupportDraft, parsePasteBody, SupportError } from "../_shared/brainSupport.ts";
 import { getAccessToken } from "../_shared/ebayUtils.ts";
+import { buildRestockParcelProposal } from "../_shared/parcelProposal.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
@@ -54,7 +58,8 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "heartbeat" = light class (brain/09-trust-and-seatbelts phase 7): 8 AM ET check that the 7 AM store build fired; runs before sensors. */
 /** "chat" = heavy class (brain/11-push-and-chat phase 6): admin JWT only, runs before sensors, no cron. */
 /** "support" = light class (brain/12-support-drafts phase 6): admin JWT only, runs before sensors, no cron. */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support";
+/** "restock" = light class (brain/13-restock-parcel phase 6): compute-only parcel proposal, runs before sensors, writes nothing. */
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock";
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -502,6 +507,8 @@ Deno.serve(async (req) => {
       ? "chat"
       : body?.mode === "support"
       ? "support"
+      : body?.mode === "restock"
+      ? "restock"
       : "preview";
     confirm = Boolean(body?.confirm);
     dryRun = body?.dry_run === true;
@@ -808,6 +815,26 @@ Deno.serve(async (req) => {
     return json({ ok: true, mode: "heartbeat", dry_run: false, health, decision_id: decisionId, decision_created: decisionCreated, dedupe_key: dedupeKey, written: 1 }, 200);
   }
 
+
+  // brain/13-restock-parcel phase 6 — restock parcel calibrate (light, compute-only). Dispatches BEFORE
+  // runAllSensors. Never writes brain_notifications or brain_decisions (dry_run is moot: nothing is written);
+  // the daily mode:"store" path owns the bell + decision via sensorRestockParcel + buildProposalRow.
+  if (mode === "restock") {
+    try {
+      const coverRaw = Number(reqBody.cover_days);
+      const { item, meta } = await buildRestockParcelProposal(service, {
+        coverDays: Number.isFinite(coverRaw) && coverRaw > 0 ? coverRaw : undefined,
+        skipFit: reqBody.skip_fit === true,
+      });
+      const ok = meta.status !== "error";
+      if (!ok) console.error(LOG_PREFIX, "restock_compute_failed", meta.error ?? "");
+      return json({ ok, mode: "restock", dry_run: dryRun, compute_only: true, item, meta, written: 0 }, ok ? 200 : 500);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(LOG_PREFIX, "restock_failed", msg);
+      return json({ ok: false, mode: "restock", dry_run: dryRun, compute_only: true, error: "restock_failed", detail: msg, written: 0 }, 500);
+    }
+  }
 
   // brain/06-sku-score phase 7 — nightly SKU score (light). Runs before sensors so a sensor
   // error can never fail scoring; store/preview/send paths below are untouched.

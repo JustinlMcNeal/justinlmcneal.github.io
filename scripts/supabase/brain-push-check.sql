@@ -5,7 +5,7 @@
 -- any time later:
 --   node scripts/supabase/brain-exec-sql.mjs --file scripts/supabase/brain-push-check.sql --split
 -- Expected (healthy): check_1 missing_seed_themes = 0 rows; check_2
--- total = 10, all_disabled = false (all_disabled = true means no Brain
+-- total = 11, all_disabled = false (all_disabled = true means no Brain
 -- push can ever fire); check_3 null_email_fallback = 0 and shows the
 -- current email_fallback value; check_4 bad_grants = 0; check_5
 -- unknown_themes = 0 rows (unknown themes never push - fail closed).
@@ -16,7 +16,7 @@ SELECT 'check_1_missing_seed_themes' AS check_name,
        s.theme AS missing_theme
   FROM unnest(ARRAY['stock_sync', 'multi_buy', 'listing_health', 'ads',
                     'soft_profit', 'revive', 'velocity', 'support',
-                    'health', 'experiment']) AS s(theme)
+                    'health', 'experiment', 'restock']) AS s(theme)
  WHERE NOT EXISTS (SELECT 1 FROM public.brain_push_prefs p WHERE p.theme = s.theme)
  ORDER BY s.theme;
 
@@ -55,5 +55,5 @@ SELECT 'check_5_unknown_themes' AS check_name,
   FROM public.brain_push_prefs p
  WHERE NOT (p.theme = ANY (ARRAY['stock_sync', 'multi_buy', 'listing_health', 'ads',
                                  'soft_profit', 'revive', 'velocity', 'support',
-                                 'health', 'experiment']))
+                                 'health', 'experiment', 'restock']))
  ORDER BY p.theme;

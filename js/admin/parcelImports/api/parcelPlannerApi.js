@@ -114,3 +114,20 @@ export async function fetchLastPurchase(productId) {
     unitWeightG: qty > 0 && weight > 0 ? Math.round((weight / qty) * 10) / 10 : null,
   };
 }
+
+/**
+ * Latest KK Brain restock parcel proposal (bell theme "restock", plan brain/13 phase 8).
+ * Read-only: admin SELECT on brain_notifications. Brain never orders.
+ * @returns {Promise<object | null>}
+ */
+export async function fetchLatestRestockProposal() {
+  const { data, error } = await supabase
+    .from("brain_notifications")
+    .select("id, theme, severity, title, detail, propose, payload, created_for_date, created_at, dismissed_at, acted_at")
+    .eq("theme", "restock")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(error.message || "Load Brain restock proposal failed");
+  return data || null;
+}
