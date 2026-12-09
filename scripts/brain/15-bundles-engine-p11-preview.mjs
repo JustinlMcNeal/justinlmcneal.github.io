@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * KK Brain bundles engine phase 11 (GATED, owner go 2026-12-09 ~8:25 AM ET): preview only.
- * 1) read-only get_volume_discount baseline on Beanies + Charms (service role, no write)
+ * 1) read-only get_volume_discount baseline on Beanies + Charms (service role, no write); the live promotion id
+ *    comes from the newest ebay_bundle_discount act row per group (end-and-recreate changes ids)
  * 2) mint short-lived admin JWT (generateLink + verifyOtp), sign out in finally
  * 3) settings_update { act_type_enabled:{ebay_bundle_discount:true}, daily_caps:{ebay_bundle_discount:2}, is_test:true }
  * 4) bundle_preview { prefer:"discount", is_test:true } -> one bundle_draft bell (DB-only, no eBay write)
@@ -14,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { connectPgClient } from "../supabase/dbConnect.mjs";
+import { groupPromotionsFromActs, resolveGroupPromotion } from "../../supabase/functions/_shared/brainBundleAct.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 function loadEnv() {
@@ -31,6 +33,8 @@ function loadEnv() {
   return env;
 }
 const env = loadEnv();
+// Original group promotion ids. An end-and-recreate (replace_promotion_discount) moves a group to a new id,
+// so the live id is the newest ebay_bundle_discount act row for that group (same rule as brain-safe-act).
 const PROMOS = { beanies: "1116287599607@EBAY_US", charms: "1116296193607@EBAY_US" };
 const pg = await connectPgClient();
 const readSettings = async () => (await pg.query("SELECT acts_enabled, act_type_enabled, daily_caps FROM public.brain_settings WHERE id = 1")).rows[0];
@@ -56,7 +60,20 @@ async function callFn(body) {
   return { status: r.status, data: await r.json().catch(() => ({})) };
 }
 try {
-  out.steps.live_before = { beanies: await readPromo(PROMOS.beanies), charms: await readPromo(PROMOS.charms) };
+  const { rows: groupActs } = await pg.query(
+    "SELECT after_qty, after_text, status, created_at FROM public.brain_act_log WHERE act_type = 'ebay_bundle_discount' AND status IN ('applied','undone','failed') ORDER BY created_at DESC LIMIT 200",
+  );
+  const groupState = groupPromotionsFromActs(groupActs);
+  const livePromos = {};
+  for (const g of Object.keys(PROMOS)) {
+    const r = resolveGroupPromotion(groupState, g, PROMOS[g]);
+    livePromos[g] = r.ok ? r.promotionId : null;
+  }
+  out.steps.promo_ids = Object.fromEntries(Object.keys(PROMOS).map((g) => [g, { original: PROMOS[g], live: livePromos[g], from_act_log: !!groupState[g] }]));
+  out.steps.live_before = {};
+  for (const g of Object.keys(PROMOS)) {
+    out.steps.live_before[g] = livePromos[g] ? await readPromo(livePromos[g]) : { success: false, error: "group_promotion_unknown" };
+  }
   out.steps.settings_before = await readSettings();
   const { rows: admins } = await pg.query("SELECT email FROM auth.users WHERE COALESCE((raw_app_meta_data->>'is_admin')::boolean,false)=true ORDER BY created_at LIMIT 1");
   if (!admins.length) throw new Error("no admin user");

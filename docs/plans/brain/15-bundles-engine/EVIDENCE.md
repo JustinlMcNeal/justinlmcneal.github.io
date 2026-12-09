@@ -40,3 +40,11 @@
 - Built replace_promotion_discount (end-and-recreate with restore). p6 selftest 44/0 incl. mocked eBay happy path, create-fail -> restore, verify-fail -> restore, restore_failed. p4 10/0, p5 15/0, p7 27/0, plan 14 p7 47/0, p8 30/0.
 - Deployed ebay-manage-listing v118, brain-safe-act v11 (--no-verify-jwt). Read-only check after deploy: Charms 1116296193607@EBAY_US RUNNING ORDER_DISCOUNT, one rule buy 2 at 10%.
 - Next: owner clicks Confirm on bell c1689cae, then Undo.
+
+- **Owner Confirm + Undo (bell c1689cae), end-and-recreate, 2026-12-09 ~11:50-11:52 AM ET:**
+  - Confirm act `21a1b14b-b1f0-4e2f-87a6-294dd9154e97` (11:50 AM ET): Charms buy-2 **10% -> 15%**, replace code `replaced`, promo `1116296193607@EBAY_US` -> `1116564052707@EBAY_US`. Steps: read, pause, create, verify RUNNING x2, delete old. Status now `undone`.
+  - Undo act `3718e8bf-f35f-4ce9-9e0e-e8bb03e11d44` (11:52 AM ET, undo_of 21a1b14b): Charms buy-2 **15% -> 10%**, replace code `replaced`, promo `1116564052707@EBAY_US` -> `1116564059707@EBAY_US`. Status `applied`.
+  - Decision 5a10e6ea -> `reverted`; experiment bfab3543 (bundle) -> `reverted`; bell c1689cae acted_at set.
+  - **Live read-back (read-only, ~11:58 AM ET):** `1116564059707@EBAY_US` "Charms - buy 2+ save 10%", description "Mix & match charms: buy 2+, save 10%", RUNNING, ORDER_DISCOUNT, one rule minQty 2 -> **10%**, 6 listings. Old ids `1116296193607@EBAY_US` and `1116564052707@EBAY_US` -> 404 (38203). Promotion list (ORDER_DISCOUNT + VOLUME_DISCOUNT, all statuses): only one Charms promo. (Separate "Mix & match - buy 2+ save 10%" 1116382710707 is the Mix & match group, left alone.)
+  - Settings: acts_enabled true; no failed acts since streak_reset_at 16:40:16Z; caps 10000; ebay_bundle_create off.
+  - Display bug: the Undo message on the Brain Acts tab used qty fields (from_qty/restored_qty) -> "? -> ?". Fixed in acts.js + adminNav.js to "Charms buy-2: 15% -> 10%".

@@ -6,6 +6,31 @@ import { renderEmpty, renderWaits } from "./empty.js";
 const LIMIT = 100;
 const STATUSES = ["applied", "undone", "failed"]; // previewed rows stay hidden
 const LISTING_ACT_TYPE = "ebay_listing_text";
+
+const BUNDLE_DISCOUNT_ACT_TYPE = "ebay_bundle_discount";
+const BUNDLE_CREATE_ACT_TYPE = "ebay_bundle_create";
+
+/** Bundle rows store JSON in before_text/after_text: { promotion_id, percent, group_key, ... }. */
+function parseActJson(t) {
+  if (t && typeof t === "object") return t;
+  try { const o = JSON.parse(String(t ?? "")); return o && typeof o === "object" ? o : {}; } catch { return {}; }
+}
+function bundleGroupName(key) {
+  const k = String(key ?? "").trim();
+  return k ? k.charAt(0).toUpperCase() + k.slice(1) : "";
+}
+function bundlePct(v) {
+  return v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? "?" : String(Number(v));
+}
+/** Bundle discount rows (confirm and undo): "Charms buy-2: 10% \u2192 15%". */
+function bundleActLabel(r) {
+  if (r.act_type === BUNDLE_CREATE_ACT_TYPE) return "new 2-pack listing \u00b7 no undo";
+  const b = parseActJson(r.before_text);
+  const a = parseActJson(r.after_text);
+  const group = bundleGroupName(a.group_key || b.group_key);
+  return (group ? group + " " : "") + "buy-2: " + escHtml(bundlePct(r.before_qty ?? b.percent)) + "% \u2192 " +
+    escHtml(bundlePct(r.after_qty ?? a.percent)) + "%";
+}
 const COLS = "id, act_type, sku, product_id, variant_id, before_qty, after_qty, status, undo_of, error, created_at, created_by, decision_id, notification_id, lever, before_text, after_text";
 
 function fmtTs(ts) {
@@ -45,7 +70,8 @@ function rowHtml(r) {
   const qty = r.before_qty != null || r.after_qty != null
     ? escHtml(r.before_qty ?? "?") + " \u2192 " + escHtml(r.after_qty ?? "?")
     : "";
-  const change = r.act_type === LISTING_ACT_TYPE ? listingTextLabel(r) : (qty ? "qty " + qty : "");
+  const isBundle = r.act_type === BUNDLE_DISCOUNT_ACT_TYPE || r.act_type === BUNDLE_CREATE_ACT_TYPE;
+  const change = r.act_type === LISTING_ACT_TYPE ? listingTextLabel(r) : isBundle ? bundleActLabel(r) : (qty ? "qty " + qty : "");
   const meta = [r.sku ? escHtml(r.sku) : "", change, r.created_by ? "by " + escHtml(r.created_by) : ""]
     .filter(Boolean)
     .join(" \u00b7 ");
@@ -119,17 +145,25 @@ export async function mount(panel) {
     if (!id) return;
     const row = rows.find((r) => String(r.id) === String(id));
     const isListing = row?.act_type === LISTING_ACT_TYPE;
+    const isBundleDiscount = row?.act_type === BUNDLE_DISCOUNT_ACT_TYPE;
     const question = isListing
       ? "Undo this act? This puts the old eBay text back on the listing."
-      : "Undo this act? This restores the previous quantity on the channel.";
+      : isBundleDiscount
+        ? "Undo this act? This puts the old buy-2 percent back on the eBay promotion."
+        : "Undo this act? This restores the previous quantity on the channel.";
     if (!window.confirm(question)) return;
     const msgEl = btn.parentElement?.querySelector("[data-act-msg]");
     btn.disabled = true;
     btn.textContent = "Undoing\u2026";
-    const res = await invokeSafeAct({ mode: isListing ? "listing_undo" : "undo", act_log_id: id });
+    const res = await invokeSafeAct({ mode: isListing ? "listing_undo" : isBundleDiscount ? "bundle_undo_discount" : "undo", act_log_id: id });
     const d = res.data || {};
     if (res.ok && isListing) {
       if (msgEl) msgEl.textContent = "Undone." + (d.sku ? " " + d.sku : "") + " old eBay " + (d.field || "text") + " is back.";
+      btn.remove();
+    } else if (res.ok && isBundleDiscount) {
+      // bundle_undo_discount returns live_percent_before_undo + restored_percent (not from_qty/restored_qty).
+      const group = bundleGroupName(parseActJson(row?.after_text).group_key || parseActJson(row?.before_text).group_key);
+      if (msgEl) msgEl.textContent = "Undone. " + (group ? group + " " : "") + "buy-2: " + bundlePct(d.live_percent_before_undo) + "% \u2192 " + bundlePct(d.restored_percent) + "%.";
       btn.remove();
     } else if (res.ok) {
       const detail = d.sku ? " " + d.sku + " " + (d.from_qty ?? "?") + " \u2192 " + (d.restored_qty ?? "?") + "." : "";

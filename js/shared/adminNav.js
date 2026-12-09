@@ -426,10 +426,20 @@ async function wireBell() {
     const after = a.after_text == null || a.after_text === '' ? '(none)' : clipActText(a.after_text);
     return lever + ': ' + before + ' \u2192 ' + after;
   };
-  /** Bundle rows: discount shows the buy-2 percent change; a create says it has no undo. */
+  const parseBundleActJson = (t) => {
+    if (t && typeof t === 'object') return t;
+    try { const o = JSON.parse(String(t ?? '')); return o && typeof o === 'object' ? o : {}; } catch { return {}; }
+  };
+  const bundleGroupName = (key) => {
+    const k = String(key ?? '').trim();
+    return k ? k.charAt(0).toUpperCase() + k.slice(1) : '';
+  };
+  const bundlePct = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '?' : String(Number(v)));
+  const bundleRowGroup = (a) => bundleGroupName(parseBundleActJson(a?.after_text).group_key || parseBundleActJson(a?.before_text).group_key);
+  /** Bundle rows: discount shows the buy-2 percent change ("Charms buy-2: 10% \u2192 15%"); a create says it has no undo. */
   const bundleActLabel = (a) => (a.act_type === BUNDLE_CREATE_ACT_TYPE
     ? 'new 2-pack listing \u00b7 no undo'
-    : 'buy-2 ' + (a.before_qty ?? '?') + '% \u2192 ' + (a.after_qty ?? '?') + '%');
+    : (bundleRowGroup(a) ? bundleRowGroup(a) + ' ' : '') + 'buy-2: ' + bundlePct(a.before_qty ?? parseBundleActJson(a.before_text).percent) + '% \u2192 ' + bundlePct(a.after_qty ?? parseBundleActJson(a.after_text).percent) + '%');
 
   const renderRecent = () => {
     if (!recentOk) { recentBox.classList.add('hidden'); return; }
@@ -628,7 +638,7 @@ async function wireBell() {
     if (res && res.ok && res.mode === mode) {
       const msg = kind === 'create'
         ? 'Done. New 2-pack listing ' + (res.listing_id || '?') + ' is up. No automatic undo.'
-        : 'Done. ' + (p.group_key || 'Buy-2') + ' buy-2 ' + (res.previous_percent ?? '?') + '% \u2192 ' + (res.new_percent ?? '?') + '%.';
+        : 'Done. ' + (bundleGroupName(p.group_key) || 'Buy-2') + ' buy-2: ' + bundlePct(res.previous_percent) + '% \u2192 ' + bundlePct(res.new_percent) + '%.';
       actState.set(row.id, { phase: 'done', done: res, msg });
     } else {
       actState.set(row.id, { phase: 'error', msg: safeActMessage(res) });
@@ -645,7 +655,7 @@ async function wireBell() {
     render();
     const res = await callSafeAct({ mode: 'bundle_undo_discount', act_log_id: actLogId });
     if (res && res.ok) {
-      actState.set(row.id, { ...prev, phase: 'undone', msg: 'Undone. Buy-2 is back to ' + (res.restored_percent ?? '?') + '%.' });
+      actState.set(row.id, { ...prev, phase: 'undone', msg: 'Undone. ' + (bundleGroupName((row.payload || {}).group_key) || 'Buy-2') + ' buy-2: ' + bundlePct(res.live_percent_before_undo) + '% \u2192 ' + bundlePct(res.restored_percent) + '%.' });
     } else {
       actState.set(row.id, { ...prev, phase: 'done', msg: 'Undo refused: ' + safeActMessage(res) });
     }
@@ -720,7 +730,7 @@ async function wireBell() {
     if (act && act.act_type === BUNDLE_DISCOUNT_ACT_TYPE) {
       const res = await callSafeAct({ mode: 'bundle_undo_discount', act_log_id: id });
       recentMsg = res && res.ok
-        ? 'Undone: ' + (act.sku || '') + ' buy-2 back to ' + (res.restored_percent ?? '?') + '%.'
+        ? 'Undone: ' + (bundleRowGroup(act) || act.sku || '') + ' buy-2: ' + bundlePct(res.live_percent_before_undo) + '% \u2192 ' + bundlePct(res.restored_percent) + '%.'
         : 'Undo refused: ' + safeActMessage(res);
       await loadRecentActs();
       return;
