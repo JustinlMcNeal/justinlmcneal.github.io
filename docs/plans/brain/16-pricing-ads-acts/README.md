@@ -4,9 +4,9 @@
 
 **Done when:** One live act on one listing (price, ad rate, or Best Offer) is confirmed, verified, and undone, with a decision row and an experiment. A negative-profit sale is refused. Bounded auto stays off. No listing is ended. Every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-09)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 11, 12
 

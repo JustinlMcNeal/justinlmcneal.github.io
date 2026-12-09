@@ -24,7 +24,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/13-restock-parcel/`](brain/13-restock-parcel/) | Done (2026-12-08) | Days-of-cover restock + parcel generator |
 | [`brain/14-listing-acts/`](brain/14-listing-acts/) | Done (2026-12-08) | Approved title / description / image changes |
 | [`brain/15-bundles-engine/`](brain/15-bundles-engine/) | Done (2026-12-09) | Bundle detection + approved push |
-| [`brain/16-pricing-ads-acts/`](brain/16-pricing-ads-acts/) | Active | Ads, Best Offer, price inside floors |
+| [`brain/16-pricing-ads-acts/`](brain/16-pricing-ads-acts/) | Done (2026-12-09) | Ads, Best Offer, price inside floors |
 | [`brain/17-site-pod/`](brain/17-site-pod/) | Not started | KK site sensors, fire sale, backorder, CTA rotation |
 | [`brain/18-advisor/`](brain/18-advisor/) | Not started | Weekly Advisor digest |
 | [`brain/19-new-item-sourcing/`](brain/19-new-item-sourcing/) | Not started | Trial-SKU sourcing pipeline |

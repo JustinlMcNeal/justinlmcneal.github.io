@@ -191,6 +191,7 @@ import {
   checkPriceRequest,
   evaluatePriceConfirm,
   evaluatePriceUndo,
+  fanOutOfferCall,
   planPricePreview,
   PRICE_ACT_TYPE,
   type PriceBellRow,
@@ -200,6 +201,11 @@ import {
   type PriceRefusal,
   priceWriteOutcome,
   readPricePayload,
+  resolvePriceVariants,
+  rollbackOfferCalls,
+  runPriceWrites,
+  type PriceVariantOffer,
+  type PriceWriteCall,
 } from "../_shared/brainPriceAct.ts";
 import {
   evaluatePriceAuto,
@@ -3034,6 +3040,53 @@ async function callPriceWrite(
   }
 }
 
+/**
+ * Multi-variant listings: an update_offer price / Best Offer act must change EVERY variant offer of the listing, each
+ * with its own expected SKU. Reads the listing's variant offers from ebay_listing_inventory_cache (read-only), resolves
+ * them (fail closed: unresolved / mismatched = refusal, nothing written) and returns one call per variant plus the
+ * rollback calls that put `restoreSide` back if a later variant fails. Ads calls pass through untouched.
+ */
+async function planPriceWrites(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  product: any,
+  call: PriceWriteCall,
+  lever: "ebay_price" | "ebay_ads" | "best_offer",
+  restoreSide: { priceCents?: number | null; bestOffer?: Parameters<typeof rollbackOfferCalls>[2]["bestOffer"] },
+): Promise<
+  | { ok: true; variants: PriceVariantOffer[] | null; calls: PriceWriteCall[]; rollbackCalls: PriceWriteCall[] }
+  | PriceRefusal
+> {
+  if (call.fn !== LISTING_FN || call.action !== "update_offer") return { ok: true, variants: null, calls: [call], rollbackCalls: [] };
+  const listingId = typeof product?.ebay_listing_id === "string" && product.ebay_listing_id.trim() ? product.ebay_listing_id.trim() : null;
+  let rows: unknown[] | null = null;
+  let cacheError: unknown = null;
+  if (listingId && typeof product?.id === "string") {
+    const r = await service
+      .from("ebay_listing_inventory_cache")
+      .select("ebay_item_id, ebay_sku, listing_status, raw_payload_json")
+      .eq("product_id", product.id)
+      .eq("ebay_item_id", listingId)
+      .limit(100);
+    rows = Array.isArray(r.data) ? r.data : null;
+    cacheError = r.error ?? null;
+  } else {
+    rows = [];
+  }
+  const resolved = resolvePriceVariants({
+    productOfferId: product?.ebay_offer_id,
+    listingId,
+    ebaySku: product?.ebay_sku,
+    cacheRows: rows,
+    cacheError,
+  });
+  if (!resolved.ok) return resolved;
+  const code = typeof product?.code === "string" && product.code.trim() ? product.code.trim() : null;
+  const calls = fanOutOfferCall(call, resolved.variants, code);
+  return { ok: true, variants: resolved.variants, calls, rollbackCalls: rollbackOfferCalls(calls, lever, restoreSide) };
+}
+
 /** Decision first (keyed by the bell dedupe_key), then the price_draft bell carrying decision_id. */
 async function writePriceBell(
   // deno-lint-ignore no-explicit-any
@@ -3240,6 +3293,10 @@ async function handlePriceConfirm(
   const cap = gate.ok ? gate.cap : null;
   const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: plan.lever, product_id: plan.productId };
 
+  // Every variant offer of the listing is resolved BEFORE anything changes (unresolved = refusal, nothing written).
+  const writes = await planPriceWrites(service, product, plan.call, plan.lever, plan.before);
+  if (!writes.ok) return refusePrice(writes, base, ids);
+
   if (plan.needsApprove) {
     try {
       await transitionDecision(service, plan.decisionId, "approved", "price_confirm: Justin confirmed in the bell");
@@ -3252,15 +3309,19 @@ async function handlePriceConfirm(
     }
   }
 
-  // The one marketplace write for the one lever.
-  const res = await callPriceWrite(ctx, plan.call);
-  const outcome = priceWriteOutcome(plan.call, plan.lever, res);
+  // The one marketplace change for the one lever (one update_offer per variant offer; rolled back if any fails).
+  const outcome = await runPriceWrites({
+    calls: writes.calls,
+    rollbackCalls: writes.rollbackCalls,
+    lever: plan.lever,
+    write: (c) => callPriceWrite(ctx, c),
+  });
 
   if (!outcome.wrote) {
     const error = ("price_write_failed: " + (outcome.error ?? "unknown")).slice(0, 500);
     const { error: logErr } = await service
       .from("brain_act_log")
-      .insert(buildPriceActRow({ status: "failed", plan, notificationId, createdBy: userId, error }));
+      .insert(buildPriceActRow({ status: "failed", plan, notificationId, createdBy: userId, error, variants: writes.variants }));
     if (logErr) console.error(LOG_PREFIX, "price_failed_row_insert_failed", logErr.message);
     const killSwitchTripped = await tripAfterWriteFailures(service, "price_confirm", isLoggedRealWriteFailure(!logErr, error));
     let decisionTransitionError: string | null = null;
@@ -3274,6 +3335,7 @@ async function handlePriceConfirm(
       ...ids,
       detail: error,
       write: plan.call.action,
+      variant_offers: writes.calls.length,
       act_logged: !logErr,
       kill_switch_tripped: killSwitchTripped,
       cap,
@@ -3285,7 +3347,7 @@ async function handlePriceConfirm(
   const bookkeepingErrors: string[] = [];
   const { data: applied, error: appliedErr } = await service
     .from("brain_act_log")
-    .insert(buildPriceActRow({ status: "applied", plan, notificationId, createdBy: userId }))
+    .insert(buildPriceActRow({ status: "applied", plan, notificationId, createdBy: userId, variants: writes.variants }))
     .select("id")
     .maybeSingle();
   if (appliedErr) bookkeepingErrors.push(`act_log_insert_failed: ${appliedErr.message}`);
@@ -3310,6 +3372,7 @@ async function handlePriceConfirm(
         after_ad_pct: plan.after.adPct,
         floor_profit: plan.floor?.profit ?? null,
         act_log_id: actLogId,
+        ...(writes.variants ? { variant_offers: writes.variants.map((v) => ({ offer_id: v.offerId, sku: v.sku })) } : {}),
         ...(outcome.note ? { note: outcome.note } : {}),
       },
     });
@@ -3351,6 +3414,7 @@ async function handlePriceConfirm(
     ...base,
     ...ids,
     write: plan.call.action,
+    variant_offers: writes.calls.length,
     before: plan.before,
     after: plan.after,
     floor: plan.floor,
@@ -3499,15 +3563,23 @@ async function handlePriceUndo(
   const cap = gate.ok ? gate.cap : null;
   const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: plan.lever, product_id: plan.productId };
 
-  // The one marketplace write: put the logged before value back.
-  const res = await callPriceWrite(ctx, plan.call);
-  const outcome = priceWriteOutcome(plan.call, plan.lever, res);
+  // Every variant offer of the listing is restored (resolved before anything changes; fail closed).
+  const writes = await planPriceWrites(service, product, plan.call, plan.lever, plan.applied);
+  if (!writes.ok) return refusePrice(writes, base, ids);
+
+  // The one marketplace change: put the logged before value back on every variant offer (rolled back if any fails).
+  const outcome = await runPriceWrites({
+    calls: writes.calls,
+    rollbackCalls: writes.rollbackCalls,
+    lever: plan.lever,
+    write: (c) => callPriceWrite(ctx, c),
+  });
 
   if (!outcome.wrote) {
     const error = ("price_undo_failed: " + (outcome.error ?? "unknown")).slice(0, 500);
     const { data: failedRow, error: logErr } = await service
       .from("brain_act_log")
-      .insert(buildPriceUndoActRow({ status: "failed", plan, createdBy: userId, error }))
+      .insert(buildPriceUndoActRow({ status: "failed", plan, createdBy: userId, error, variants: writes.variants }))
       .select("id")
       .maybeSingle();
     if (logErr) console.error(LOG_PREFIX, "price_undo_failed_row_insert_failed", logErr.message);
@@ -3528,7 +3600,7 @@ async function handlePriceUndo(
   const bookkeepingErrors: string[] = [];
   const { data: undoRow, error: undoLogErr } = await service
     .from("brain_act_log")
-    .insert(buildPriceUndoActRow({ status: "applied", plan, createdBy: userId }))
+    .insert(buildPriceUndoActRow({ status: "applied", plan, createdBy: userId, variants: writes.variants }))
     .select("id")
     .maybeSingle();
   if (undoLogErr) bookkeepingErrors.push("undo_log_insert_failed: " + undoLogErr.message);
@@ -3578,6 +3650,7 @@ async function handlePriceUndo(
     ...base,
     ...ids,
     write: plan.call.action,
+    variant_offers: writes.calls.length,
     live_source: plan.liveSource,
     applied: plan.applied,
     restored: plan.restore,

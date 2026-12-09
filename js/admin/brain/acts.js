@@ -9,6 +9,47 @@ const LISTING_ACT_TYPE = "ebay_listing_text";
 
 const BUNDLE_DISCOUNT_ACT_TYPE = "ebay_bundle_discount";
 const BUNDLE_CREATE_ACT_TYPE = "ebay_bundle_create";
+const PRICE_ACT_TYPE = "ebay_price_act";
+
+/** Price rows (plan 16 ebay_price_act): before/after_price_cents + before/after_ad_pct columns, before/after_text JSON { lever, price_cents, ad_pct, best_offer }. */
+function priceCentsText(v) {
+  if (v === null || v === undefined || v === "") return "?";
+  const x = Number(v);
+  return Number.isFinite(x) ? "$" + (x / 100).toFixed(2) : "?";
+}
+function priceLeverWord(lever) {
+  return lever === "ebay_ads" ? "ad rate" : lever === "best_offer" ? "Best Offer" : "price";
+}
+function bestOfferText(b) {
+  if (!b || typeof b !== "object" || b.enabled !== true) return "Best Offer off";
+  const acc = b.auto_accept_cents ?? b.autoAcceptCents;
+  const dec = b.auto_decline_cents ?? b.autoDeclineCents;
+  const has = (v) => v !== null && v !== undefined && v !== "";
+  return "Best Offer on" + (has(acc) ? " \u00b7 accept " + priceCentsText(acc) : "") + (has(dec) ? " \u00b7 decline " + priceCentsText(dec) : "");
+}
+/** One side of a price act. col = the numeric snapshot column for that side (price cents or ad pct), side = parsed before/after_text JSON or the undo result side. */
+function priceSideText(lever, col, side) {
+  const s = side && typeof side === "object" ? side : {};
+  if (lever === "ebay_ads") {
+    const raw = col ?? s.ad_pct ?? s.adPct;
+    if (raw === null || raw === undefined || raw === "") return "no ad";
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n + "%" : "no ad";
+  }
+  if (lever === "best_offer") {
+    const b = s.best_offer ?? s.bestOffer;
+    return b && typeof b === "object" ? bestOfferText(b) : "?";
+  }
+  return priceCentsText(col ?? s.price_cents ?? s.priceCents);
+}
+/** "price: $20.99 \u2192 $19.99" (the SKU is shown before it in the row meta). */
+function priceActLabel(r) {
+  const lever = r.lever || "ebay_price";
+  const bCol = lever === "ebay_ads" ? r.before_ad_pct : lever === "ebay_price" || !r.lever ? r.before_price_cents : null;
+  const aCol = lever === "ebay_ads" ? r.after_ad_pct : lever === "ebay_price" || !r.lever ? r.after_price_cents : null;
+  return escHtml(priceLeverWord(lever)) + ": " + escHtml(priceSideText(lever, bCol, parseActJson(r.before_text))) +
+    " \u2192 " + escHtml(priceSideText(lever, aCol, parseActJson(r.after_text)));
+}
 
 /** Bundle rows store JSON in before_text/after_text: { promotion_id, percent, group_key, ... }. */
 function parseActJson(t) {
@@ -31,7 +72,7 @@ function bundleActLabel(r) {
   return (group ? group + " " : "") + "buy-2: " + escHtml(bundlePct(r.before_qty ?? b.percent)) + "% \u2192 " +
     escHtml(bundlePct(r.after_qty ?? a.percent)) + "%";
 }
-const COLS = "id, act_type, sku, product_id, variant_id, before_qty, after_qty, status, undo_of, error, created_at, created_by, decision_id, notification_id, lever, before_text, after_text";
+const COLS = "id, act_type, sku, product_id, variant_id, before_qty, after_qty, status, undo_of, error, created_at, created_by, decision_id, notification_id, lever, before_text, after_text, before_price_cents, after_price_cents, before_ad_pct, after_ad_pct";
 
 function fmtTs(ts) {
   if (!ts) return "";
@@ -71,10 +112,10 @@ function rowHtml(r) {
     ? escHtml(r.before_qty ?? "?") + " \u2192 " + escHtml(r.after_qty ?? "?")
     : "";
   const isBundle = r.act_type === BUNDLE_DISCOUNT_ACT_TYPE || r.act_type === BUNDLE_CREATE_ACT_TYPE;
-  const change = r.act_type === LISTING_ACT_TYPE ? listingTextLabel(r) : isBundle ? bundleActLabel(r) : (qty ? "qty " + qty : "");
+  const change = r.act_type === LISTING_ACT_TYPE ? listingTextLabel(r) : isBundle ? bundleActLabel(r) : r.act_type === PRICE_ACT_TYPE ? priceActLabel(r) : (qty ? "qty " + qty : "");
   const meta = [r.sku ? escHtml(r.sku) : "", change, r.created_by ? "by " + escHtml(r.created_by) : ""]
     .filter(Boolean)
-    .join(" \u00b7 ");
+    .join(r.act_type === PRICE_ACT_TYPE ? " " : " \u00b7 ");
   return (
     '<li class="brain-act rounded-xl border border-gray-200 bg-white p-3" data-act-id="' + escHtml(r.id) + '">' +
     '<div class="flex flex-wrap items-center gap-2">' +
@@ -146,19 +187,28 @@ export async function mount(panel) {
     const row = rows.find((r) => String(r.id) === String(id));
     const isListing = row?.act_type === LISTING_ACT_TYPE;
     const isBundleDiscount = row?.act_type === BUNDLE_DISCOUNT_ACT_TYPE;
+    const isPrice = row?.act_type === PRICE_ACT_TYPE;
+    const priceLever = row?.lever || "ebay_price";
     const question = isListing
       ? "Undo this act? This puts the old eBay text back on the listing."
       : isBundleDiscount
         ? "Undo this act? This puts the old buy-2 percent back on the eBay promotion."
+        : isPrice
+        ? "Undo this act? This restores the previous " + (priceLever === "ebay_ads" ? "ad rate" : priceLever === "best_offer" ? "Best Offer terms" : "price") + " on eBay."
         : "Undo this act? This restores the previous quantity on the channel.";
     if (!window.confirm(question)) return;
     const msgEl = btn.parentElement?.querySelector("[data-act-msg]");
     btn.disabled = true;
     btn.textContent = "Undoing\u2026";
-    const res = await invokeSafeAct({ mode: isListing ? "listing_undo" : isBundleDiscount ? "bundle_undo_discount" : "undo", act_log_id: id });
+    const res = await invokeSafeAct({ mode: isListing ? "listing_undo" : isBundleDiscount ? "bundle_undo_discount" : isPrice ? "price_undo" : "undo", act_log_id: id });
     const d = res.data || {};
     if (res.ok && isListing) {
       if (msgEl) msgEl.textContent = "Undone." + (d.sku ? " " + d.sku : "") + " old eBay " + (d.field || "text") + " is back.";
+      btn.remove();
+    } else if (res.ok && isPrice) {
+      // price_undo returns applied (what the act set = live before the undo) and restored (what was put back).
+      if (msgEl) msgEl.textContent = "Undone. " + (d.sku || row?.sku || "") + " " + priceLeverWord(priceLever) + ": " +
+        priceSideText(priceLever, null, d.applied) + " \u2192 " + priceSideText(priceLever, null, d.restored) + ".";
       btn.remove();
     } else if (res.ok && isBundleDiscount) {
       // bundle_undo_discount returns live_percent_before_undo + restored_percent (not from_qty/restored_qty).

@@ -66,6 +66,9 @@ export const PRICE_REFUSAL_REASONS: Readonly<Record<string, string>> = Object.fr
   no_change: "The proposed value equals the stored value, so there is nothing to change and nothing was written.",
   missing_offer_id: "The product has no stored eBay offer id, so a price or Best Offer change cannot be targeted.",
   missing_listing_id: "The product has no stored eBay listing id, so the ad cannot be targeted.",
+  variant_offers_lookup_failed: "Could not read the listing's variant offers, so a price or Best Offer change is refused (fail closed).",
+  variant_offers_unresolved: "Could not resolve every variant offer (SKU + offer id) of this listing, so the change is refused instead of updating only some variants.",
+  variant_offers_mismatch: "The stored offer id is not one of the listing's variant offers, so the change is refused (relink the listing).",
   missing_current_price: "The product has no stored eBay price, so the floor cannot be checked.",
   invalid_date: "Could not build the bell key for today's Eastern date.",
   bell_lookup_failed: "Could not read the bell row, so nothing was changed.",
@@ -667,6 +670,7 @@ function adCol(pct: number): number | null {
 
 /** brain_act_log row for one price / ad / Best Offer act (numeric snapshot columns from 20270203). */
 export function buildPriceActRow(i: {
+  variants?: PriceVariantOffer[] | null;
   status: "applied" | "failed";
   plan: Pick<PriceConfirmPlan, "decisionId" | "productId" | "sku" | "lever" | "before" | "after">;
   notificationId: string | null;
@@ -675,7 +679,8 @@ export function buildPriceActRow(i: {
 }): Record<string, unknown> {
   const applied = i.status === "applied";
   const after = applied ? i.plan.after : i.plan.before;
-  const side = (s: PriceConfirmPlan["before"]) => JSON.stringify({ lever: i.plan.lever, price_cents: s.priceCents ?? null, ad_pct: s.adPct ?? 0, best_offer: bestOfferJson(s.bestOffer) });
+  const offers = variantsJson(i.variants);
+  const side = (s: PriceConfirmPlan["before"]) => JSON.stringify({ lever: i.plan.lever, price_cents: s.priceCents ?? null, ad_pct: s.adPct ?? 0, best_offer: bestOfferJson(s.bestOffer), ...(offers ? { offers } : {}) });
   return {
     notification_id: i.notificationId,
     act_type: PRICE_ACT_TYPE,
@@ -997,6 +1002,7 @@ export function evaluatePriceUndo(input: PriceUndoInput): PriceUndoPlan | PriceR
 
 /** brain_act_log row for one price undo: before = what the act set, after = what was put back; undo_of = the act. */
 export function buildPriceUndoActRow(i: {
+  variants?: PriceVariantOffer[] | null;
   status: "applied" | "failed";
   plan: Pick<PriceUndoPlan, "actLogId" | "decisionId" | "notificationId" | "productId" | "sku" | "lever" | "applied" | "restore">;
   createdBy: string;
@@ -1005,7 +1011,8 @@ export function buildPriceUndoActRow(i: {
   const ok = i.status === "applied";
   const from = i.plan.applied;
   const to = ok ? i.plan.restore : i.plan.applied;
-  const side = (s: PriceSide) => JSON.stringify({ lever: i.plan.lever, price_cents: s.priceCents ?? null, ad_pct: s.adPct ?? 0, best_offer: bestOfferJson(s.bestOffer) });
+  const offers = variantsJson(i.variants);
+  const side = (s: PriceSide) => JSON.stringify({ lever: i.plan.lever, price_cents: s.priceCents ?? null, ad_pct: s.adPct ?? 0, best_offer: bestOfferJson(s.bestOffer), ...(offers ? { offers } : {}) });
   return {
     notification_id: i.plan.notificationId,
     act_type: PRICE_ACT_TYPE,
@@ -1024,4 +1031,171 @@ export function buildPriceUndoActRow(i: {
     decision_id: i.plan.decisionId,
     undo_of: i.plan.actLogId,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Multi-variant listings: one Confirm / Undo updates EVERY variant offer of the listing
+// ---------------------------------------------------------------------------
+// A multi-variation eBay listing (inventory item group) has one offer per variant SKU; products.ebay_offer_id holds
+// only one of them. The old path sent products.code as the expected SKU (so update_offer refused with
+// STALE_OFFER_RELINK_REQUIRED when ebay_sku is null) and would have changed one variant only. Now every active
+// variant offer of the listing (ebay_listing_inventory_cache: ebay_sku + raw_payload_json.offerId) gets its own
+// update_offer call with expectedSku = that variant's SKU. If a variant fails, the ones already changed are put back
+// (rollback) and the whole act is reported failed. Unresolvable variants refuse the act (fail closed). Still only
+// update_offer; the allow-list is unchanged.
+
+export type PriceVariantOffer = { offerId: string; sku: string };
+export type PriceWriteCall = { fn: string; action: string; body: Record<string, unknown> };
+export type PriceWriteResult = { httpStatus: number; data: unknown; threw: string | null };
+export const MAX_PRICE_VARIANTS = 25;
+
+function variantsJson(v: PriceVariantOffer[] | null | undefined): Array<{ offer_id: string; sku: string }> | null {
+  return Array.isArray(v) && v.length > 0 ? v.map((x) => ({ offer_id: x.offerId, sku: x.sku })) : null;
+}
+
+function cachePayload(v: unknown): Record<string, unknown> | null {
+  if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+  if (typeof v === "string") {
+    try {
+      const o = JSON.parse(v);
+      return o && typeof o === "object" && !Array.isArray(o) ? o as Record<string, unknown> : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Every variant offer of the product's live listing, from ebay_listing_inventory_cache rows for that listing.
+ * No cache rows: falls back to the product's own offer id + ebay_sku (single-offer listing); with no ebay_sku that is
+ * unresolved (refuse). Any active row without an offer id or SKU, or a stored offer id that is not in the list, refuses.
+ */
+export function resolvePriceVariants(i: {
+  productOfferId: unknown;
+  listingId: unknown;
+  ebaySku: unknown;
+  cacheRows: unknown[] | null | undefined;
+  cacheError?: unknown;
+}): { ok: true; variants: PriceVariantOffer[]; source: "cache" | "product" } | PriceRefusal {
+  if (i.cacheError || !Array.isArray(i.cacheRows)) return priceRefusal("variant_offers_lookup_failed", null, i.cacheError ? errDetail(i.cacheError) : "no rows result");
+  const productOfferId = nz(i.productOfferId);
+  if (!productOfferId) return priceRefusal("missing_offer_id");
+  const listingId = nz(i.listingId);
+  const rows = i.cacheRows.filter((r) => {
+    const o = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+    return !!listingId && nz(o.ebay_item_id) === listingId && String(o.listing_status ?? "").toLowerCase() === "active";
+  }) as Array<Record<string, unknown>>;
+  if (rows.length === 0) {
+    const sku = nz(i.ebaySku);
+    if (!sku) return priceRefusal("variant_offers_unresolved", null, "no cached variants and products.ebay_sku is empty");
+    return { ok: true, variants: [{ offerId: productOfferId, sku }], source: "product" };
+  }
+  const variants: PriceVariantOffer[] = [];
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const offerId = nz(cachePayload(r.raw_payload_json)?.offerId);
+    const sku = nz(r.ebay_sku);
+    if (!offerId || !sku) return priceRefusal("variant_offers_unresolved", null, "variant " + String(sku ?? "?") + " has no offer id / sku in the cache");
+    if (seen.has(offerId)) continue;
+    seen.add(offerId);
+    variants.push({ offerId, sku });
+  }
+  if (variants.length > MAX_PRICE_VARIANTS) return priceRefusal("variant_offers_unresolved", null, "more than " + MAX_PRICE_VARIANTS + " variants");
+  if (!variants.some((v) => v.offerId === productOfferId)) return priceRefusal("variant_offers_mismatch", null, "stored offer " + productOfferId);
+  return { ok: true, variants, source: "cache" };
+}
+
+/** update_offer on ebay-manage-listing: one call per variant offer (expectedSku = the variant's SKU; sku = product code for the local DB update). Other calls pass through. */
+export function fanOutOfferCall(call: PriceWriteCall, variants: PriceVariantOffer[], productCode: string | null): PriceWriteCall[] {
+  if (call.fn !== "ebay-manage-listing" || call.action !== "update_offer") return [call];
+  return variants.map((v) => {
+    const body: Record<string, unknown> = { ...call.body, offerId: v.offerId, expectedSku: v.sku };
+    if (productCode) body.sku = productCode;
+    else delete body.sku;
+    return { fn: call.fn, action: call.action, body };
+  });
+}
+
+/** The Best Offer terms body for update_offer (same shape price_undo builds), or null when the side has none / is invalid. */
+export function bestOfferTermsBody(b: BestOfferTerms | null | undefined): Record<string, unknown> | null {
+  if (!b) return null;
+  if (!b.enabled) return { bestOfferEnabled: false };
+  const acc = b.autoAcceptCents ?? null;
+  const dec = b.autoDeclineCents ?? null;
+  if ((acc !== null && !(Number.isInteger(acc) && acc > 0)) || (dec !== null && !(Number.isInteger(dec) && dec > 0))) return null;
+  const terms: Record<string, unknown> = { bestOfferEnabled: true };
+  if (acc !== null) terms.autoAcceptPrice = usdStr(acc);
+  if (dec !== null) terms.autoDeclinePrice = usdStr(dec);
+  return terms;
+}
+
+/** Calls that put the given side back on each already-fanned-out offer call (rollback / same shape as undo). */
+export function rollbackOfferCalls(calls: PriceWriteCall[], lever: DraftLever, side: { priceCents?: number | null; bestOffer?: BestOfferTerms | null }): PriceWriteCall[] {
+  return calls.map((c) => {
+    if (c.fn !== "ebay-manage-listing" || c.action !== "update_offer") return c;
+    const body: Record<string, unknown> = { ...c.body };
+    delete body.priceCents;
+    delete body.bestOfferTerms;
+    if (lever === "ebay_price" && isNum(side.priceCents)) body.priceCents = side.priceCents;
+    if (lever === "best_offer") {
+      const t = bestOfferTermsBody(side.bestOffer);
+      if (t) body.bestOfferTerms = t;
+    }
+    return { fn: c.fn, action: c.action, body };
+  });
+}
+
+export type PriceWritesOutcome = {
+  wrote: boolean;
+  error: string | null;
+  note: string | null;
+  done: string[];
+  rolledBack: string[];
+  rollbackFailed: string[];
+};
+
+/**
+ * Run the calls one at a time. All must land (priceWriteOutcome per call). On the first failure, every call that
+ * already landed is rolled back with its rollbackCalls[i] (best effort, reported) and the whole act is a failure.
+ */
+export async function runPriceWrites(i: {
+  calls: PriceWriteCall[];
+  rollbackCalls: PriceWriteCall[];
+  lever: DraftLever;
+  write: (c: PriceWriteCall) => Promise<PriceWriteResult>;
+}): Promise<PriceWritesOutcome> {
+  const label = (c: PriceWriteCall) => String(c.body.expectedSku ?? c.body.offerId ?? c.action) + "/" + String(c.body.offerId ?? "");
+  const done: number[] = [];
+  const notes: string[] = [];
+  for (let k = 0; k < i.calls.length; k++) {
+    const c = i.calls[k];
+    const res = await i.write(c);
+    const out = priceWriteOutcome(c, i.lever, res);
+    if (out.wrote) {
+      done.push(k);
+      if (out.note) notes.push(out.note);
+      continue;
+    }
+    const rolledBack: string[] = [];
+    const rollbackFailed: string[] = [];
+    for (const j of [...done].reverse()) {
+      const rb = i.rollbackCalls[j];
+      if (!rb) {
+        rollbackFailed.push(label(i.calls[j]));
+        continue;
+      }
+      const rr = priceWriteOutcome(rb, i.lever, await i.write(rb));
+      (rr.wrote ? rolledBack : rollbackFailed).push(label(i.calls[j]));
+    }
+    let error = (i.calls.length > 1 ? "variant " + label(c) + ": " : "") + (out.error ?? "unknown");
+    if (done.length > 0) {
+      error += "; rolled back " + rolledBack.length + "/" + done.length + (rolledBack.length ? " (" + rolledBack.join(", ") + ")" : "");
+      if (rollbackFailed.length) error += "; ROLLBACK FAILED for " + rollbackFailed.join(", ") + " (live variant values may be mixed; check eBay)";
+    }
+    return { wrote: false, error, note: null, done: done.map((x) => label(i.calls[x])), rolledBack, rollbackFailed };
+  }
+  const names = done.map((x) => label(i.calls[x]));
+  if (i.calls.length > 1) notes.unshift("updated " + i.calls.length + " variant offers: " + names.join(", "));
+  return { wrote: true, error: null, note: notes.length ? notes.join("; ") : null, done: names, rolledBack: [], rollbackFailed: [] };
 }

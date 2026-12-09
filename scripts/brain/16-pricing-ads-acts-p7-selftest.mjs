@@ -195,7 +195,7 @@ check("handlePriceUndo exists and runs evaluatePriceUndo, the price settings gat
   assert.ok(H.length > 0, "handlePriceUndo missing");
   assert.ok(/evaluatePriceUndo\(/.test(H));
   assert.ok(/loadActGate\(service, PRICE_ACT_TYPE\)/.test(H));
-  assert.ok(/callPriceWrite\(ctx, plan\.call\)/.test(H));
+  assert.ok(/callPriceWrite\(ctx, c\)/.test(H) && /runPriceWrites\(/.test(H));
   assert.ok(/\.eq\("undo_of", actLogId\)/.test(H), "prior undo lookup");
   assert.ok(/\.gt\("created_at"/.test(H), "later act lookup");
   assert.ok(/\.from\("products"\)\.select\(PRICE_PRODUCT_COLUMNS\)/.test(H), "do-not-list from products");
