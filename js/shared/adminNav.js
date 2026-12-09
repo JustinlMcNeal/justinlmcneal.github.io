@@ -284,12 +284,12 @@ async function wireBell() {
     const busy = st?.phase === 'loading';
     body += '<div class="mt-1 text-[11px] border border-black/10 rounded">'
       + '<p class="px-2 pt-1 text-[10px] font-bold uppercase tracking-wide text-black/50">eBay ' + escapeBellText(field) + '</p>'
-      + '<p class="px-2 text-red-700 break-words whitespace-pre-wrap"><span class="font-semibold">Before:</span> '
+      + '<p class="px-2 text-red-700 break-words whitespace-pre-wrap"><span class="font-semibold">Current:</span> '
       + (before === null || before === undefined
-        ? '<span class="italic text-black/50">' + escapeBellText(st?.preview?.before_note || 'Live eBay text, read when you confirm.') + '</span>'
+        ? '<span class="italic text-black/50">' + escapeBellText(st?.preview?.before_note || p.before_note || 'Current eBay text not read yet. Press Review change.') + '</span>'
         : escapeBellText(clipBellText(before)))
       + '</p>'
-      + '<p class="px-2 pb-1 text-green-700 break-words whitespace-pre-wrap"><span class="font-semibold">After:</span> ' + escapeBellText(clipBellText(after)) + '</p>'
+      + '<p class="px-2 pb-1 text-green-700 break-words whitespace-pre-wrap"><span class="font-semibold">New:</span> ' + escapeBellText(clipBellText(after)) + '</p>'
       + '</div>';
     if (st?.phase === 'preview' && st.preview?.cap) {
       body += '<p class="text-[10px] text-black/50">One field only. ' + escapeBellText(st.preview.cap.remaining) + ' of ' + escapeBellText(st.preview.cap.limit) + ' changes left today.</p>';
@@ -408,7 +408,7 @@ async function wireBell() {
         + (sa ? sa.body : '')
         + '<div class="mt-1 flex flex-wrap gap-2">'
         + (sa ? sa.btn : '')
-        + '<button type="button" data-bell-act class="text-[11px] font-bold px-2 py-0.5 bg-black text-white rounded hover:bg-black/80">Act</button>'
+        + (r.theme === LISTING_THEME ? '' : '<button type="button" data-bell-act class="text-[11px] font-bold px-2 py-0.5 bg-black text-white rounded hover:bg-black/80">Act</button>')
         + '<button type="button" data-bell-dismiss class="text-[11px] px-2 py-0.5 border border-black/20 rounded hover:border-black/50">Dismiss</button>'
         + '</div>'
         + '</div>'

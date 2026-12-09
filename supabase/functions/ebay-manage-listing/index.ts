@@ -861,6 +861,26 @@ serve(async (req) => {
       const resolvedQty = quantityValue(product.quantity) ?? quantityValue(existingShip.quantity) ?? 0;
 
       // product = { title, description, imageUrls[], aspects{}, condition, quantity, lotSize }
+      const mergedProduct: Record<string, unknown> = {
+        ...existingProduct,
+        title: product.title ?? existingProduct.title,
+        imageUrls: product.imageUrls?.length ? product.imageUrls : (existingProduct.imageUrls || []),
+        aspects: normalizeProductAspects(
+          product.aspects ?? existingProduct.aspects,
+          product.title ?? existingProduct.title,
+        ),
+      };
+      // eBay rejects product.description "" (error 25718, 1-4000 chars). Some live inventory items
+      // (e.g. KK-0013) carry no description because the listing text lives on the offer
+      // (listingDescription). Only send description when there is a non-empty one; otherwise omit it
+      // so a title-only change does not fail and no description is invented.
+      const descCandidate = product.description ?? existingProduct.description;
+      if (typeof descCandidate === "string" && descCandidate.trim() !== "") {
+        mergedProduct.description = descCandidate;
+      } else {
+        delete mergedProduct.description;
+      }
+
       const invItem: Record<string, unknown> = {
         condition: product.condition || existingItem.condition || "NEW",
         availability: {
@@ -868,16 +888,7 @@ serve(async (req) => {
             quantity: resolvedQty,
           },
         },
-        product: {
-          ...existingProduct,
-          title: product.title ?? existingProduct.title,
-          description: product.description ?? existingProduct.description ?? "",
-          imageUrls: product.imageUrls?.length ? product.imageUrls : (existingProduct.imageUrls || []),
-          aspects: normalizeProductAspects(
-            product.aspects ?? existingProduct.aspects,
-            product.title ?? existingProduct.title,
-          ),
-        },
+        product: mergedProduct,
       };
 
       if (product.lotSize && product.lotSize > 1) {

@@ -1395,7 +1395,8 @@ async function writeListingBell(
 }
 
 /**
- * listing_preview: DB-only. Never calls eBay or ebay-manage-listing. Text levers write a proposed
+ * listing_preview: writes are DB-only. Text levers also READ the live eBay text with one read-only
+ * get_item (never update_item) so the bell can show Current next to New. Text levers write a proposed
  * decision + listing_draft bell + one previewed brain_act_log row; lever image_gap writes a
  * propose-only bell (no act row, no Apply). Every refusal returns a reason and writes nothing.
  */
@@ -1405,6 +1406,7 @@ async function handleListingPreview(
   // deno-lint-ignore no-explicit-any
   body: any,
   userId: string,
+  ctx?: ListingCtx,
 ): Promise<Response> {
   const base: Record<string, unknown> = { mode: "listing_preview" };
   const bad = checkListingRequest(body);
@@ -1529,6 +1531,35 @@ async function handleListingPreview(
     actLogId = actRow?.id ?? null;
   }
 
+  // Read-only: one get_item so the bell shows the current eBay text. Never blocks or changes the preview.
+  let beforeText: string | null = null;
+  let beforeNote: string | null = null;
+  if (ctx) {
+    const got = await callManageListing(ctx, { action: "get_item", sku: plan.sku });
+    const live = readLiveListing(got.threw ? { success: false, error: got.threw } : got.data, plan.lever);
+    if (live.ok && typeof live.beforeText === "string" && live.beforeText.trim()) {
+      beforeText = live.beforeText;
+    } else {
+      beforeNote = "Could not read the current eBay " + plan.field + " now; it is read again at confirm.";
+    }
+  } else {
+    beforeNote = "The live eBay text is read by get_item inside listing_confirm.";
+  }
+  if (beforeText !== null && w.notificationId) {
+    const { data: nb } = await service.from("brain_notifications").select("payload").eq("id", w.notificationId).maybeSingle();
+    const payload = nb?.payload && typeof nb.payload === "object" && !Array.isArray(nb.payload) ? nb.payload : {};
+    if (payload.before_text !== beforeText) {
+      const { error: pErr } = await service
+        .from("brain_notifications")
+        .update({
+          payload: { ...payload, before_text: beforeText },
+          detail: ("Current eBay " + plan.field + ": " + beforeText + ". New: " + plan.afterText).slice(0, 1000),
+        })
+        .eq("id", w.notificationId);
+      if (pErr) console.error(LOG_PREFIX, "listing_preview_before_text_save_failed", w.notificationId, pErr.message);
+    }
+  }
+
   return json({
     ok: true,
     ...base,
@@ -1536,8 +1567,8 @@ async function handleListingPreview(
     sku: plan.sku,
     lever: plan.lever,
     field: plan.field,
-    before_text: null,
-    before_note: "The live eBay text is read by get_item inside listing_confirm.",
+    before_text: beforeText,
+    before_note: beforeText !== null ? null : beforeNote,
     after_text: plan.afterText,
     draft_source: plan.draftSource,
     draft_reason: plan.draftReason,
@@ -1992,7 +2023,11 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     return await handleSupportSend(createClient(supabaseUrl, supabaseServiceKey), draftId, admin.userId);
   }
   if (mode === "listing_preview") {
-    return await handleListingPreview(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
+    return await handleListingPreview(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
   }
   if (mode === "listing_confirm") {
     return await handleListingConfirm(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {

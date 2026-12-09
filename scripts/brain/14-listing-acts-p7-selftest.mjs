@@ -117,9 +117,13 @@ check("index: only route to ebay-manage-listing is guard-checked callManageListi
   assert.ok(body.indexOf("checkEbayAction") < body.indexOf("fetch("));
   assert.ok(/const LISTING_FN = "ebay-manage-listing"/.test(IDX));
 });
-check("index: preview is DB-only (no eBay call)", () => {
+check("index: preview writes are DB-only; only eBay call is a read-only get_item via callManageListing", () => {
   const body = fnBody(IDX, "handleListingPreview");
-  assert.ok(!/callManageListing|fetch\(|getAccessToken|ebayInventoryFetch|EBAY_API|INV_API/.test(body));
+  assert.ok(!/fetch\(|getAccessToken|ebayInventoryFetch|EBAY_API|INV_API/.test(body));
+  const calls = body.match(/callManageListing\([^;]*\)/g) || [];
+  assert.equal(calls.length, 1, "preview makes at most one eBay call");
+  assert.ok(/action: "get_item"/.test(calls[0]), "preview eBay call is get_item");
+  assert.ok(!/update_item|create_item|publish|withdraw|delete_item/.test(body), "preview never writes to eBay");
   assert.ok(/planTextPreview\(/.test(body) && /planImageGapPreview\(/.test(body));
   assert.ok(/loadListingGuardRow\(/.test(body) && /loadActGate\(service, LISTING_ACT_TYPE\)/.test(body));
   assert.ok(/status", "previewed"/.test(body), "re-uses one previewed row per bell");

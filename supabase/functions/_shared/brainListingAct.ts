@@ -411,7 +411,7 @@ export function planTextPreview(input: TextPreviewInput): TextPreviewPlan | List
     severity: "action",
     sku,
     title: "Listing draft: new eBay " + field + " for " + sku,
-    detail: "Before: live eBay " + field + " (read at confirm). After: " + preview(afterText),
+    detail: "Current eBay " + field + ": shown after Review change. New: " + preview(afterText),
     propose: "Confirm to change only the eBay " + field + " on " + sku + ". Undo puts the old text back.",
     payload: {
       kind: "text",

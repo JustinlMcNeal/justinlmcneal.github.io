@@ -28,3 +28,21 @@ Owner go: Justin in Grok Bot chat, 2026-12-08 22:21 ET ("Go phase 12"). Covers p
 - Confirm act id: _pending_
 - Undo act id: _pending_
 
+### Fresh preview after old-bell Act click (2026-12-08 22:43 ET)
+
+- Old bell item `e101d478-0b69-4784-b97c-aeafeb27a663` **superseded**: Justin opened the live site before plan 14 was pushed, so the old bell only had Act / Dismiss. His Act click set `acted_at` (22:34 ET), which hid the item, and the owner-move trigger set decision `860b27e5-a5ed-48fd-8c46-d06a5177282e` to approved (owner_act_link). No listing_confirm, no eBay write; act `45cd7b30-d7c7-4a33-b2f3-f7bd86b7adcf` stayed previewed.
+- Supersede (no deletes): set `dismissed_at` on e101d478 (22:42 ET) and appended `:superseded` to the dedupe_key on e101d478 and on decision 860b27e5, so listing_preview could write a new row instead of returning the hidden one. Decision 860b27e5 status left as approved; act 45cd7b30 left previewed.
+- Deployed brain-safe-act (downloaded to a temp dir outside the repo) is byte-identical to commit 23e1709 for index.ts and the listing _shared modules; it has listing_preview / listing_confirm / listing_undo. No redeploy.
+- Re-ran `scripts/brain/14-listing-acts-p12-preview.mjs` -> 200 ok, bell_created true. New notification `f96cb1f2-625f-4711-a019-d2f30ffdcf09` (acted_at null, dismissed_at null, created_for_date 2026-12-08), decision `d5c1965e-48ba-450e-bcd7-ebaad8fbbdea` (proposed), previewed act `cf25a3c1-895b-4507-8162-40fd3585c5e8`. after_text "Cherry Bag Charm Red". Settings unchanged (ebay_listing_text on, cap 1).
+- Live adminNav.js = commit 23e1709. A listing_draft text item shows **Review change** first; **Confirm change** appears only after Review change succeeds in that page session; **Undo** appears on the item after confirm (and in Recent acts). The generic **Act** and **Dismiss** buttons still render beside them. Not fixed.
+- WAITING ON OWNER: Justin on the live bell: Review change -> Confirm change -> Undo.
+
+### Confirm failed on f96cb1f2 — diagnosis and fix (2026-12-08 22:52 ET)
+
+- Justin pressed Review change -> Confirm change -> Undo on `f96cb1f2-625f-4711-a019-d2f30ffdcf09`. Act log after cf25a3c1: `557beed7-3f33-4b92-820b-792fe46c534d` status **failed**, before_text "Cherry Bag Charm Keychain - Red Glitter Resin Cherries & Pearl Heart", after_text "Cherry Bag Charm Red", error `update_failed: HTTP 500 Create inventory item failed (400) ... errorId 25718 Invalid value for description. The length should be between 1 and 4000 characters (description "")`. No undo row. Decision d5c1965e = failed. Bell f96cb1f2 still open (acted_at / dismissed_at null).
+- Live eBay title (read-only get_item via ebay-manage-listing, service role): **"Cherry Bag Charm Keychain - Red Glitter Resin Cherries & Pearl Heart"** = original. eBay was not changed.
+- Root cause: ebay-manage-listing `update_item` built `product.description = product.description ?? existing.description ?? ""`. The KK-0013 inventory item has no description (the listing text is on the offer `listingDescription`, 2853 chars), so the PUT sent description "" and eBay rejected it. Not a guard, settings, cap, or frontend issue.
+- Fix: ebay-manage-listing omits product.description when neither the request nor the live inventory item has a non-empty one (same as ensureInventoryItemRequiredAspects). Deployed (v116, 22:51 ET); deployed source = local. No safety check loosened: the safe-act body is still exactly one text field + live qty.
+- UX: listing_preview now does one read-only get_item and saves before_text into the bell payload and detail. Bell shows **Current** next to **New**. Generic **Act** hidden on listing_draft items; Dismiss kept.
+- p7 selftest "preview is DB-only" updated to "writes DB-only; only eBay call is read-only get_item" (asserts no update_item). p4-p8 selftests pass.
+- Re-ran p12 preview: reused f96cb1f2 (bell_created false); payload before_text now the original title. Decision d5c1965e failed -> approved is a legal move, so Justin can retry on the same item.
