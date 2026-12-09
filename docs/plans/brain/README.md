@@ -24,7 +24,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`13-restock-parcel/`](13-restock-parcel/) | Done (2026-12-08) | Days-of-cover restock + parcel order generator (8.5 kg cap) |
 | [`14-listing-acts/`](14-listing-acts/) | Done (2026-12-08) | Approved title / description / image changes |
 | [`15-bundles-engine/`](15-bundles-engine/) | Done (2026-12-09) | Bundle detection + approved push |
-| [`16-pricing-ads-acts/`](16-pricing-ads-acts/) | Not started | Ads, Best Offer, price inside floors (trust milestone) |
+| [`16-pricing-ads-acts/`](16-pricing-ads-acts/) | Active | Ads, Best Offer, price inside floors (trust milestone) |
 | [`17-site-pod/`](17-site-pod/) | Not started | KK site sensors, fire sale, backorder, CTA rotation |
 | [`18-advisor/`](18-advisor/) | Not started | Weekly Advisor digest |
 | [`19-new-item-sourcing/`](19-new-item-sourcing/) | Not started | Trial-SKU sourcing pipeline, Baestao decision |

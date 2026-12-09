@@ -104,6 +104,9 @@ function wireLogout() {
 // buy2_discount -> bundle_confirm_discount, then Undo (bundle_undo_discount) when the previous percent
 // was stored. new_pack -> bundle_confirm_create: "No automatic undo" and no End control, ever.
 // Every check and refusal lives in brain-safe-act; the browser never calls eBay itself.
+// Price acts (brain/16-pricing-ads-acts phase 9): price_draft items show the profit floor and before/after for one
+// lever (ebay_price, ebay_ads, best_offer), then Review change (price_preview, DB-only) and Confirm change
+// (price_confirm), then Undo (price_undo) once applied. No Auto button, and the page never writes brain_settings.
 
 const BELL_THEME_PAGES = {
   stock_sync: '/pages/admin/inventory.html',
@@ -119,6 +122,7 @@ const BELL_THEME_PAGES = {
   restock: '/pages/admin/parcelImports.html#parcelPlanner',
   listing_draft: '/pages/admin/ebay-listings.html',
   bundle_draft: '/pages/admin/ebay-listings.html',
+  price_draft: '/pages/admin/ebay-listings.html',
 };
 
 const LISTING_THEME = 'listing_draft';
@@ -126,6 +130,47 @@ const LISTING_ACT_TYPE = 'ebay_listing_text';
 const BUNDLE_THEME = 'bundle_draft';
 const BUNDLE_DISCOUNT_ACT_TYPE = 'ebay_bundle_discount';
 const BUNDLE_CREATE_ACT_TYPE = 'ebay_bundle_create';
+const PRICE_THEME = 'price_draft';
+const PRICE_ACT_TYPE = 'ebay_price_act';
+const PRICE_LEVER_LABELS = { ebay_price: 'eBay price', ebay_ads: 'eBay ad rate', best_offer: 'Best Offer' };
+
+/** Cents as dollars ('?' when missing). */
+function priceCentsText(v) {
+  if (v === null || v === undefined || v === '') return '?';
+  const x = Number(v);
+  return Number.isFinite(x) ? '$' + (x / 100).toFixed(2) : '?';
+}
+
+/** One side of a price act for its lever: snake_case (bell payload, act log text) or camelCase (confirm/undo result). */
+function priceSideText(lever, side) {
+  const s = side && typeof side === 'object' ? side : {};
+  if (lever === 'ebay_ads') {
+    const pct = Number(s.ad_pct ?? s.adPct ?? 0);
+    return Number.isFinite(pct) && pct > 0 ? 'ad ' + pct + '%' : 'no ad';
+  }
+  if (lever === 'best_offer') {
+    const b = s.best_offer ?? s.bestOffer;
+    if (!b || typeof b !== 'object' || b.enabled !== true) return 'Best Offer off';
+    const acc = b.auto_accept_cents ?? b.autoAcceptCents;
+    const dec = b.auto_decline_cents ?? b.autoDeclineCents;
+    return 'Best Offer on'
+      + (acc !== null && acc !== undefined ? ' \u00b7 accept ' + priceCentsText(acc) : '')
+      + (dec !== null && dec !== undefined ? ' \u00b7 decline ' + priceCentsText(dec) : '');
+  }
+  return priceCentsText(s.price_cents ?? s.priceCents);
+}
+
+/** Floor line from the draft's floor { profit, break_even, flags } (dollars). */
+function priceFloorText(floor) {
+  const f = floor && typeof floor === 'object' ? floor : null;
+  if (!f) return 'Floor: not computed yet. Press Review change.';
+  const profit = Number(f.profit);
+  let t = 'Floor: ' + (Number.isFinite(profit) ? '$' + profit.toFixed(2) : '?') + ' profit per sale';
+  const be = Number(f.break_even);
+  if (f.break_even !== null && f.break_even !== undefined && Number.isFinite(be)) t += ' (break-even $' + be.toFixed(2) + ')';
+  if (Array.isArray(f.flags) && f.flags.length) t += ' \u00b7 ' + f.flags.join(', ');
+  return t + '.';
+}
 
 /** Bell payload kind for a bundle_draft row: 'discount' (buy2_discount), 'create' (new_pack), or 'unknown'. */
 function bundleKind(row) {
@@ -204,7 +249,14 @@ const SAFE_ACT_ERRORS = {
   live_percent_changed: 'The live buy-2 percent changed since this draft, so nothing was changed.',
   no_change: 'The live buy-2 percent already matches.',
   bundle_draft_incomplete: 'This bundle draft is missing its details.',
+  price_draft_incomplete: 'This price draft is missing its product, lever, or new value.',
 };
+
+/** Price acts: brain-safe-act already returns a plain reason for every price refusal; use it first. */
+function priceActMessage(res) {
+  if (res && typeof res.reason === 'string' && res.reason.trim()) return res.reason.trim();
+  return safeActMessage(res);
+}
 
 function safeActMessage(res) {
   if (!res) return 'Safe acts are unavailable right now.';
@@ -383,8 +435,47 @@ async function wireBell() {
     return { body, btn };
   };
 
+  const renderPriceAct = (r) => {
+    const p = r.payload && typeof r.payload === 'object' ? r.payload : {};
+    const st = actState.get(r.id);
+    const lever = typeof p.lever === 'string' ? p.lever : '';
+    const known = Object.prototype.hasOwnProperty.call(PRICE_LEVER_LABELS, lever);
+    const busy = st?.phase === 'loading';
+    const prop = st?.preview?.proposal && typeof st.preview.proposal === 'object' ? st.preview.proposal : p;
+    const before = st?.done?.before ?? prop.before;
+    const after = st?.done?.after ?? prop.after;
+    let body = '<div class="mt-1 text-[11px] border border-black/10 rounded px-2 py-1">'
+      + '<p class="text-[10px] font-bold uppercase tracking-wide text-black/50">' + escapeBellText(known ? PRICE_LEVER_LABELS[lever] : 'Price draft') + '</p>'
+      + '<p class="text-red-700"><span class="font-semibold">Before:</span> ' + escapeBellText(priceSideText(lever, before)) + '</p>'
+      + '<p class="text-green-700"><span class="font-semibold">After:</span> ' + escapeBellText(priceSideText(lever, after)) + '</p>'
+      + '<p class="text-black/70">' + escapeBellText(priceFloorText(prop.floor)) + '</p>';
+    body += known
+      ? '<p class="text-[10px] text-black/50">One lever, confirm each change. Undo puts the before value back.</p>'
+      : '<p class="text-[10px] text-black/50">Proposal only. No Confirm.</p>';
+    if (p.is_test === true) body += '<p class="text-[10px] text-black/50">Test row.</p>';
+    body += '</div>';
+    if (st?.phase === 'preview' && st.preview?.cap) {
+      body += '<p class="text-[10px] text-black/50">' + escapeBellText(st.preview.cap.remaining) + ' of ' + escapeBellText(st.preview.cap.limit) + ' price acts left today.</p>';
+    }
+    if (st?.msg) {
+      const color = st.phase === 'done' || st.phase === 'undone' ? 'text-green-700' : st.phase === 'error' ? 'text-red-700' : 'text-black/60';
+      body += '<p class="mt-1 text-[11px] ' + color + ' break-words">' + escapeBellText(st.msg) + '</p>';
+    }
+    let btn = '';
+    if (!known) return { body, btn };
+    if (st?.phase === 'preview' && st.preview?.notification_id) {
+      btn = '<button type="button" data-bell-confirm class="text-[11px] font-bold px-2 py-0.5 bg-red-600 text-white rounded hover:bg-red-700">Confirm change</button>';
+    } else if (st?.phase === 'done' && st.done?.act_log_id) {
+      btn = '<button type="button" data-bell-price-undo class="text-[11px] px-2 py-0.5 border border-black/30 rounded hover:border-black">Undo</button>';
+    } else if (st?.phase !== 'done' && st?.phase !== 'undone') {
+      btn = '<button type="button" data-bell-preview class="text-[11px] font-bold px-2 py-0.5 border border-black rounded hover:bg-black hover:text-white"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking\u2026' : 'Review change') + '</button>';
+    }
+    return { body, btn };
+  };
+
   const renderSafeAct = (r) => {
     if (r.theme === LISTING_THEME) return renderListingAct(r);
+    if (r.theme === PRICE_THEME) return renderPriceAct(r);
     if (r.theme === BUNDLE_THEME) return renderBundleAct(r);
     if (r.theme !== 'stock_sync') return null;
     const st = actState.get(r.id);
@@ -441,6 +532,12 @@ async function wireBell() {
     ? 'new 2-pack listing \u00b7 no undo'
     : (bundleRowGroup(a) ? bundleRowGroup(a) + ' ' : '') + 'buy-2: ' + bundlePct(a.before_qty ?? parseBundleActJson(a.before_text).percent) + '% \u2192 ' + bundlePct(a.after_qty ?? parseBundleActJson(a.after_text).percent) + '%');
 
+  /** Price rows: "ebay_price: $12.00 \u2192 $13.50" from the act log's before/after JSON text. */
+  const priceActLabel = (a) => {
+    const lever = a.lever || 'ebay_price';
+    return lever + ': ' + priceSideText(lever, parseBundleActJson(a.before_text)) + ' \u2192 ' + priceSideText(lever, parseBundleActJson(a.after_text));
+  };
+
   const renderRecent = () => {
     if (!recentOk) { recentBox.classList.add('hidden'); return; }
     recentBox.classList.remove('hidden');
@@ -450,6 +547,8 @@ async function wireBell() {
         && !(a.act_type === BUNDLE_DISCOUNT_ACT_TYPE && (a.before_qty === null || a.before_qty === undefined));
       const qty = a.act_type === LISTING_ACT_TYPE
         ? listingActLabel(a)
+        : a.act_type === PRICE_ACT_TYPE
+        ? priceActLabel(a)
         : a.act_type === BUNDLE_DISCOUNT_ACT_TYPE || a.act_type === BUNDLE_CREATE_ACT_TYPE
         ? bundleActLabel(a)
         : (a.before_qty ?? '?') + ' \u2192 ' + (a.after_qty ?? '?');
@@ -627,6 +726,73 @@ async function wireBell() {
     loadRecentActs();
   };
 
+  const runPricePreview = async (row) => {
+    const p = row.payload && typeof row.payload === 'object' ? row.payload : {};
+    const t = p.target && typeof p.target === 'object' ? p.target : {};
+    const lever = p.lever;
+    const body = { mode: 'price_preview', product_id: p.product_id, lever };
+    if (lever === 'ebay_price') body.price_cents = t.price_cents;
+    else if (lever === 'ebay_ads') body.ad_pct = t.ad_pct;
+    else if (lever === 'best_offer') body.best_offer = t.best_offer;
+    const value = lever === 'ebay_price' ? body.price_cents : lever === 'ebay_ads' ? body.ad_pct : body.best_offer;
+    if (!p.product_id || !Object.prototype.hasOwnProperty.call(PRICE_LEVER_LABELS, lever) || value === null || value === undefined || value === '') {
+      actState.set(row.id, { phase: 'error', msg: safeActMessage({ error: 'price_draft_incomplete' }) });
+      render();
+      return;
+    }
+    if (p.current_best_offer && typeof p.current_best_offer === 'object') body.current_best_offer = p.current_best_offer;
+    if (p.bundle_profit !== null && p.bundle_profit !== undefined && Number.isFinite(Number(p.bundle_profit))) body.bundle_profit = Number(p.bundle_profit);
+    if (p.is_test === true) body.is_test = true;
+    actState.set(row.id, { phase: 'loading' });
+    render();
+    const res = await callSafeAct(body);
+    if (res && res.ok && res.mode === 'price_preview' && res.notification_id) {
+      actState.set(row.id, { phase: 'preview', preview: res });
+    } else {
+      actState.set(row.id, { phase: 'error', msg: priceActMessage(res) });
+    }
+    render();
+  };
+
+  const runPriceConfirm = async (row) => {
+    const prev = actState.get(row.id);
+    const notificationId = prev?.preview?.notification_id || row.id;
+    const lever = (row.payload || {}).lever;
+    actState.set(row.id, { phase: 'loading', preview: prev?.preview, msg: 'Changing the ' + (PRICE_LEVER_LABELS[lever] || 'price') + '\u2026' });
+    render();
+    const res = await callSafeAct({ mode: 'price_confirm', notification_id: notificationId });
+    if (res && res.ok && res.mode === 'price_confirm') {
+      actState.set(row.id, {
+        phase: 'done',
+        preview: prev?.preview,
+        done: res,
+        msg: 'Done. ' + (PRICE_LEVER_LABELS[lever] || 'Price') + ' on ' + (res.sku || row.sku || '?') + ': '
+          + priceSideText(lever, res.before) + ' \u2192 ' + priceSideText(lever, res.after) + '.',
+      });
+    } else {
+      actState.set(row.id, { phase: 'error', preview: prev?.preview, msg: priceActMessage(res) });
+    }
+    render();
+    loadRecentActs();
+  };
+
+  const runPriceUndo = async (row) => {
+    const prev = actState.get(row.id);
+    const actLogId = prev?.done?.act_log_id;
+    if (!actLogId) return;
+    const lever = (row.payload || {}).lever;
+    actState.set(row.id, { ...prev, phase: 'loading', msg: 'Putting the old value back\u2026' });
+    render();
+    const res = await callSafeAct({ mode: 'price_undo', act_log_id: actLogId });
+    if (res && res.ok && res.mode === 'price_undo') {
+      actState.set(row.id, { ...prev, phase: 'undone', msg: 'Undone. ' + (PRICE_LEVER_LABELS[lever] || 'Price') + ' is back to ' + priceSideText(lever, res.restored) + '.' });
+    } else {
+      actState.set(row.id, { ...prev, phase: 'done', msg: 'Undo refused: ' + priceActMessage(res) });
+    }
+    render();
+    loadRecentActs();
+  };
+
   const runBundleConfirm = async (row) => {
     const kind = bundleKind(row);
     if (kind === 'unknown') return;
@@ -673,7 +839,7 @@ async function wireBell() {
   });
 
   list.addEventListener('click', async (e) => {
-    const btn = e.target.closest('[data-bell-act], [data-bell-dismiss], [data-bell-preview], [data-bell-confirm], [data-bell-listing-undo], [data-bell-bundle-undo]');
+    const btn = e.target.closest('[data-bell-act], [data-bell-dismiss], [data-bell-preview], [data-bell-confirm], [data-bell-listing-undo], [data-bell-bundle-undo], [data-bell-price-undo]');
     if (!btn) return;
     e.stopPropagation();
     const li = btn.closest('[data-bell-id]');
@@ -685,6 +851,14 @@ async function wireBell() {
       if (btn.hasAttribute('data-bell-listing-undo')) await runListingUndo(row);
       else if (btn.hasAttribute('data-bell-confirm')) await runListingConfirm(row);
       else await runListingPreview(row);
+      return;
+    }
+    if (row.theme === PRICE_THEME && (btn.hasAttribute('data-bell-preview') || btn.hasAttribute('data-bell-confirm') || btn.hasAttribute('data-bell-price-undo'))) {
+      if (!Object.prototype.hasOwnProperty.call(PRICE_LEVER_LABELS, (row.payload || {}).lever)) return; // unknown lever: proposal only
+      btn.disabled = true;
+      if (btn.hasAttribute('data-bell-price-undo')) await runPriceUndo(row);
+      else if (btn.hasAttribute('data-bell-confirm')) await runPriceConfirm(row);
+      else await runPricePreview(row);
       return;
     }
     if (row.theme === BUNDLE_THEME && (btn.hasAttribute('data-bell-confirm') || btn.hasAttribute('data-bell-bundle-undo'))) {
@@ -732,6 +906,15 @@ async function wireBell() {
       recentMsg = res && res.ok
         ? 'Undone: ' + (bundleRowGroup(act) || act.sku || '') + ' buy-2: ' + bundlePct(res.live_percent_before_undo) + '% \u2192 ' + bundlePct(res.restored_percent) + '%.'
         : 'Undo refused: ' + safeActMessage(res);
+      await loadRecentActs();
+      return;
+    }
+    if (act && act.act_type === PRICE_ACT_TYPE) {
+      const res = await callSafeAct({ mode: 'price_undo', act_log_id: id });
+      const lever = act.lever || 'ebay_price';
+      recentMsg = res && res.ok && res.mode === 'price_undo'
+        ? 'Undone: ' + (res.sku || act.sku || '') + ' ' + lever + ' back to ' + priceSideText(lever, res.restored) + '.'
+        : 'Undo refused: ' + priceActMessage(res);
       await loadRecentActs();
       return;
     }

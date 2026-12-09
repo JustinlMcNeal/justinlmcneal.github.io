@@ -19,6 +19,7 @@ export type PulseItem = {
     | "restock"
     | "listing_draft"
     | "bundle_draft"
+    | "price_draft"
     | "other";
   severity: PulseSeverity;
   sku?: string;

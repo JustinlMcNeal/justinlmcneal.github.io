@@ -68,6 +68,26 @@
 // lever new_bundle (no experiment). NO UNDO: no_undo: create is not reversed by ending the listing. The act row's
 // error field carries that note, there is no end / take-down path, and mode undo on an ebay_bundle_create row
 // refuses no_undo. Rules live in _shared/brainBundleCreate.ts.
+// Plan 16 phase 8: admin-only { mode: "price_auto" } is read-only and SHIPS OFF. It refuses unless 20 applied ebay_price
+// acts have no undo AND the plan 09 brain_settings auto flag is on; phase 1 found no such flag, so it returns
+// auto_not_configured. Price only (never ads or Best Offer), no eBay call, no cron. Rules in _shared/brainPriceAuto.ts.
+// Plan 16 phase 7: admin-only { mode: "price_undo", act_log_id } (or mode "undo" on an ebay_price_act row) puts the
+// logged before price / ad percent (set_listing_ad, or remove_listing_ad when it was off) / Best Offer terms back with
+// ONE allow-listed call. Refuses when the live value no longer equals the logged after value, the SKU is do-not-list,
+// settings fail closed, or a later act changed the lever. Never ends a listing. Rules in _shared/brainPriceAct.ts.
+// Plan 16 phase 6 (pricing and ads acts): admin-only { mode: "price_preview", product_id, lever, price_cents? |
+// ad_pct? | best_offer?, current_best_offer?, bundle_profit?, is_test? } is DB-only: it reads the STORED
+// products.ebay_price_cents / ebay_ad_rate_pct (never a live ad read, never update_offer), runs the phase 4 floor +
+// phase 5 draft and writes one proposed decision (real lever token) + one price_draft bell (decision_id + idempotent
+// dedupe_key); nothing to change = refusal with a reason and zero rows. { mode: "price_confirm", notification_id }
+// re-reads do-not-list (clear only when ebay_do_not_list === false; lookup error refuses), the settings gate
+// (acts_enabled + ebay_price_act flag + daily cap, fail closed), that the stored value still matches the draft,
+// recomputes the floor (negative profit refused), today's $25 absolute price movement and 5-listing caps and one open
+// experiment per SKU, then makes ONE call for the one lever: ebay-manage-listing update_offer (ebay_price /
+// best_offer) or ebay-manage-ads set_listing_ad / remove_listing_ad (ebay_ads; 0% = remove, never a 0 bid). Logs
+// before/after_price_cents + before/after_ad_pct, moves the decision approved -> acted and opens one experiment
+// whose days come only from windowFor(canonicalLever(lever)). Never ends or deletes a listing.
+// Rules live in _shared/brainPriceAct.ts.
 // Every refusal returns { ok:false, error, reason }. Lookup errors fail closed.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
@@ -163,6 +183,31 @@ import {
   shellIdsFrom,
 } from "../_shared/brainBundleCreate.ts";
 import {
+  buildPriceActRow,
+  buildPriceExperimentPlan,
+  buildPriceUndoActRow,
+  checkPriceEbayCall,
+  checkPriceListingAction,
+  checkPriceRequest,
+  evaluatePriceConfirm,
+  evaluatePriceUndo,
+  planPricePreview,
+  PRICE_ACT_TYPE,
+  type PriceBellRow,
+  PRICE_OPEN_EXPERIMENT_STATUSES,
+  PRICE_UNDO_ACT_COLUMNS,
+  priceRefusal,
+  type PriceRefusal,
+  priceWriteOutcome,
+  readPricePayload,
+} from "../_shared/brainPriceAct.ts";
+import {
+  evaluatePriceAuto,
+  PRICE_AUTO_ACT_COLUMNS,
+  PRICE_AUTO_MODE,
+  PRICE_AUTO_SETTINGS_FLAG,
+} from "../_shared/brainPriceAuto.ts";
+import {
   loadEbayVariationChildCandidate,
   validateVariationChildCandidateForQty,
 } from "../_shared/ebayVariationChildCandidateLoaders.ts";
@@ -177,7 +222,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -2942,6 +2987,610 @@ async function handleBundleConfirmCreate(
   });
 }
 
+// ---------------------------------------------------------------------------
+// Plan 16 phase 6: price_preview / price_confirm (rules in _shared/brainPriceAct.ts)
+// ---------------------------------------------------------------------------
+
+const PRICE_PRODUCT_COLUMNS =
+  "id, code, ebay_sku, ebay_offer_id, ebay_listing_id, ebay_price_cents, ebay_ad_rate_pct, ebay_do_not_list, unit_cost, weight_g";
+
+function refusePrice(
+  r: PriceRefusal,
+  base: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+  status = 200,
+): Response {
+  return refuse(r.code, r.reason, { ...base, ...(r.detail ? { detail: r.detail } : {}), ...extra }, status);
+}
+
+/**
+ * The ONLY route from a price act to the marketplace. checkPriceEbayCall allows exactly
+ * ebay-manage-listing update_offer and ebay-manage-ads set_listing_ad / remove_listing_ad.
+ * Never get_listing_ad / sync_listing_ad (they write product ad fields), never an end or delete.
+ */
+async function callPriceWrite(
+  ctx: ListingCtx,
+  call: { fn: string; action: string; body: Record<string, unknown> },
+  // deno-lint-ignore no-explicit-any
+): Promise<{ httpStatus: number; data: any; threw: string | null }> {
+  const allowed = checkPriceEbayCall(call.fn, call.action);
+  if (!allowed.ok) return { httpStatus: 0, data: null, threw: allowed.reason };
+  const body = { ...call.body, action: call.action };
+  if (call.fn === LISTING_FN) return await callManageListing(ctx, body, checkPriceListingAction);
+  try {
+    const resp = await fetch(`${ctx.supabaseUrl}/functions/v1/${call.fn}`, {
+      method: "POST",
+      headers: {
+        Authorization: ctx.authHeader,
+        apikey: ctx.supabaseAnonKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json().catch(() => null);
+    return { httpStatus: resp.status, data, threw: null };
+  } catch (e) {
+    return { httpStatus: 0, data: null, threw: errMsg(e) };
+  }
+}
+
+/** Decision first (keyed by the bell dedupe_key), then the price_draft bell carrying decision_id. */
+async function writePriceBell(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  bell: PriceBellRow,
+  decision: DecisionInsert,
+): Promise<BellWrite> {
+  let decisionId: string;
+  try {
+    decisionId = (await insertDecision(service, decision)).id;
+  } catch (e) {
+    return {
+      ok: false,
+      code: "decision_log_failed",
+      reason: "Could not record the price draft in the decision log, so no bell was written.",
+      detail: errMsg(e),
+    };
+  }
+  const up = await service
+    .from("brain_notifications")
+    .upsert({ ...bell, decision_id: decisionId }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+    .select("id");
+  if (up.error) {
+    return { ok: false, code: "bell_write_failed", reason: "Could not write the price_draft bell.", detail: up.error.message };
+  }
+  const rows = Array.isArray(up.data) ? up.data : [];
+  if (rows.length > 0) return { ok: true, notificationId: rows[0].id, decisionId, bellCreated: true };
+  const { data: existing, error: exErr } = await service
+    .from("brain_notifications")
+    .select("id, decision_id")
+    .eq("dedupe_key", bell.dedupe_key)
+    .maybeSingle();
+  if (exErr || !existing) {
+    return {
+      ok: false,
+      code: "bell_write_failed",
+      reason: "Could not read back the price_draft bell.",
+      detail: exErr?.message ?? "bell missing after upsert",
+    };
+  }
+  if (!existing.decision_id) {
+    const { error: linkErr } = await service
+      .from("brain_notifications")
+      .update({ decision_id: decisionId })
+      .eq("id", existing.id)
+      .is("decision_id", null);
+    if (linkErr) {
+      return { ok: false, code: "bell_link_failed", reason: "Could not link the price bell to its decision.", detail: linkErr.message };
+    }
+    return { ok: true, notificationId: existing.id, decisionId, bellCreated: false };
+  }
+  return { ok: true, notificationId: existing.id, decisionId: existing.decision_id, bellCreated: false };
+}
+
+/**
+ * price_preview: DB-only. Never calls eBay (no get_listing_ad, no sync_listing_ad, no update_offer).
+ * Reads the stored products row (price, ebay_ad_rate_pct, do-not-list, unit cost, weight), runs the
+ * phase 5 draft + phase 4 floor, then writes one proposed decision + one price_draft bell
+ * (decision_id + idempotent dedupe_key). Nothing to change = refusal with a reason, zero rows.
+ */
+async function handlePricePreview(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "price_preview" };
+  const bad = checkPriceRequest(body);
+  if (bad) return refusePrice(bad, base, { rows_written: 0 }, 400);
+  const isTest = body.is_test === true;
+  const productId = typeof body.product_id === "string" ? body.product_id.trim() : "";
+  if (!UUID_RE.test(productId)) return refusePrice(priceRefusal("invalid_product_id"), base, { rows_written: 0 }, 400);
+  base.product_id = productId;
+  base.lever = typeof body.lever === "string" ? body.lever : null;
+  const etDate = easternDateKey(new Date());
+
+  // Seatbelts first (acts_enabled + act-type flag + cap from brain_settings; unreadable = refuse).
+  const gate = await loadActGate(service, PRICE_ACT_TYPE);
+  if (!gate.ok) return refuse(gate.code, gate.reason, { ...base, rows_written: 0, is_test: isTest });
+
+  // Do-not-list straight from products (never the empty-on-error helper). Error = refuse.
+  const { data: product, error: productError } = await service
+    .from("products")
+    .select(PRICE_PRODUCT_COLUMNS)
+    .eq("id", productId)
+    .maybeSingle();
+
+  const plan = planPricePreview({
+    requestBody: body,
+    gate: { ok: true },
+    product,
+    productError: productError ?? null,
+    etDate,
+    isTest,
+  });
+  if (!plan.ok) return refusePrice(plan, base, { rows_written: 0, is_test: isTest });
+
+  const w = await writePriceBell(service, plan.bell, plan.decision);
+  if (!w.ok) return refuse(w.code, w.reason, { ...base, detail: w.detail }, 500);
+  return json({
+    ok: true,
+    ...base,
+    sku: plan.sku,
+    lever: plan.lever,
+    canonical_lever: plan.canonical,
+    window_days: plan.windowDays,
+    proposal: plan.bell.payload,
+    notification_id: w.notificationId,
+    decision_id: w.decisionId,
+    dedupe_key: plan.dedupeKey,
+    bell_created: w.bellCreated,
+    marketplace_calls: 0,
+    cap: gate.cap,
+    is_test: isTest,
+  });
+}
+
+/**
+ * price_confirm: every check re-runs and fails closed (evaluatePriceConfirm: do-not-list, settings
+ * gate + cap, stored value unchanged, floor recompute with negative profit refused, today's $25
+ * price movement and 5-listing caps, one open experiment per SKU, decision), then ONE call for the
+ * one lever: update_offer (ebay_price / best_offer) or set_listing_ad / remove_listing_ad (ebay_ads).
+ * Logs the act row with numeric snapshot columns, moves the decision approved -> acted, and opens
+ * one experiment whose days come only from windowFor(canonicalLever(lever)).
+ */
+async function handlePriceConfirm(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "price_confirm" };
+  const bad = checkPriceRequest(body);
+  if (bad) return refusePrice(bad, base, {}, 400);
+  const notificationId = typeof body.notification_id === "string" ? body.notification_id.trim() : "";
+  if (!UUID_RE.test(notificationId)) return refusePrice(priceRefusal("invalid_notification_id"), base, {}, 400);
+  base.notification_id = notificationId;
+
+  const { data: bell, error: bellError } = await service
+    .from("brain_notifications")
+    .select("id, dedupe_key, theme, sku, dismissed_at, acted_at, decision_id, payload")
+    .eq("id", notificationId)
+    .maybeSingle();
+  const payload = bell?.payload && typeof bell.payload === "object" ? bell.payload : {};
+  const draft = readPricePayload(payload);
+
+  // Product (stored price / ad rate / do-not-list), read straight from products. Error = refuse.
+  let product: unknown = null;
+  let productError: unknown = null;
+  if (draft.ok) {
+    const r = await service.from("products").select(PRICE_PRODUCT_COLUMNS).eq("id", draft.productId).maybeSingle();
+    product = r.data ?? null;
+    productError = r.error ?? null;
+  }
+
+  // Seatbelts from brain_settings (acts_enabled, act_type_enabled, daily_caps). Unreadable = refuse.
+  const gate = await loadActGate(service, PRICE_ACT_TYPE);
+
+  // Today's price acts (ET day) for the $25 movement and 5-listing caps. Not read = refuse.
+  const todayRes = await service
+    .from("brain_act_log")
+    .select("product_id, sku, lever, status, before_price_cents, after_price_cents")
+    .eq("act_type", PRICE_ACT_TYPE)
+    .in("status", ["applied", "undone"])
+    .gte("created_at", easternDayStartIso(new Date()))
+    .limit(500);
+
+  // One open experiment per SKU (plan 07). Not read = refuse.
+  let openExperiments: { rows: Array<{ id?: string | null }> | null; error: unknown } | null = null;
+  if (draft.ok) {
+    const r = await service
+      .from("brain_experiments")
+      .select("id, status, sku")
+      .eq("sku", draft.sku)
+      .in("status", [...PRICE_OPEN_EXPERIMENT_STATUSES])
+      .eq("is_test", false)
+      .limit(1);
+    openExperiments = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+  }
+
+  let decision: { status?: unknown; error?: unknown } | null = null;
+  const bellDecisionId = typeof bell?.decision_id === "string" ? bell.decision_id : "";
+  if (UUID_RE.test(bellDecisionId)) {
+    const r = await service.from("brain_decisions").select("id, status").eq("id", bellDecisionId).maybeSingle();
+    decision = r.error ? { error: r.error } : r.data ? { status: r.data.status } : null;
+  }
+
+  const plan = evaluatePriceConfirm({
+    requestBody: body,
+    bell,
+    bellError,
+    // deno-lint-ignore no-explicit-any
+    product: product as any,
+    productError,
+    gate: gate.ok ? { ok: true } : { ok: false, code: gate.code, reason: gate.reason },
+    todayActs: todayRes.error ? null : (todayRes.data ?? []),
+    todayActsError: todayRes.error ?? null,
+    openExperiments,
+    decision,
+  });
+  if (!plan.ok) return refusePrice(plan, base);
+  const cap = gate.ok ? gate.cap : null;
+  const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: plan.lever, product_id: plan.productId };
+
+  if (plan.needsApprove) {
+    try {
+      await transitionDecision(service, plan.decisionId, "approved", "price_confirm: Justin confirmed in the bell");
+    } catch (e) {
+      return refuse("decision_unavailable", "The decision could not move to approved, so nothing was changed.", {
+        ...base,
+        ...ids,
+        detail: errMsg(e),
+      });
+    }
+  }
+
+  // The one marketplace write for the one lever.
+  const res = await callPriceWrite(ctx, plan.call);
+  const outcome = priceWriteOutcome(plan.call, plan.lever, res);
+
+  if (!outcome.wrote) {
+    const error = ("price_write_failed: " + (outcome.error ?? "unknown")).slice(0, 500);
+    const { error: logErr } = await service
+      .from("brain_act_log")
+      .insert(buildPriceActRow({ status: "failed", plan, notificationId, createdBy: userId, error }));
+    if (logErr) console.error(LOG_PREFIX, "price_failed_row_insert_failed", logErr.message);
+    const killSwitchTripped = await tripAfterWriteFailures(service, "price_confirm", isLoggedRealWriteFailure(!logErr, error));
+    let decisionTransitionError: string | null = null;
+    try {
+      await transitionDecision(service, plan.decisionId, "failed", error);
+    } catch (e) {
+      decisionTransitionError = errMsg(e);
+    }
+    return refuse("price_write_failed", "eBay did not accept the " + plan.lever + " change; the old value should still be live.", {
+      ...base,
+      ...ids,
+      detail: error,
+      write: plan.call.action,
+      act_logged: !logErr,
+      kill_switch_tripped: killSwitchTripped,
+      cap,
+      ...(decisionTransitionError ? { decision_transition_error: decisionTransitionError } : {}),
+    });
+  }
+
+  // Written. Bookkeeping is best-effort and reported (the change is already live).
+  const bookkeepingErrors: string[] = [];
+  const { data: applied, error: appliedErr } = await service
+    .from("brain_act_log")
+    .insert(buildPriceActRow({ status: "applied", plan, notificationId, createdBy: userId }))
+    .select("id")
+    .maybeSingle();
+  if (appliedErr) bookkeepingErrors.push(`act_log_insert_failed: ${appliedErr.message}`);
+  const actLogId: string | null = applied?.id ?? null;
+
+  const { error: bellActErr } = await service
+    .from("brain_notifications")
+    .update({ acted_at: new Date().toISOString() })
+    .eq("id", notificationId)
+    .is("acted_at", null);
+  if (bellActErr) bookkeepingErrors.push(`bell_acted_failed: ${bellActErr.message}`);
+
+  let decisionStatus = "approved";
+  try {
+    await transitionDecision(service, plan.decisionId, "acted", `price_confirm: ${plan.sku} ${plan.lever} via ${plan.call.action}`, {
+      metrics_after: {
+        lever: plan.lever,
+        write: plan.call.action,
+        before_price_cents: plan.before.priceCents,
+        after_price_cents: plan.after.priceCents,
+        before_ad_pct: plan.before.adPct,
+        after_ad_pct: plan.after.adPct,
+        floor_profit: plan.floor?.profit ?? null,
+        act_log_id: actLogId,
+        ...(outcome.note ? { note: outcome.note } : {}),
+      },
+    });
+    decisionStatus = "acted";
+  } catch (e) {
+    bookkeepingErrors.push(`decision_transition_failed: ${errMsg(e)}`);
+  }
+
+  let experimentId: string | null = null;
+  let windowDays: number | null = null;
+  const ep = buildPriceExperimentPlan({ plan });
+  if (!ep.ok) {
+    bookkeepingErrors.push(`experiment_plan_refused: ${ep.code}`);
+  } else {
+    windowDays = ep.windowDays;
+    try {
+      const pr = await proposeExperiment(service, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
+      if (pr.ok) {
+        experimentId = pr.experiment_id;
+        await activateExperiment(service, {
+          experiment_id: pr.experiment_id,
+          act_log_id: actLogId,
+          before_patch: ep.input.before_patch as Record<string, unknown>,
+          after_patch: ep.input.after_patch as Record<string, unknown>,
+          window_days: ep.windowDays,
+        });
+      } else {
+        bookkeepingErrors.push(`experiment_refused: ${pr.refused}${pr.detail ? ` (${pr.detail})` : ""}`);
+      }
+    } catch (e) {
+      bookkeepingErrors.push(`experiment_failed: ${errMsg(e)}`);
+    }
+  }
+
+  if (bookkeepingErrors.length) console.error(LOG_PREFIX, "price_confirm_bookkeeping", notificationId, bookkeepingErrors.join("; "));
+  console.log(LOG_PREFIX, "price_confirm", plan.sku, plan.lever, plan.call.action);
+  return json({
+    ok: true,
+    ...base,
+    ...ids,
+    write: plan.call.action,
+    before: plan.before,
+    after: plan.after,
+    floor: plan.floor,
+    act_log_id: actLogId,
+    decision_status: decisionStatus,
+    experiment_id: experimentId,
+    window_days: windowDays,
+    is_test: plan.isTest,
+    cap: cap ? { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) } : null,
+    ...(outcome.note ? { note: outcome.note } : {}),
+    ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Plan 16 phase 8: price_auto (bounded auto-price, SHIPS OFF; rules in _shared/brainPriceAuto.ts)
+// ---------------------------------------------------------------------------
+
+/**
+ * price_auto: admin-only and read-only. Never calls eBay, never writes a row, never schedules anything.
+ * Counts applied ebay_price acts with no undo (milestone 20) and checks the plan 09 settings flag via
+ * evaluatePriceAuto. Plan 16 phase 1 found no auto flag in brain_settings, so this refuses
+ * auto_not_configured. Ads and Best Offer are never in this mode. Even an eligible verdict is refused:
+ * plan 16 ships no auto writer, every change is still confirmed in the bell.
+ */
+async function handlePriceAuto(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: PRICE_AUTO_MODE, rows_written: 0 };
+  const bad = checkPriceRequest(body);
+  if (bad) return refusePrice(bad, base, {}, 400);
+  const acts = await service
+    .from("brain_act_log")
+    .select(PRICE_AUTO_ACT_COLUMNS)
+    .eq("act_type", PRICE_ACT_TYPE)
+    .limit(5000);
+  let settings: Record<string, unknown> | null = null;
+  let settingsError: unknown = null;
+  if (PRICE_AUTO_SETTINGS_FLAG) {
+    const s = await service.from("brain_settings").select("*").limit(1).maybeSingle();
+    settings = s.data ?? null;
+    settingsError = s.error ?? null;
+  }
+  const verdict = evaluatePriceAuto({
+    requestBody: body,
+    acts: { rows: acts.data ?? null, error: acts.error ?? null },
+    settings,
+    settingsError,
+  });
+  if (!verdict.ok) {
+    return refusePrice(verdict, base, verdict.milestone ? { milestone: verdict.milestone } : {});
+  }
+  return refuse(
+    "auto_no_writer",
+    "Bounded auto-price is eligible, but plan 16 ships no auto writer. Confirm each price change in the bell.",
+    { ...base, milestone: verdict.milestone },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Plan 16 phase 7: price_undo (rules in _shared/brainPriceAct.ts evaluatePriceUndo)
+// ---------------------------------------------------------------------------
+
+/**
+ * price_undo: admin-only (a signed-in admin user; service-role / worker callers are refused before any
+ * mode runs). Puts the logged before side of ONE applied ebay_price_act back with ONE allow-listed call:
+ * update_offer (price or previous Best Offer terms), set_listing_ad at the old percent, or remove_listing_ad
+ * when the ad was off. Every check re-runs and fails closed (evaluatePriceUndo): applied, not an undo,
+ * under 7 days, no earlier undo, do-not-list (cleared only when ebay_do_not_list === false), settings
+ * (kill switch + flag + cap), no later act on the lever, live value equals the logged after value.
+ * Logs a new act row with undo_of, marks the original undone, reverts its experiment, decision
+ * acted -> reverted. Never ends, withdraws or deletes a listing.
+ */
+async function handlePriceUndo(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "price_undo" };
+  const bad = checkPriceRequest(body);
+  if (bad) return refusePrice(bad, base, {}, 400);
+  const actLogId = typeof body.act_log_id === "string" ? body.act_log_id.trim() : "";
+  if (!UUID_RE.test(actLogId)) return refuse("invalid_act_log_id", "act_log_id must be a brain_act_log uuid.", base, 400);
+  base.act_log_id = actLogId;
+
+  const { data: actRow, error: actRowError } = await service
+    .from("brain_act_log")
+    .select(PRICE_UNDO_ACT_COLUMNS)
+    .eq("id", actLogId)
+    .maybeSingle();
+
+  // Earlier undo, later act on the same lever, product row. Not read = refuse (inside evaluatePriceUndo).
+  let priorUndos: { rows: Array<{ id?: string | null }> | null; error: unknown } | null = null;
+  let laterActs: { rows: Array<{ id?: string | null }> | null; error: unknown } | null = null;
+  let product: unknown = null;
+  let productError: unknown = null;
+  if (actRow && !actRowError) {
+    const pu = await service
+      .from("brain_act_log")
+      .select("id")
+      .eq("undo_of", actLogId)
+      .eq("status", "applied")
+      .limit(1);
+    priorUndos = { rows: Array.isArray(pu.data) ? pu.data : null, error: pu.error ?? null };
+    if (typeof actRow.product_id === "string" && typeof actRow.lever === "string" && typeof actRow.created_at === "string") {
+      const la = await service
+        .from("brain_act_log")
+        .select("id")
+        .eq("act_type", PRICE_ACT_TYPE)
+        .eq("product_id", actRow.product_id)
+        .eq("lever", actRow.lever)
+        .eq("status", "applied")
+        .is("undo_of", null)
+        .gt("created_at", actRow.created_at)
+        .neq("id", actLogId)
+        .limit(1);
+      laterActs = { rows: Array.isArray(la.data) ? la.data : null, error: la.error ?? null };
+      // Do-not-list + stored price / ad rate straight from products (never the empty-on-error helper).
+      const pr = await service.from("products").select(PRICE_PRODUCT_COLUMNS).eq("id", actRow.product_id).maybeSingle();
+      product = pr.data ?? null;
+      productError = pr.error ?? null;
+    }
+  }
+
+  // Seatbelts: an undo is one write in the price family. Unreadable settings or kill switch off = refuse.
+  const gate = await loadActGate(service, PRICE_ACT_TYPE);
+
+  const plan = evaluatePriceUndo({
+    requestBody: body,
+    actRow,
+    actRowError,
+    priorUndos,
+    laterActs,
+    // deno-lint-ignore no-explicit-any
+    product: product as any,
+    productError,
+    gate: gate.ok ? { ok: true } : { ok: false, code: gate.code, reason: gate.reason },
+  });
+  if (!plan.ok) return refusePrice(plan, base);
+  const cap = gate.ok ? gate.cap : null;
+  const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: plan.lever, product_id: plan.productId };
+
+  // The one marketplace write: put the logged before value back.
+  const res = await callPriceWrite(ctx, plan.call);
+  const outcome = priceWriteOutcome(plan.call, plan.lever, res);
+
+  if (!outcome.wrote) {
+    const error = ("price_undo_failed: " + (outcome.error ?? "unknown")).slice(0, 500);
+    const { data: failedRow, error: logErr } = await service
+      .from("brain_act_log")
+      .insert(buildPriceUndoActRow({ status: "failed", plan, createdBy: userId, error }))
+      .select("id")
+      .maybeSingle();
+    if (logErr) console.error(LOG_PREFIX, "price_undo_failed_row_insert_failed", logErr.message);
+    const killSwitchTripped = await tripAfterWriteFailures(service, "price_undo", isLoggedRealWriteFailure(!logErr, error));
+    return refuse("price_undo_failed", "eBay did not accept the undo; the Brain " + plan.lever + " value should still be live.", {
+      ...base,
+      ...ids,
+      detail: error,
+      write: plan.call.action,
+      undo_log_id: failedRow?.id ?? null,
+      act_logged: !logErr,
+      kill_switch_tripped: killSwitchTripped,
+      cap,
+    });
+  }
+
+  // Restored. Bookkeeping is best-effort and reported (the old value is already live).
+  const bookkeepingErrors: string[] = [];
+  const { data: undoRow, error: undoLogErr } = await service
+    .from("brain_act_log")
+    .insert(buildPriceUndoActRow({ status: "applied", plan, createdBy: userId }))
+    .select("id")
+    .maybeSingle();
+  if (undoLogErr) bookkeepingErrors.push("undo_log_insert_failed: " + undoLogErr.message);
+
+  const { data: markedRows, error: markErr } = await service
+    .from("brain_act_log")
+    .update({ status: "undone" })
+    .eq("id", plan.actLogId)
+    .eq("status", "applied")
+    .select("id");
+  if (markErr) bookkeepingErrors.push("undo_mark_failed: " + markErr.message);
+  const originalMarked = !markErr && Array.isArray(markedRows) && markedRows.length > 0;
+
+  // Experiment opened by price_confirm: active -> reverted (plan 07: revert only when undo runs).
+  let experimentClosed = 0;
+  const { data: closedExp, error: expErr } = await service
+    .from("brain_experiments")
+    .update({ status: "reverted", outcome: "revert", closed_reason: "price_undo", status_note: "price_undo of act " + plan.actLogId })
+    .eq("act_log_id", plan.actLogId)
+    .eq("status", "active")
+    .select("id");
+  if (expErr) bookkeepingErrors.push("experiment_close_failed: " + expErr.message);
+  else experimentClosed = Array.isArray(closedExp) ? closedExp.length : 0;
+
+  // Decision: acted -> reverted (legal move only; anything else is left as is and reported).
+  let decisionStatus: string | null = null;
+  if (plan.decisionId && originalMarked) {
+    try {
+      const { data: dRow, error: dErr } = await service.from("brain_decisions").select("id, status").eq("id", plan.decisionId).maybeSingle();
+      if (dErr) throw new Error("decision_read_failed: " + dErr.message);
+      const current = String(dRow?.status || "");
+      if (current === "acted" && canMove(current, "reverted")) {
+        await transitionDecision(service, plan.decisionId, "reverted", "price_undo: " + plan.lever + " on " + plan.sku + " (act " + plan.actLogId + ")");
+        decisionStatus = "reverted";
+      } else {
+        decisionStatus = current || null;
+      }
+    } catch (e) {
+      bookkeepingErrors.push("decision_transition_failed: " + errMsg(e));
+    }
+  }
+
+  if (bookkeepingErrors.length) console.error(LOG_PREFIX, "price_undo_bookkeeping", plan.actLogId, bookkeepingErrors.join("; "));
+  console.log(LOG_PREFIX, "price_undo", plan.sku, plan.lever, plan.call.action, plan.actLogId);
+  return json({
+    ok: true,
+    ...base,
+    ...ids,
+    write: plan.call.action,
+    live_source: plan.liveSource,
+    applied: plan.applied,
+    restored: plan.restore,
+    undo_log_id: undoRow?.id ?? null,
+    original_marked_undone: originalMarked,
+    decision_status: decisionStatus,
+    experiments_reverted: experimentClosed,
+    cap: cap ? { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) } : null,
+    ...(outcome.note ? { note: outcome.note } : {}),
+    ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+
 async function handle(req: Request): Promise<Response> {  if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: corsHeadersJson });
   }
@@ -3000,8 +3649,16 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "bundle_undo_discount"
     : body?.mode === "bundle_confirm_create"
     ? "bundle_confirm_create"
+    : body?.mode === "price_preview"
+    ? "price_preview"
+    : body?.mode === "price_confirm"
+    ? "price_confirm"
+    : body?.mode === "price_undo"
+    ? "price_undo"
+    : body?.mode === "price_auto"
+    ? "price_auto"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create").', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto").', {}, 400);
   if (mode === "settings_update") {
     // Not gated by the kill switch: this is how acts_enabled gets turned back on.
     return await handleSettingsUpdate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
@@ -3030,6 +3687,14 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     // An ebay_bundle_discount act goes to bundle_undo_discount (restores the stored previous percent).
     if (!undoTypeErr && undoTypeRow?.act_type === BUNDLE_ACT_TYPE) {
       return await handleBundleUndoDiscount(undoService, body, admin.userId, {
+        supabaseUrl,
+        supabaseAnonKey,
+        authHeader,
+      });
+    }
+    // Plan 16 phase 7: an ebay_price_act goes to price_undo (restores the logged before price / ad / Best Offer).
+    if (!undoTypeErr && undoTypeRow?.act_type === PRICE_ACT_TYPE) {
+      return await handlePriceUndo(undoService, body, admin.userId, {
         supabaseUrl,
         supabaseAnonKey,
         authHeader,
@@ -3092,6 +3757,28 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
   }
   if (mode === "bundle_confirm_create") {
     return await handleBundleConfirmCreate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
+  }
+  if (mode === "price_preview") {
+    // DB-only: no eBay context is passed, so this mode cannot reach ebay-manage-listing or ebay-manage-ads.
+    return await handlePricePreview(createClient(supabaseUrl, supabaseServiceKey), body);
+  }
+  if (mode === "price_confirm") {
+    return await handlePriceConfirm(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
+  }
+  if (mode === "price_auto") {
+    // Read-only: no eBay context is passed, so this mode cannot reach ebay-manage-listing or ebay-manage-ads.
+    return await handlePriceAuto(createClient(supabaseUrl, supabaseServiceKey), body);
+  }
+  if (mode === "price_undo") {
+    return await handlePriceUndo(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
       supabaseUrl,
       supabaseAnonKey,
       authHeader,
