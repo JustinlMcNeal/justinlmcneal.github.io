@@ -9,6 +9,7 @@ import {
   getAccessToken,
   EBAY_API,
 } from "../_shared/ebayUtils.ts";
+import { replacePromotionDiscount } from "../_shared/ebayPromoReplace.ts";
 
 function decodeJwtRole(authHeader: string | null): string | null {
   if (!authHeader?.toLowerCase().startsWith("bearer ")) return null;
@@ -2795,6 +2796,31 @@ serve(async (req) => {
 
       return new Response(
         JSON.stringify({ success: true, promotionId }),
+        { headers: corsHeaders }
+      );
+    }
+
+    // ── REPLACE PROMOTION DISCOUNT (end-and-recreate) ────
+    // eBay refuses a discount change on a RUNNING/PAUSED item promotion (38232). This snapshots the live
+    // promo, pauses it, creates a copy with the one new tier percent, verifies it, then deletes the old one.
+    // Any failure after the pause restores the original (resume, or recreate from the snapshot) and verifies it.
+    // Always answers HTTP 200 with the full step log; success is true only when the new promo is verified.
+    if (action === "replace_promotion_discount") {
+      const { promotionId, minQuantity, percentOff, expectPercent } = body;
+      const result = await replacePromotionDiscount({
+        promotionId: String(promotionId || ""),
+        minQuantity: Number(minQuantity ?? 2),
+        percentOff: Number(percentOff),
+        expectPercent: expectPercent === null || expectPercent === undefined ? null : Number(expectPercent),
+        call: async (method: string, path: string, reqBody?: unknown) => {
+          const r = await ebayFetch(accessToken, method, `${MKTG_API}${path}`, reqBody);
+          return { ok: r.ok || r.status === 204, status: r.status, data: r.data, location: r.headers?.get("Location") ?? null };
+        },
+        sleep: delay,
+      });
+      console.log("[ebay-manage-listing] replace_promotion_discount", promotionId, "->", result.code, result.newPromotionId ?? "", "live:", result.livePromotionId ?? "none");
+      return new Response(
+        JSON.stringify({ ...result, promotionId: result.livePromotionId }),
         { headers: corsHeaders }
       );
     }

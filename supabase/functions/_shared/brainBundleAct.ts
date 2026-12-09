@@ -11,7 +11,11 @@
 //     member SKU, and only then builds an update_volume_discount body (create_volume_discount only
 //     when no promotion exists). The previous percent is stored on the act row (before_qty);
 //   - undo writes that stored percent back with update_volume_discount. It never ends a listing;
-//   - the only eBay actions this module will name are get/update/create_volume_discount.
+//   - the only eBay actions this module will name are get/update/create_volume_discount and
+//     replace_promotion_discount (2026-12-09: eBay refuses a percent change on a RUNNING/PAUSED promo
+//     with 38232, so those go through ebay-manage-listing's end-and-recreate: snapshot -> pause old ->
+//     create copy with the new percent -> verify -> delete old; any failure restores the original).
+//     The group's promotion id changes on every replace; the live id is read from the newest act row.
 // Lever: the act row / bell carry "bundle_discount"; plan 07 canonicalLever("bundle_discount") is
 // "bundle", and experiment days come ONLY from windowFor("bundle").
 // Phase 7: a new_pack draft's decision uses lever "new_bundle"; it is confirmed by bundle_confirm_create
@@ -42,7 +46,12 @@ export const BUNDLE_CREATE_ACT_TYPE_REF = "ebay_bundle_create";
 export const BUNDLE_LEVER_TOKEN = BUNDLE_DISCOUNT_LEVER;
 export const BUNDLE_CANONICAL_LEVER = "bundle";
 /** The only ebay-manage-listing actions the bundle discount modes may call. */
-export const BUNDLE_EBAY_ACTIONS = ["get_volume_discount", "update_volume_discount", "create_volume_discount"] as const;
+export const BUNDLE_EBAY_ACTIONS = ["get_volume_discount", "update_volume_discount", "create_volume_discount", "replace_promotion_discount"] as const;
+/** Live promo states eBay will not let us edit in place (38232): these use replace_promotion_discount. */
+export const REPLACE_PROMOTION_STATUSES = ["RUNNING", "PAUSED"] as const;
+/** Live promo states where update_volume_discount edits the discount in place. */
+export const UPDATE_PROMOTION_STATUSES = ["SCHEDULED", "DRAFT"] as const;
+export const REPLACEABLE_PROMOTION_TYPES = ["ORDER_DISCOUNT", "VOLUME_DISCOUNT"] as const;
 export const BUNDLE_OPEN_EXPERIMENT_STATUSES = ["proposed", "active"] as const;
 /** Planned Promoted Listings rate when the request gives none (ebay/01-bundles MATH.md primary tables). */
 export const DEFAULT_AD_RATE = 0.10;
@@ -66,7 +75,10 @@ export const REFUSAL_REASONS: Readonly<Record<string, string>> = Object.freeze({
   invalid_date: "Could not work out today's Eastern date for the bell key.",
   invalid_ad_rate: "ad_rate must be a fraction from 0 up to (not including) 1, e.g. 0.10.",
   invalid_prefer: "prefer must be discount, pack, or auto.",
-  ebay_action_not_allowed: "Bundle discount modes only use get_volume_discount, update_volume_discount and create_volume_discount.",
+  ebay_action_not_allowed: "Bundle discount modes only use get_volume_discount, update_volume_discount, create_volume_discount and replace_promotion_discount.",
+  group_promotion_unknown: "The last bundle act could not confirm which promotion is live for this group; check Seller Hub before any more bundle acts.",
+  promotion_replaced: "This group's promotion was replaced after that act, so it cannot be undone here; undo by hand.",
+  promotion_not_editable: "The live promotion is not in a state Brain can change (needs RUNNING, PAUSED, SCHEDULED or DRAFT ORDER_DISCOUNT/VOLUME_DISCOUNT), so nothing was changed.",
   settings_unavailable: "Brain settings are unreadable, so nothing was changed.",
   candidates_lookup_failed: "Could not read brain_bundle_candidates(), so no draft was written.",
   do_not_list_lookup_failed: "Could not read ebay_do_not_list for the candidates, so no draft was written.",
@@ -171,14 +183,126 @@ function parseJsonObject(v: unknown): Record<string, unknown> | null {
   }
 }
 
-/** Act-row text column for one side of a discount act (promotion + percent), stored as JSON. */
-export function discountSideText(i: { promotionId: string; percent: number; groupKey?: string | null; memberProductIds?: string[] }): string {
+/** Act-row text column for one side of a discount act (promotion + percent), stored as JSON. extra = snapshot / replace log. */
+export function discountSideText(i: { promotionId: string; percent: number; groupKey?: string | null; memberProductIds?: string[]; extra?: Record<string, unknown> | null }): string {
   return JSON.stringify({
     promotion_id: i.promotionId,
     percent: i.percent,
     group_key: i.groupKey ?? null,
     member_product_ids: i.memberProductIds ?? [],
+    ...(i.extra ?? {}),
   });
+}
+
+export type GroupPromotionState = Record<string, { promotionId: string; percent: number | null }>;
+
+/**
+ * Live promotion id + buy-2 percent per group from ebay_bundle_discount act rows, newest first (any
+ * status but previewed). An end-and-recreate gives the group a NEW promotion id, written to that act's
+ * after_text (applied: the new id; failed: whatever is live after the restore; "" = unknown). The
+ * newest row per group wins. Groups never touched keep BUNDLE_GROUPS.
+ */
+export function groupPromotionsFromActs(rows: Array<{ after_qty?: unknown; after_text?: unknown; status?: unknown; created_at?: unknown }> | null | undefined): GroupPromotionState {
+  const list = (rows ?? []).filter((r) => r && r.status !== "previewed").slice();
+  list.sort((a, b) => (Date.parse(String(b?.created_at ?? "")) || 0) - (Date.parse(String(a?.created_at ?? "")) || 0));
+  const out: GroupPromotionState = {};
+  for (const r of list) {
+    const side = parseJsonObject(r?.after_text);
+    const key = typeof side?.group_key === "string" ? side.group_key : "";
+    if (!key || Object.prototype.hasOwnProperty.call(out, key)) continue;
+    if (!side || !("promotion_id" in side)) continue;
+    const pid = typeof side.promotion_id === "string" ? side.promotion_id.trim() : "";
+    out[key] = { promotionId: pid, percent: asInt(r?.after_qty) ?? asInt(side.percent) };
+  }
+  return out;
+}
+
+/** The group's live promotion id (act-log state first, else the fallback). "" in the state = unknown = refuse. */
+export function resolveGroupPromotion(state: GroupPromotionState, groupKey: string | null | undefined, fallback: string | null):
+  { ok: true; promotionId: string | null; fromActs: boolean } | BundleRefusalResult {
+  const key = typeof groupKey === "string" ? groupKey : "";
+  if (key && Object.prototype.hasOwnProperty.call(state, key)) {
+    const pid = state[key].promotionId;
+    if (!pid) return bundleRefusal("group_promotion_unknown", null, key);
+    return { ok: true, promotionId: pid, fromActs: true };
+  }
+  return { ok: true, promotionId: fallback, fromActs: false };
+}
+
+/** Which write the live promo needs: RUNNING/PAUSED -> replace (eBay 38232), SCHEDULED/DRAFT -> update. */
+export function discountWriteMode(resp: unknown): { ok: true; mode: "update" | "replace"; status: string; type: string } | BundleRefusalResult {
+  const r = resp && typeof resp === "object" ? resp as Record<string, unknown> : null;
+  const promo = r && r.promotion && typeof r.promotion === "object" ? r.promotion as Record<string, unknown> : null;
+  if (!r || r.success !== true || !promo) return bundleRefusal("live_read_failed");
+  const status = String(promo.promotionStatus ?? "");
+  const type = String(promo.promotionType ?? "");
+  if (!(REPLACEABLE_PROMOTION_TYPES as readonly string[]).includes(type)) return bundleRefusal("promotion_not_editable", null, type || "type?");
+  if ((REPLACE_PROMOTION_STATUSES as readonly string[]).includes(status)) return { ok: true, mode: "replace", status, type };
+  if ((UPDATE_PROMOTION_STATUSES as readonly string[]).includes(status)) return { ok: true, mode: "update", status, type };
+  return bundleRefusal("promotion_not_editable", null, status || "status?");
+}
+
+export type DiscountWriteOutcome = {
+  wrote: boolean;
+  replaced: boolean;
+  /** Promotion that carries the discount after the write ("" = unknown). */
+  afterPromotionId: string;
+  restored: boolean;
+  code: string;
+  error: string | null;
+  /** Compact replace log for the act row (null for update/create). */
+  replace: Record<string, unknown> | null;
+  snapshot: Record<string, unknown> | null;
+};
+
+/** Read an ebay-manage-listing answer for the write body. Fails closed on the promotion id when unsure. */
+export function discountWriteOutcome(
+  body: { action: string; promotionId?: string | null },
+  put: { httpStatus: number; data: unknown; threw: string | null },
+): DiscountWriteOutcome {
+  const d = put.data && typeof put.data === "object" ? put.data as Record<string, unknown> : {};
+  const ok2xx = !put.threw && put.httpStatus >= 200 && put.httpStatus < 300;
+  const before = typeof body.promotionId === "string" ? body.promotionId : "";
+  if (body.action !== "replace_promotion_discount") {
+    const wrote = ok2xx && d.success === true;
+    const pid = before || (typeof d.promotionId === "string" ? d.promotionId : "");
+    return {
+      wrote, replaced: false, afterPromotionId: pid, restored: false,
+      code: wrote ? "updated" : "update_failed",
+      error: wrote ? null : (put.threw ?? ("HTTP " + put.httpStatus + " " + String(d.error ?? "")).trim()),
+      replace: null, snapshot: null,
+    };
+  }
+  const structured = typeof d.oldPromotionId === "string" && Array.isArray(d.steps);
+  const newId = typeof d.newPromotionId === "string" ? d.newPromotionId : "";
+  const wrote = ok2xx && structured && d.success === true && !!newId;
+  // Unknown state = "" (the group then refuses until checked): the call threw, or it answered without a log.
+  let after = "";
+  if (wrote) after = newId;
+  else if (structured) after = typeof d.livePromotionId === "string" ? d.livePromotionId : "";
+  else if (!put.threw && put.httpStatus > 0) after = before; // ebay-manage-listing refused before any eBay call
+  const steps = Array.isArray(d.steps)
+    ? (d.steps as Array<Record<string, unknown>>).map((s) => ({ step: s?.step, ok: s?.ok, status: s?.status, ...(s?.promotion_id ? { promotion_id: s.promotion_id } : {}), ...(s?.detail ? { detail: String(s.detail).slice(0, 200) } : {}) }))
+    : [];
+  const replace = {
+    code: typeof d.code === "string" ? d.code : (put.threw ? "call_threw" : "no_log"),
+    old_promotion_id: before,
+    new_promotion_id: newId || null,
+    live_promotion_id: after || null,
+    restored: d.restored === true,
+    restore_mode: d.restoreMode ?? null,
+    verified_status: d.verifiedStatus ?? null,
+    warnings: Array.isArray(d.warnings) ? d.warnings : [],
+    steps,
+  };
+  const errorText = wrote ? null : String(
+    put.threw ?? (structured ? (String(d.code ?? "replace_failed") + ": " + String(d.error ?? "")) : ("HTTP " + put.httpStatus + " " + String(d.error ?? ""))),
+  ).trim();
+  return {
+    wrote, replaced: true, afterPromotionId: after, restored: d.restored === true,
+    code: replace.code, error: errorText, replace,
+    snapshot: d.snapshot && typeof d.snapshot === "object" ? d.snapshot as Record<string, unknown> : null,
+  };
 }
 
 /**
@@ -198,13 +322,19 @@ export function currentPercentsFromActs(rows: Array<{ after_qty?: unknown; after
   return out;
 }
 
-export function buildGroupsInput(current: Record<string, number>): BundleGroupInput[] {
-  return BUNDLE_GROUPS.map((g) => ({
-    key: g.key,
-    promotionId: g.promotionId,
-    currentPercent: Object.prototype.hasOwnProperty.call(current, g.promotionId) ? current[g.promotionId] : AUDITED_BUY2_PERCENT,
-    memberCodes: [...g.memberCodes],
-  }));
+export function buildGroupsInput(current: Record<string, number>, state?: GroupPromotionState | null): BundleGroupInput[] {
+  return BUNDLE_GROUPS.map((g) => {
+    const s = state && Object.prototype.hasOwnProperty.call(state, g.key) ? state[g.key] : null;
+    const promotionId = s && s.promotionId ? s.promotionId : g.promotionId;
+    const fromState = s && s.promotionId && s.percent !== null ? s.percent : null;
+    return {
+      key: g.key,
+      promotionId,
+      currentPercent: fromState !== null ? fromState
+        : Object.prototype.hasOwnProperty.call(current, promotionId) ? current[promotionId] : AUDITED_BUY2_PERCENT,
+      memberCodes: [...g.memberCodes],
+    };
+  });
 }
 
 /** products rows -> fail-closed lookup. Any read error => ok:false. Only an explicit boolean is kept. */
@@ -302,7 +432,7 @@ export function planBundlePreview(input: BundlePreviewInput): BundlePreviewPlan 
     const w = Number(p.weight_g);
     weightG[p.id] = Number.isFinite(w) && w > 0 ? w : null;
   }
-  const groups = buildGroupsInput(currentPercentsFromActs(input.acts));
+  const groups = buildGroupsInput(currentPercentsFromActs(input.acts), groupPromotionsFromActs(input.acts));
   const draft = draftBundleProposal({ candidates: input.candidates, doNotList, groups, options: { adRate, weightG, prefer } });
   if (!draft.ok) {
     return { ...bundleRefusal("nothing_clears", null, draft.reason), refusals: draft.refusals } as BundleRefusalResult;
@@ -572,15 +702,24 @@ export function readLivePercent(resp: unknown): { ok: true; percent: number } | 
 
 export type DiscountWriteBody =
   | { action: "update_volume_discount"; promotionId: string; tiers: Array<{ minQuantity: number; percentOff: number }> }
+  | { action: "replace_promotion_discount"; promotionId: string; minQuantity: number; percentOff: number; expectPercent: number | null }
   | { action: "create_volume_discount"; listingId: string; productCode: string; tiers: Array<{ minQuantity: number; percentOff: number }> };
 
-/** update_volume_discount on an existing promotion; create_volume_discount only when none exists. One buy-2 tier. */
-export function buildDiscountWriteBody(i: { promotionId: string | null; listingId?: string | null; productCode?: string | null; percent: number }):
+/**
+ * Existing promotion: update_volume_discount (SCHEDULED/DRAFT, mode "update") or replace_promotion_discount
+ * (RUNNING/PAUSED, mode "replace": end-and-recreate, expectPercent = the live percent it must still have).
+ * create_volume_discount only when no promotion exists. One buy-2 tier.
+ */
+export function buildDiscountWriteBody(i: { promotionId: string | null; listingId?: string | null; productCode?: string | null; percent: number; mode?: "update" | "replace"; expectPercent?: number | null }):
   | { ok: true; body: DiscountWriteBody }
   | BundleRefusalResult {
   const pct = asInt(i.percent);
   if (pct === null || pct < 0 || pct > MAX_BUY2_PERCENT) return bundleRefusal("percent_out_of_range", null, String(i.percent));
   const tiers = [{ minQuantity: 2, percentOff: pct }];
+  if (i.promotionId && i.mode === "replace") {
+    const expect = i.expectPercent === null || i.expectPercent === undefined ? null : asInt(i.expectPercent);
+    return { ok: true, body: { action: "replace_promotion_discount", promotionId: i.promotionId, minQuantity: 2, percentOff: pct, expectPercent: expect } };
+  }
   if (i.promotionId) return { ok: true, body: { action: "update_volume_discount", promotionId: i.promotionId, tiers } };
   if (pct < 1) return bundleRefusal("percent_out_of_range", null, String(i.percent));
   if (i.listingId && i.productCode) {
@@ -599,9 +738,14 @@ export function buildBundleActRow(i: {
   notificationId: string | null;
   createdBy: string;
   error?: string | null;
+  /** Promotion live after the write (a replace gives a new id; a failed replace = whatever was restored, "" = unknown). */
+  afterPromotionId?: string | null;
+  beforeExtra?: Record<string, unknown> | null;
+  afterExtra?: Record<string, unknown> | null;
 }): Record<string, unknown> {
-  const side = (percent: number) =>
-    discountSideText({ promotionId: i.promotionId, percent, groupKey: i.plan.groupKey, memberProductIds: i.plan.memberProductIds });
+  const afterId = i.afterPromotionId === undefined || i.afterPromotionId === null ? i.promotionId : i.afterPromotionId;
+  const side = (percent: number, promotionId: string, extra?: Record<string, unknown> | null) =>
+    discountSideText({ promotionId, percent, groupKey: i.plan.groupKey, memberProductIds: i.plan.memberProductIds, extra });
   return {
     notification_id: i.notificationId,
     act_type: BUNDLE_ACT_TYPE,
@@ -610,8 +754,8 @@ export function buildBundleActRow(i: {
     lever: BUNDLE_LEVER_TOKEN,
     before_qty: i.previousPercent,
     after_qty: i.status === "applied" ? i.newPercent : i.previousPercent,
-    before_text: side(i.previousPercent),
-    after_text: side(i.status === "applied" ? i.newPercent : i.previousPercent),
+    before_text: side(i.previousPercent, i.promotionId, i.beforeExtra),
+    after_text: side(i.status === "applied" ? i.newPercent : i.previousPercent, afterId, i.afterExtra),
     status: i.status,
     error: i.status === "failed" ? (i.error || "discount_update_failed") : null,
     created_by: i.createdBy,
@@ -625,6 +769,8 @@ export function buildBundleExperimentPlan(i: {
   previousPercent: number;
   newPercent: number;
   promotionId: string;
+  /** New promotion id after an end-and-recreate (defaults to promotionId). */
+  afterPromotionId?: string | null;
   groupKey: string | null;
   decisionId: string;
   isTest?: boolean;
@@ -644,7 +790,7 @@ export function buildBundleExperimentPlan(i: {
       hypothesis: "A " + i.newPercent + "% " + group + " buy-2 discount (was " + i.previousPercent + "%) lifts multi-unit profit",
       change_text: group + " buy-2 percent " + i.previousPercent + " -> " + i.newPercent,
       before_patch: { buy2_percent: i.previousPercent, promotion_id: i.promotionId },
-      after_patch: { buy2_percent: i.newPercent, promotion_id: i.promotionId },
+      after_patch: { buy2_percent: i.newPercent, promotion_id: i.afterPromotionId || i.promotionId },
       actor: BUNDLE_ACTOR,
       rationale: "bundle_confirm_discount on decision " + i.decisionId,
       dedupe_key: "experiment:bundle:" + i.decisionId,
@@ -771,9 +917,14 @@ export function buildBundleUndoActRow(i: {
   plan: Pick<BundleUndoPlan, "actLogId" | "notificationId" | "decisionId" | "promotionId" | "groupKey" | "memberProductIds" | "productId" | "sku" | "appliedPercent" | "restorePercent">;
   createdBy: string;
   error?: string | null;
+  /** Promotion live after the undo write (a replace gives a new id; failed = restored id, "" = unknown). */
+  afterPromotionId?: string | null;
+  beforeExtra?: Record<string, unknown> | null;
+  afterExtra?: Record<string, unknown> | null;
 }): Record<string, unknown> {
-  const side = (percent: number) =>
-    discountSideText({ promotionId: i.plan.promotionId, percent, groupKey: i.plan.groupKey, memberProductIds: i.plan.memberProductIds });
+  const afterId = i.afterPromotionId === undefined || i.afterPromotionId === null ? i.plan.promotionId : i.afterPromotionId;
+  const side = (percent: number, promotionId: string, extra?: Record<string, unknown> | null) =>
+    discountSideText({ promotionId, percent, groupKey: i.plan.groupKey, memberProductIds: i.plan.memberProductIds, extra });
   const after = i.status === "applied" ? i.plan.restorePercent : i.plan.appliedPercent;
   return {
     notification_id: i.plan.notificationId,
@@ -783,8 +934,8 @@ export function buildBundleUndoActRow(i: {
     lever: BUNDLE_LEVER_TOKEN,
     before_qty: i.plan.appliedPercent,
     after_qty: after,
-    before_text: side(i.plan.appliedPercent),
-    after_text: side(after),
+    before_text: side(i.plan.appliedPercent, i.plan.promotionId, i.beforeExtra),
+    after_text: side(after, afterId, i.afterExtra),
     status: i.status,
     undo_of: i.plan.actLogId,
     error: i.status === "failed" ? (i.error || "undo_failed") : null,

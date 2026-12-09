@@ -30,3 +30,13 @@
 - **Waiting on owner (RUNBOOK: workers never invoke confirm):** Justin clicks **Confirm** on the bundle_draft bell (admin bell, "Charms buy-2 10% → 15%"), then **Undo** on the resulting act right away. Then a worker reads back with get_volume_discount after each, records act ids + before/after percent here, and marks phase 11 Done.
 - **Watch:** if eBay adds a qty-1 0% rule or re-numbers tiers on confirm, Undo immediately (Justin's bell click) and record it.
 - No listing ended, no 2-pack created, no do-not-list or backorder SKU touched.
+
+
+## 2026-12-09 - Charms 10% -> 15% failures and end-and-recreate fix
+
+- Confirm #1 (bell c1689cae, decision 5a10e6ea): eBay 38257 "only one discount rule" -> fixed ORDER_DISCOUNT branch in update_volume_discount (ebay-manage-listing v117, commit 5b2e79b).
+- Confirms #2/#3: eBay 38232 "cannot update the promotion discount for an active promotion". Three failures tripped the kill switch (governor decision c80b83ec). Nothing changed on eBay; Charms stayed RUNNING at 10%.
+- Owner re-enabled acts (streak_reset_at 2026-12-09 16:40:16Z, audit decision 7f0f40d2) and lifted daily caps to 10000.
+- Built replace_promotion_discount (end-and-recreate with restore). p6 selftest 44/0 incl. mocked eBay happy path, create-fail -> restore, verify-fail -> restore, restore_failed. p4 10/0, p5 15/0, p7 27/0, plan 14 p7 47/0, p8 30/0.
+- Deployed ebay-manage-listing v118, brain-safe-act v11 (--no-verify-jwt). Read-only check after deploy: Charms 1116296193607@EBAY_US RUNNING ORDER_DISCOUNT, one rule buy 2 at 10%.
+- Next: owner clicks Confirm on bell c1689cae, then Undo.

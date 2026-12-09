@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { stripTypeScriptTypes } from "node:module";
 import * as ba from "../../supabase/functions/_shared/brainBundleAct.ts";
+import * as rp from "../../supabase/functions/_shared/ebayPromoReplace.ts";
 import { leverForTheme, THEME_LEVERS, canMove } from "../../supabase/functions/_shared/brainLogCore.ts";
 import { canonicalLever, windowFor } from "../../supabase/functions/_shared/brainExperimentCore.ts";
 
@@ -168,8 +169,8 @@ check("index: confirm runs every check before the first eBay call; update/create
   assert.ok(/live_percent_changed/.test(b) && /"no_change"/.test(b));
   assert.equal((b.match(/callBundleDiscount\(/g) || []).length, 2, "exactly get + one write");
   const actions = [...MOD.matchAll(/action: "([a-z_]+)"/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(actions)].sort(), ["create_volume_discount", "update_volume_discount"]);
-  assert.deepEqual([...ba.BUNDLE_EBAY_ACTIONS].sort(), ["create_volume_discount", "get_volume_discount", "update_volume_discount"]);
+  assert.deepEqual([...new Set(actions)].sort(), ["create_volume_discount", "replace_promotion_discount", "update_volume_discount"]);
+  assert.deepEqual([...ba.BUNDLE_EBAY_ACTIONS].sort(), ["create_volume_discount", "get_volume_discount", "replace_promotion_discount", "update_volume_discount"]);
 });
 check("index: no publish / end / delete action anywhere in the bundle code", () => {
   assert.ok(!/withdraw|delete_item|delete_offer|publish|create_item|create_offer|update_item_group|delete_volume_discount/.test(BUNDLE_CODE));
@@ -193,7 +194,7 @@ check("index: undo restores before_qty via update_volume_discount; acted -> reve
   assert.ok(b.indexOf("evaluateBundleUndo(") < b.indexOf("callBundleDiscount("));
   assert.ok(b.indexOf('action: "get_volume_discount"') < b.indexOf("checkLivePercentMatches(") &&
     b.indexOf("checkLivePercentMatches(") < b.indexOf("buildDiscountWriteBody("));
-  assert.ok(/buildDiscountWriteBody\(\{ promotionId: plan\.promotionId, percent: plan\.restorePercent \}\)/.test(b));
+  assert.ok(/buildDiscountWriteBody\(\{ promotionId: plan\.promotionId, percent: plan\.restorePercent, mode: wm\.mode, expectPercent: plan\.appliedPercent \}\)/.test(b));
   assert.ok(/const restore = asInt\(act\.before_qty\)/.test(MOD) && /restorePercent: restore/.test(MOD));
   assert.ok(/\.update\(\{ status: "undone" \}\)/.test(b) && /\.eq\("status", "applied"\)/.test(b));
   assert.ok(/transitionDecision\(service, plan\.decisionId, "reverted"/.test(b) && /canMove\(current, "reverted"\)/.test(b));
@@ -212,7 +213,7 @@ check("index: every refusal in the bundle handlers carries a reason", () => {
     const b = bodies[name];
     for (const m of b.matchAll(/\brefuse\(\s*([^,]+),\s*([^,)]+)/g)) {
       const reason = m[2].trim();
-      assert.ok(/^"[^"]+/.test(reason) || /^(w|gate)\.reason$/.test(reason), name + ": refuse(" + m[1] + ") reason " + reason);
+      assert.ok(/^"[^"]+/.test(reason) || /^(w|gate)\.reason$/.test(reason) || /^(failReason|undoReason)$/.test(reason), name + ": refuse(" + m[1] + ") reason " + reason);
     }
     assert.ok((b.match(/refuseBundle\(/g) || []).length > 0);
   }
@@ -416,6 +417,238 @@ check("undo refusals: act state / earlier undo / missing percent / do-not-list /
   refused(ud({ guard: { rows: null, error: { message: "x" } } }), "do_not_list_lookup_error");
   refused(ud({ gate: { ok: false, code: "settings_unavailable", reason: "Brain settings are unreadable." } }), "settings_unavailable");
 });
+
+// ---------------------------------------------------------------- end-and-recreate (2026-12-09, eBay 38232)
+async function checkAsync(name, fn) {
+  try { await fn(); passed++; console.log("ok   " + name); }
+  catch (e) { failed++; console.log("FAIL " + name + ": " + (e && e.message ? e.message : e)); }
+}
+const CHARMS = "1116296193607@EBAY_US";
+const LIVE_CHARMS = () => ({
+  name: "Charms - buy 2+ save 10%", description: "Mix & match charms: buy 2+, save 10%",
+  startDate: "2026-10-24T04:01:22.000Z", endDate: "2027-10-24T04:00:22.000Z", marketplaceId: "EBAY_US",
+  promotionStatus: "RUNNING", promotionImageUrl: "https://img/x.png", priority: "PRIORITY_2",
+  inventoryCriterion: { inventoryCriterionType: "INVENTORY_BY_VALUE", inventoryItems: null, listingIds: ["377636426744", "377134702047"], ruleCriteria: null },
+  discountRules: [{ discountSpecification: { minQuantity: 2 }, discountBenefit: { percentageOffOrder: "10" }, ruleOrder: -1 }],
+  promotionType: "ORDER_DISCOUNT", promotionId: CHARMS,
+});
+/** Mocked eBay Marketing API. opts: failCreatePct (Set of percents whose create fails), failCreateTimes, storePct (override stored percent), failAll. */
+function mockEbay(opts = {}) {
+  const promos = new Map([[CHARMS, LIVE_CHARMS()]]);
+  const calls = [];
+  let n = 0, createFails = 0;
+  const pctOf = (body) => Number(body?.discountRules?.find((r) => r.discountSpecification?.minQuantity === 2)?.discountBenefit?.percentageOffOrder);
+  const call = async (method, path, body) => {
+    calls.push(method + " " + path);
+    if (opts.failAll) return { ok: false, status: 500, data: { errors: [{ errorId: 1 }] } };
+    let m;
+    if (method === "GET" && (m = path.match(/^\/item_promotion\/(.+)$/))) {
+      const pr = promos.get(m[1]);
+      return pr ? { ok: true, status: 200, data: JSON.parse(JSON.stringify(pr)) } : { ok: false, status: 404, data: { errors: [{ errorId: 38200 }] } };
+    }
+    if (method === "POST" && (m = path.match(/^\/promotion\/(.+)\/(pause|resume)$/))) {
+      const pr = promos.get(decodeURIComponent(m[1]));
+      if (!pr) return { ok: false, status: 404, data: {} };
+      if (m[2] === "pause" && pr.promotionStatus === "RUNNING") pr.promotionStatus = "PAUSED";
+      else if (m[2] === "resume" && pr.promotionStatus === "PAUSED") pr.promotionStatus = "RUNNING";
+      else return { ok: false, status: 409, data: { errors: [{ message: "bad state " + pr.promotionStatus }] } };
+      return { ok: true, status: 204, data: null };
+    }
+    if (method === "DELETE" && (m = path.match(/^\/item_promotion\/(.+)$/))) {
+      const pr = promos.get(m[1]);
+      if (!pr) return { ok: false, status: 404, data: {} };
+      if (pr.promotionStatus === "RUNNING") return { ok: false, status: 400, data: { errors: [{ errorId: 38216 }] } };
+      promos.delete(m[1]);
+      return { ok: true, status: 204, data: null };
+    }
+    if (method === "POST" && path === "/item_promotion") {
+      const pct = pctOf(body);
+      if ((opts.failCreatePct && opts.failCreatePct.has(pct)) || (opts.failCreateTimes && createFails < opts.failCreateTimes)) {
+        createFails++;
+        return { ok: false, status: 400, data: { errors: [{ errorId: 38999, message: "create refused" }] } };
+      }
+      assert.equal(body.promotionStatus, "SCHEDULED");
+      assert.ok(!("promotionId" in body), "create body carries no promotionId");
+      const id = "NEW-" + (++n) + "@EBAY_US";
+      const stored = JSON.parse(JSON.stringify(body));
+      if (opts.storePct !== undefined && pct !== 10) stored.discountRules[0].discountBenefit.percentageOffOrder = String(opts.storePct);
+      promos.set(id, { ...stored, promotionId: id, promotionStatus: "RUNNING" });
+      return { ok: true, status: 201, data: null, location: "https://api.ebay.com/sell/marketing/v1/item_promotion/" + id };
+    }
+    return { ok: false, status: 400, data: { error: "unmocked " + method + " " + path } };
+  };
+  return { promos, calls, call };
+}
+const RUN = (eb, over = {}) => rp.replacePromotionDiscount({ promotionId: CHARMS, minQuantity: 2, percentOff: 15, expectPercent: 10, call: eb.call,
+  sleep: async () => {}, now: () => new Date("2026-12-09T17:00:00.000Z"), verifyTries: 3, ...over });
+
+await checkAsync("replace (mock eBay): happy path pause -> create copy -> verify RUNNING 15% -> delete old", async () => {
+  const eb = mockEbay();
+  const r = await RUN(eb);
+  assert.equal(r.success, true, r.error);
+  assert.equal(r.code, "replaced");
+  assert.equal(r.oldPromotionId, CHARMS);
+  assert.equal(r.newPromotionId, "NEW-1@EBAY_US");
+  assert.equal(r.livePromotionId, "NEW-1@EBAY_US");
+  assert.equal(r.livePercent, 15);
+  assert.equal(r.previousPercent, 10);
+  assert.equal(r.verifiedStatus, "RUNNING");
+  assert.ok(!eb.promos.has(CHARMS), "old promo deleted");
+  const nw = eb.promos.get("NEW-1@EBAY_US");
+  assert.equal(nw.name, "Charms - buy 2+ save 15%");
+  assert.equal(nw.description, "Mix & match charms: buy 2+, save 15%");
+  assert.equal(nw.promotionType, "ORDER_DISCOUNT");
+  assert.equal(nw.priority, "PRIORITY_2");
+  assert.equal(nw.promotionImageUrl, "https://img/x.png");
+  assert.equal(nw.endDate, "2027-10-24T04:00:22.000Z");
+  assert.equal(nw.startDate, "2026-12-09T17:00:05.000Z");
+  assert.deepEqual(nw.inventoryCriterion, { inventoryCriterionType: "INVENTORY_BY_VALUE", listingIds: ["377636426744", "377134702047"] });
+  assert.equal(nw.discountRules.length, 1, "one rule, no qty-1 baseline");
+  assert.equal(nw.discountRules[0].ruleOrder, 1);
+  assert.equal(nw.discountRules[0].discountBenefit.percentageOffOrder, "15");
+  assert.deepEqual(r.steps.map((s) => s.step.replace(/#\d+$/, "")), ["read_original", "pause_original", "create_new", "verify_new", "delete_original"]);
+  assert.equal(r.snapshot.name, "Charms - buy 2+ save 10%", "snapshot is the original");
+  assert.ok(eb.calls.indexOf("POST /promotion/" + encodeURIComponent(CHARMS) + "/pause") < eb.calls.indexOf("POST /item_promotion"), "pause before create");
+});
+await checkAsync("replace (mock eBay): create refused while old exists -> delete paused old -> retry create OK", async () => {
+  const eb = mockEbay({ failCreateTimes: 1 });
+  const r = await RUN(eb);
+  assert.equal(r.success, true, r.error);
+  assert.equal(r.livePromotionId, "NEW-1@EBAY_US");
+  assert.ok(r.steps.some((s) => s.step === "delete_original_before_retry" && s.ok));
+  assert.ok(r.steps.some((s) => s.step === "create_new_retry" && s.ok));
+  assert.ok(!eb.promos.has(CHARMS));
+});
+await checkAsync("replace (mock eBay): create fails -> original recreated from snapshot and verified 10% RUNNING", async () => {
+  const eb = mockEbay({ failCreatePct: new Set([15]) });
+  const r = await RUN(eb);
+  assert.equal(r.success, false);
+  assert.equal(r.code, "create_failed_restored");
+  assert.equal(r.restored, true);
+  assert.equal(r.restoreMode, "recreate");
+  assert.equal(r.livePromotionId, "NEW-1@EBAY_US", "restored copy has a new id");
+  assert.equal(r.livePercent, 10);
+  const back = eb.promos.get(r.livePromotionId);
+  assert.equal(back.name, "Charms - buy 2+ save 10%");
+  assert.equal(back.discountRules[0].discountBenefit.percentageOffOrder, "10");
+  assert.equal(back.promotionStatus, "RUNNING");
+  assert.deepEqual(back.inventoryCriterion.listingIds, ["377636426744", "377134702047"]);
+  assert.equal(eb.promos.size, 1, "exactly one Charms promo live");
+});
+await checkAsync("replace (mock eBay): verify fails (eBay stored 14%) -> unverified copy deleted, original resumed + verified", async () => {
+  const eb = mockEbay({ storePct: 14 });
+  const r = await RUN(eb);
+  assert.equal(r.success, false);
+  assert.equal(r.code, "verify_failed_restored");
+  assert.equal(r.restoreMode, "resume");
+  assert.equal(r.livePromotionId, CHARMS, "original id back");
+  assert.equal(r.newPromotionId, "NEW-1@EBAY_US");
+  assert.ok(!eb.promos.has("NEW-1@EBAY_US"), "unverified copy deleted");
+  assert.equal(eb.promos.get(CHARMS).promotionStatus, "RUNNING");
+  assert.equal(eb.promos.size, 1);
+});
+await checkAsync("replace (mock eBay): nothing comes back -> restore_failed, live id null (check Seller Hub)", async () => {
+  const eb = mockEbay({ failCreatePct: new Set([10, 15]) });
+  const r = await RUN(eb);
+  assert.equal(r.success, false);
+  assert.equal(r.code, "restore_failed");
+  assert.equal(r.livePromotionId, null);
+  const o = ba.discountWriteOutcome({ action: "replace_promotion_discount", promotionId: CHARMS }, { httpStatus: 200, data: { ...r }, threw: null });
+  assert.equal(o.wrote, false);
+  assert.equal(o.afterPromotionId, "", "unknown -> group fails closed");
+});
+await checkAsync("replace (mock eBay): read-only refusals make no writes (SCHEDULED / percent moved / no change)", async () => {
+  for (const [mut, over, code] of [
+    [(p) => { p.promotionStatus = "SCHEDULED"; }, {}, "not_replaceable"],
+    [(p) => { p.promotionType = "MARKDOWN_SALE"; }, {}, "not_replaceable"],
+    [() => {}, { expectPercent: 12 }, "live_percent_changed"],
+    [() => {}, { percentOff: 10 }, "no_change"],
+  ]) {
+    const eb = mockEbay();
+    mut(eb.promos.get(CHARMS));
+    const r = await RUN(eb, over);
+    assert.equal(r.success, false);
+    assert.equal(r.code, code);
+    assert.equal(r.livePromotionId, CHARMS);
+    assert.deepEqual(eb.calls, ["GET /item_promotion/" + CHARMS], code + ": read only");
+  }
+  const eb = mockEbay({ failAll: true });
+  const r = await RUN(eb);
+  assert.equal(r.code, "read_failed");
+  assert.equal(r.livePromotionId, CHARMS);
+});
+check("replace: write mode from the live promo (RUNNING/PAUSED -> replace, SCHEDULED/DRAFT -> update)", () => {
+  const resp = (status, type = "ORDER_DISCOUNT") => ({ success: true, promotion: { ...LIVE_CHARMS(), promotionStatus: status, promotionType: type } });
+  assert.equal(ba.discountWriteMode(resp("RUNNING")).mode, "replace");
+  assert.equal(ba.discountWriteMode(resp("PAUSED", "VOLUME_DISCOUNT")).mode, "replace");
+  assert.equal(ba.discountWriteMode(resp("SCHEDULED")).mode, "update");
+  refused(ba.discountWriteMode(resp("ENDED")), "promotion_not_editable");
+  refused(ba.discountWriteMode(resp("RUNNING", "CODED_COUPON")), "promotion_not_editable");
+  refused(ba.discountWriteMode({ success: false }), "live_read_failed");
+  const b = ba.buildDiscountWriteBody({ promotionId: CHARMS, percent: 15, mode: "replace", expectPercent: 10 }).body;
+  assert.deepEqual(b, { action: "replace_promotion_discount", promotionId: CHARMS, minQuantity: 2, percentOff: 15, expectPercent: 10 });
+  assert.equal(ba.checkBundleEbayAction("replace_promotion_discount").ok, true);
+  assert.equal(ba.checkBundleEbayAction("delete_volume_discount").ok, false);
+});
+check("replace: outcome -> act row promotion ids (new id on success; restored id / '' on failure)", () => {
+  const body = { action: "replace_promotion_discount", promotionId: CHARMS };
+  const ok = ba.discountWriteOutcome(body, { httpStatus: 200, threw: null, data: { success: true, code: "replaced", oldPromotionId: CHARMS, newPromotionId: "N2", livePromotionId: "N2", steps: [{ step: "x", ok: true }], snapshot: { name: "s" } } });
+  assert.equal(ok.wrote, true); assert.equal(ok.afterPromotionId, "N2"); assert.equal(ok.replace.new_promotion_id, "N2"); assert.deepEqual(ok.snapshot, { name: "s" });
+  const rs = ba.discountWriteOutcome(body, { httpStatus: 200, threw: null, data: { success: false, code: "create_failed_restored", restored: true, oldPromotionId: CHARMS, livePromotionId: "R1", steps: [] } });
+  assert.equal(rs.wrote, false); assert.equal(rs.restored, true); assert.equal(rs.afterPromotionId, "R1");
+  assert.equal(ba.discountWriteOutcome(body, { httpStatus: 0, threw: "timeout", data: null }).afterPromotionId, "", "threw = unknown");
+  assert.equal(ba.discountWriteOutcome(body, { httpStatus: 500, threw: null, data: { error: "token" } }).afterPromotionId, CHARMS, "refused before eBay = old id");
+  const up = ba.discountWriteOutcome({ action: "update_volume_discount", promotionId: "P1" }, { httpStatus: 200, threw: null, data: { success: true } });
+  assert.equal(up.wrote, true); assert.equal(up.afterPromotionId, "P1"); assert.equal(up.replaced, false);
+  const plan = cf();
+  const row = ba.buildBundleActRow({ status: "applied", plan, promotionId: CHARMS, previousPercent: 10, newPercent: 15, notificationId: "n1", createdBy: "u1",
+    afterPromotionId: "N2", beforeExtra: { snapshot: { name: "s" } }, afterExtra: { replace: ok.replace } });
+  assert.equal(JSON.parse(row.before_text).promotion_id, CHARMS);
+  assert.equal(JSON.parse(row.before_text).snapshot.name, "s");
+  assert.equal(JSON.parse(row.after_text).promotion_id, "N2");
+  assert.equal(JSON.parse(row.after_text).replace.code, "replaced");
+  const ep = ba.buildBundleExperimentPlan({ sku: "KK-0008", previousPercent: 10, newPercent: 15, promotionId: CHARMS, afterPromotionId: "N2", groupKey: "charms", decisionId: DEC });
+  assert.equal(ep.input.before_patch.promotion_id, CHARMS); assert.equal(ep.input.after_patch.promotion_id, "N2");
+  // Undo of that row targets N2 and the undo row records the newer id.
+  const u = ba.evaluateBundleUndo({ requestBody: { act_log_id: "act-9" }, actRow: { ...row, id: "act-9" }, priorUndos: { rows: [], error: null }, guard: guardOk, gate: OK_GATE });
+  assert.equal(u.ok, true, u.reason); assert.equal(u.promotionId, "N2");
+  const urow = ba.buildBundleUndoActRow({ status: "applied", plan: u, createdBy: "u1", afterPromotionId: "N3" });
+  assert.equal(JSON.parse(urow.before_text).promotion_id, "N2"); assert.equal(JSON.parse(urow.after_text).promotion_id, "N3");
+  globalThis.__ROWS = { row: { ...row, status: "undone", created_at: "2026-12-09T17:00:00Z" }, urow: { ...urow, created_at: "2026-12-09T17:05:00Z" } };
+});
+check("replace: group's live promotion id comes from the newest act row (preview + confirm + undo)", () => {
+  const { row, urow } = globalThis.__ROWS;
+  const st = ba.groupPromotionsFromActs([row, urow]);
+  assert.deepEqual(st.charms, { promotionId: "N3", percent: 10 });
+  const g = ba.buildGroupsInput(ba.currentPercentsFromActs([urow, row]), st).find((x) => x.key === "charms");
+  assert.equal(g.promotionId, "N3"); assert.equal(g.currentPercent, 10);
+  assert.equal(ba.buildGroupsInput({}, {}).find((x) => x.key === "charms").promotionId, CHARMS, "untouched group keeps BUNDLE_GROUPS id");
+  const r = ba.resolveGroupPromotion(st, "charms", CHARMS);
+  assert.equal(r.ok, true); assert.equal(r.promotionId, "N3"); assert.equal(r.fromActs, true);
+  assert.equal(ba.resolveGroupPromotion({}, "charms", CHARMS).promotionId, CHARMS);
+  const failedUnknown = { ...urow, status: "failed", created_at: "2026-12-09T17:10:00Z", after_text: JSON.stringify({ promotion_id: "", percent: 10, group_key: "charms" }) };
+  refused(ba.resolveGroupPromotion(ba.groupPromotionsFromActs([row, urow, failedUnknown]), "charms", CHARMS), "group_promotion_unknown");
+  const previewed = { ...urow, status: "previewed", created_at: "2026-12-09T18:00:00Z", after_text: JSON.stringify({ promotion_id: "ZZ", group_key: "charms" }) };
+  assert.equal(ba.groupPromotionsFromActs([row, urow, previewed]).charms.promotionId, "N3", "previewed rows ignored");
+});
+check("replace: wiring (ebay-manage-listing action, brain-safe-act confirm/undo order, pure module)", () => {
+  const EML = read("supabase/functions/ebay-manage-listing/index.ts");
+  assert.ok(/import \{ replacePromotionDiscount \} from "\.\.\/_shared\/ebayPromoReplace\.ts";/.test(EML));
+  assert.ok(/action === "replace_promotion_discount"/.test(EML));
+  const RP = stripComments(read("supabase/functions/_shared/ebayPromoReplace.ts"));
+  assert.ok(!/from\s+["'](node:|https?:|npm:|jsr:)/.test(RP) && !/\bDeno\./.test(RP), "pure module");
+  assert.ok(!/inventory_item|\/offer|withdraw|publish/.test(RP), "never touches listings/offers");
+  const c = bodies.handleBundleConfirmDiscount;
+  assert.ok(c.indexOf("resolveGroupPromotion(") > 0 && c.indexOf("resolveGroupPromotion(") < c.indexOf("callBundleDiscount("), "resolve live id before eBay");
+  assert.ok(c.indexOf("discountWriteMode(") < c.indexOf("buildDiscountWriteBody("));
+  assert.ok(/mode: writeMode,\s*expectPercent: previousPercent/.test(c));
+  assert.ok(/discountWriteOutcome\(/.test(c) && /afterPromotionId: newPromotionId/.test(c));
+  const u = bodies.handleBundleUndoDiscount;
+  assert.ok(u.indexOf("promotion_replaced") > 0 && u.indexOf("promotion_replaced") < u.indexOf("callBundleDiscount("));
+  assert.ok(/afterPromotionId: outcome\.afterPromotionId/.test(u));
+  assert.ok(/\.in\("status", \["applied", "undone", "failed"\]\)/.test(bodies.handleBundlePreview), "preview reads failed/undone rows for the live id");
+});
+
 check("every refusal seen has a reason; every REFUSAL_REASONS entry is non-empty", () => {
   assert.ok(REFUSALS.length > 40, "saw " + REFUSALS.length);
   for (const [k, v] of Object.entries(ba.REFUSAL_REASONS)) assert.ok(typeof v === "string" && v.trim(), k);

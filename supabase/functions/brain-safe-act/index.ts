@@ -130,9 +130,13 @@ import {
   checkBundleEbayAction,
   checkBundleRequest,
   checkLivePercentMatches,
+  discountWriteMode,
+  discountWriteOutcome,
   evaluateBundleConfirm,
   evaluateBundleUndo,
+  groupPromotionsFromActs,
   memberIdsFromActRow,
+  resolveGroupPromotion,
   planBundlePreview,
   readDiscountPayload,
   readLivePercent,
@@ -2027,6 +2031,22 @@ async function handleListingUndo(
 // experiment days only from windowFor("bundle") (inside buildBundleExperimentPlan).
 // ---------------------------------------------------------------------------
 
+/** ebay_bundle_discount act rows (every status but previewed, newest first) for the group's live promotion id. */
+async function loadBundleGroupActs(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+): Promise<{ ok: true; rows: Array<Record<string, unknown>> } | { ok: false; error: string }> {
+  const { data, error } = await service
+    .from("brain_act_log")
+    .select("after_qty, after_text, status, created_at")
+    .eq("act_type", BUNDLE_ACT_TYPE)
+    .in("status", ["applied", "undone", "failed"])
+    .order("created_at", { ascending: false })
+    .limit(200);
+  if (error || !Array.isArray(data)) return { ok: false, error: error?.message ?? "rows_missing" };
+  return { ok: true, rows: data };
+}
+
 /** The bundle route to ebay-manage-listing: same guarded caller, volume discount actions only. */
 async function callBundleDiscount(
   ctx: ListingCtx,
@@ -2138,9 +2158,9 @@ async function handleBundlePreview(
   }
   const { data: acts, error: actsErr } = await service
     .from("brain_act_log")
-    .select("after_qty, after_text, created_at")
+    .select("after_qty, after_text, created_at, status")
     .eq("act_type", BUNDLE_ACT_TYPE)
-    .eq("status", "applied")
+    .in("status", ["applied", "undone", "failed"])
     .order("created_at", { ascending: false })
     .limit(200);
 
@@ -2253,7 +2273,14 @@ async function handleBundleConfirmDiscount(
   });
   if (!plan.ok) return refuseBundle(plan, base);
   const cap = gate.ok ? gate.cap : null;
-  const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: BUNDLE_LEVER_TOKEN, promotion_id: plan.promotionId };
+
+  // The group's live promotion id: an end-and-recreate moves the group to a new id (newest act row).
+  const groupActs = await loadBundleGroupActs(service);
+  if (!groupActs.ok) return refuseBundle(bundleRefusal("act_log_lookup_failed"), base, { decision_id: plan.decisionId, cap });
+  const resolved = resolveGroupPromotion(groupPromotionsFromActs(groupActs.rows), plan.groupKey, plan.promotionId);
+  if (!resolved.ok) return refuseBundle(resolved, base, { decision_id: plan.decisionId, cap });
+  const livePromotionId = resolved.promotionId;
+  const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: BUNDLE_LEVER_TOKEN, promotion_id: livePromotionId };
 
   if (plan.needsApprove) {
     try {
@@ -2269,10 +2296,16 @@ async function handleBundleConfirmDiscount(
 
   // Previous percent: read live with get_volume_discount when a promotion exists (abort unless it works).
   let previousPercent = 0;
-  if (plan.promotionId) {
-    const got = await callBundleDiscount(ctx, { action: "get_volume_discount", promotionId: plan.promotionId });
-    const live = readLivePercent(got.threw ? { success: false, error: got.threw } : got.data);
+  let writeMode: "update" | "replace" = "update";
+  if (livePromotionId) {
+    const got = await callBundleDiscount(ctx, { action: "get_volume_discount", promotionId: livePromotionId });
+    const liveResp = got.threw ? { success: false, error: got.threw } : got.data;
+    const live = readLivePercent(liveResp);
     if (!live.ok) return refuseBundle(live, base, { ...ids, cap });
+    // RUNNING/PAUSED cannot be edited in place (eBay 38232) -> end-and-recreate (replace_promotion_discount).
+    const wm = discountWriteMode(liveResp);
+    if (!wm.ok) return refuseBundle(wm, base, { ...ids, cap });
+    writeMode = wm.mode;
     if (Math.round(live.percent) === plan.proposedPercent) {
       return refuseBundle(bundleRefusal("no_change"), base, { ...ids, live_percent: live.percent, cap });
     }
@@ -2283,20 +2316,27 @@ async function handleBundleConfirmDiscount(
   }
 
   const built = buildDiscountWriteBody({
-    promotionId: plan.promotionId,
+    promotionId: livePromotionId,
     listingId: plan.listingId,
     productCode: plan.sku,
     percent: plan.proposedPercent,
+    mode: writeMode,
+    expectPercent: previousPercent,
   });
   if (!built.ok) return refuseBundle(built, base, { ...ids, cap });
 
-  // The one live write: update_volume_discount (or create_volume_discount when no promotion exists).
+  // The one live write: replace_promotion_discount (RUNNING/PAUSED: end-and-recreate with restore on failure),
+  // update_volume_discount (SCHEDULED/DRAFT), or create_volume_discount when no promotion exists.
   const put = await callBundleDiscount(ctx, built.body as unknown as Record<string, unknown>);
-  const wrote = !put.threw && put.httpStatus >= 200 && put.httpStatus < 300 && put.data?.success === true;
-  const promotionId = plan.promotionId ?? (typeof put.data?.promotionId === "string" ? put.data.promotionId : "");
+  const outcome = discountWriteOutcome(built.body as unknown as { action: string; promotionId?: string | null }, put);
+  const wrote = outcome.wrote;
+  const promotionId = livePromotionId ?? outcome.afterPromotionId;
+  const newPromotionId = outcome.afterPromotionId;
+  const replaceExtra = outcome.replace ? { replace: outcome.replace } : null;
+  const snapshotExtra = outcome.snapshot ? { snapshot: outcome.snapshot } : null;
 
-  if (!wrote || !promotionId) {
-    const error = ("discount_update_failed: " + (put.threw ?? `HTTP ${put.httpStatus} ${String(put.data?.error ?? "")}`.trim())).slice(0, 500);
+  if (!wrote || !promotionId || !newPromotionId) {
+    const error = ("discount_update_failed: " + (outcome.error ?? "unknown")).slice(0, 500);
     const { error: logErr } = await service
       .from("brain_act_log")
       .insert(buildBundleActRow({
@@ -2308,6 +2348,9 @@ async function handleBundleConfirmDiscount(
         notificationId,
         createdBy: userId,
         error,
+        afterPromotionId: outcome.replaced ? outcome.afterPromotionId : (promotionId || "unknown"),
+        beforeExtra: snapshotExtra,
+        afterExtra: replaceExtra,
       }));
     if (logErr) console.error(LOG_PREFIX, "bundle_failed_row_insert_failed", logErr.message);
     const killSwitchTripped = await tripAfterWriteFailures(service, "bundle_confirm_discount", isLoggedRealWriteFailure(!logErr, error));
@@ -2317,10 +2360,22 @@ async function handleBundleConfirmDiscount(
     } catch (e) {
       decisionTransitionError = errMsg(e);
     }
-    return refuse("discount_update_failed", "eBay did not accept the buy-2 change; the old percent should still be live.", {
+    const failReason = !outcome.replaced
+      ? "eBay did not accept the buy-2 change; the old percent should still be live."
+      : outcome.restored
+        ? "eBay did not accept the new " + plan.proposedPercent + "% promotion; the original " + previousPercent + "% promotion was put back and verified" +
+          (outcome.afterPromotionId && outcome.afterPromotionId !== livePromotionId ? " (new id " + outcome.afterPromotionId + ")." : ".")
+        : outcome.afterPromotionId === livePromotionId && outcome.code !== "restore_failed"
+          ? "eBay did not accept the buy-2 change before anything was paused; the old percent should still be live."
+          : "The buy-2 change failed and the original promotion could NOT be verified back. Check Seller Hub > Discounts now.";
+    return refuse("discount_update_failed", failReason, {
       ...base,
       ...ids,
       detail: error,
+      replaced: outcome.replaced,
+      restored: outcome.restored,
+      live_promotion_id: outcome.afterPromotionId || null,
+      replace_log: outcome.replace,
       act_logged: !logErr,
       kill_switch_tripped: killSwitchTripped,
       cap,
@@ -2340,6 +2395,9 @@ async function handleBundleConfirmDiscount(
       newPercent: plan.proposedPercent,
       notificationId,
       createdBy: userId,
+      afterPromotionId: newPromotionId,
+      beforeExtra: snapshotExtra,
+      afterExtra: replaceExtra,
     }))
     .select("id")
     .maybeSingle();
@@ -2358,7 +2416,9 @@ async function handleBundleConfirmDiscount(
     await transitionDecision(service, plan.decisionId, "acted", `bundle_confirm_discount: ${plan.groupKey ?? "buy-2"} ${previousPercent}% -> ${plan.proposedPercent}%`, {
       metrics_after: {
         lever: BUNDLE_LEVER_TOKEN,
-        promotion_id: promotionId,
+        promotion_id: newPromotionId,
+        previous_promotion_id: promotionId,
+        replaced: outcome.replaced,
         previous_percent: previousPercent,
         new_percent: plan.proposedPercent,
         act_log_id: actLogId,
@@ -2377,6 +2437,7 @@ async function handleBundleConfirmDiscount(
     previousPercent,
     newPercent: plan.proposedPercent,
     promotionId,
+    afterPromotionId: newPromotionId,
     groupKey: plan.groupKey,
     decisionId: plan.decisionId,
     isTest: plan.isTest,
@@ -2393,7 +2454,7 @@ async function handleBundleConfirmDiscount(
           experiment_id: pr.experiment_id,
           act_log_id: actLogId,
           before_patch: { buy2_percent: previousPercent, promotion_id: promotionId },
-          after_patch: { buy2_percent: plan.proposedPercent, promotion_id: promotionId },
+          after_patch: { buy2_percent: plan.proposedPercent, promotion_id: newPromotionId },
           window_days: ep.windowDays,
         });
       } else {
@@ -2410,7 +2471,10 @@ async function handleBundleConfirmDiscount(
     ok: true,
     ...base,
     ...ids,
-    promotion_id: promotionId,
+    promotion_id: newPromotionId,
+    previous_promotion_id: promotionId,
+    replaced: outcome.replaced,
+    replace_log: outcome.replace,
     write: built.body.action,
     previous_percent: previousPercent,
     new_percent: plan.proposedPercent,
@@ -2486,33 +2550,65 @@ async function handleBundleUndoDiscount(
   const cap = gate.ok ? gate.cap : null;
   const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: BUNDLE_LEVER_TOKEN, promotion_id: plan.promotionId };
 
+  // The act's promotion must still be the group's live one (a later replace moved the group to a new id).
+  const groupActs = await loadBundleGroupActs(service);
+  if (!groupActs.ok) return refuseBundle(bundleRefusal("act_log_lookup_failed"), base, { ...ids, cap });
+  const resolved = resolveGroupPromotion(groupPromotionsFromActs(groupActs.rows), plan.groupKey, plan.promotionId);
+  if (!resolved.ok) return refuseBundle(resolved, base, { ...ids, cap });
+  if (resolved.promotionId !== plan.promotionId) {
+    return refuseBundle(bundleRefusal("promotion_replaced", null, String(resolved.promotionId)), base, { ...ids, cap });
+  }
+
   // Live read first: abort unless it works, and the live percent must still be ours.
   const got = await callBundleDiscount(ctx, { action: "get_volume_discount", promotionId: plan.promotionId });
-  const live = readLivePercent(got.threw ? { success: false, error: got.threw } : got.data);
+  const liveResp = got.threw ? { success: false, error: got.threw } : got.data;
+  const live = readLivePercent(liveResp);
   if (!live.ok) return refuseBundle(live, base, { ...ids, cap });
   const drift = checkLivePercentMatches(live.percent, plan.appliedPercent);
   if (drift) return refuseBundle(drift, base, { ...ids, live_percent: live.percent, cap });
+  const wm = discountWriteMode(liveResp);
+  if (!wm.ok) return refuseBundle(wm, base, { ...ids, cap });
 
-  const built = buildDiscountWriteBody({ promotionId: plan.promotionId, percent: plan.restorePercent });
+  const built = buildDiscountWriteBody({ promotionId: plan.promotionId, percent: plan.restorePercent, mode: wm.mode, expectPercent: plan.appliedPercent });
   if (!built.ok) return refuseBundle(built, base, { ...ids, cap });
 
-  // The one live write: the stored previous percent back via update_volume_discount.
+  // The one live write: the stored previous percent back (replace_promotion_discount on a RUNNING/PAUSED
+  // promo = end-and-recreate with restore on failure; update_volume_discount on SCHEDULED/DRAFT).
   const put = await callBundleDiscount(ctx, built.body as unknown as Record<string, unknown>);
-  const wrote = !put.threw && put.httpStatus >= 200 && put.httpStatus < 300 && put.data?.success === true;
+  const outcome = discountWriteOutcome(built.body as unknown as { action: string; promotionId?: string | null }, put);
+  const wrote = outcome.wrote && !!outcome.afterPromotionId;
+  const replaceExtra = outcome.replace ? { replace: outcome.replace } : null;
+  const snapshotExtra = outcome.snapshot ? { snapshot: outcome.snapshot } : null;
 
   if (!wrote) {
-    const error = ("undo_failed: " + (put.threw ?? ("HTTP " + put.httpStatus + " " + String(put.data?.error ?? "")).trim())).slice(0, 500);
+    const error = ("undo_failed: " + (outcome.error ?? "unknown")).slice(0, 500);
     const { data: failedRow, error: logErr } = await service
       .from("brain_act_log")
-      .insert(buildBundleUndoActRow({ status: "failed", plan, createdBy: userId, error }))
+      .insert(buildBundleUndoActRow({
+        status: "failed", plan, createdBy: userId, error,
+        afterPromotionId: outcome.replaced ? outcome.afterPromotionId : plan.promotionId,
+        beforeExtra: snapshotExtra,
+        afterExtra: replaceExtra,
+      }))
       .select("id")
       .maybeSingle();
     if (logErr) console.error(LOG_PREFIX, "bundle_undo_failed_row_insert_failed", logErr.message);
     const killSwitchTripped = await tripAfterWriteFailures(service, "bundle_undo_discount", isLoggedRealWriteFailure(!logErr, error));
-    return refuse("undo_failed", "eBay did not accept the undo; the Brain buy-2 percent should still be live.", {
+    const undoReason = !outcome.replaced
+      ? "eBay did not accept the undo; the Brain buy-2 percent should still be live."
+      : outcome.restored
+        ? "eBay did not accept the restored " + plan.restorePercent + "% promotion; the " + plan.appliedPercent + "% promotion was put back and verified."
+        : outcome.afterPromotionId === plan.promotionId && outcome.code !== "restore_failed"
+          ? "eBay did not accept the undo before anything was paused; the Brain buy-2 percent should still be live."
+          : "The undo failed and the promotion could NOT be verified back. Check Seller Hub > Discounts now.";
+    return refuse("undo_failed", undoReason, {
       ...base,
       ...ids,
       detail: error,
+      replaced: outcome.replaced,
+      restored: outcome.restored,
+      live_promotion_id: outcome.afterPromotionId || null,
+      replace_log: outcome.replace,
       undo_log_id: failedRow?.id ?? null,
       act_logged: !logErr,
       kill_switch_tripped: killSwitchTripped,
@@ -2524,7 +2620,7 @@ async function handleBundleUndoDiscount(
   const bookkeepingErrors: string[] = [];
   const { data: undoRow, error: undoLogErr } = await service
     .from("brain_act_log")
-    .insert(buildBundleUndoActRow({ status: "applied", plan, createdBy: userId }))
+    .insert(buildBundleUndoActRow({ status: "applied", plan, createdBy: userId, afterPromotionId: outcome.afterPromotionId, beforeExtra: snapshotExtra, afterExtra: replaceExtra }))
     .select("id")
     .maybeSingle();
   if (undoLogErr) bookkeepingErrors.push("undo_log_insert_failed: " + undoLogErr.message);
@@ -2575,6 +2671,10 @@ async function handleBundleUndoDiscount(
     ...ids,
     live_percent_before_undo: live.percent,
     restored_percent: plan.restorePercent,
+    promotion_id: outcome.afterPromotionId,
+    previous_promotion_id: plan.promotionId,
+    replaced: outcome.replaced,
+    replace_log: outcome.replace,
     undo_log_id: undoRow?.id ?? null,
     original_marked_undone: originalMarked,
     decision_status: decisionStatus,
