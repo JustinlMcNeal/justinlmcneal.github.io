@@ -89,7 +89,8 @@ check("theme: earlier themes unchanged", () => {
   const map = { stock_sync: "qty", multi_buy: "promo", listing_health: "listing", ads: "ads", soft_profit: "price", velocity: "price",
     revive: "relist", support: "support", gates: "gates", experiment: "learning", health: "health", restock: "restock_parcel" };
   for (const [t, l] of Object.entries(map)) assert.equal(leverForTheme(t), l, t);
-  assert.equal(Object.keys(THEME_LEVERS).length, Object.keys(map).length + 1);
+  // +1 = listing_draft (this plan). bundle_draft is added later by brain/15-bundles-engine phase 6.
+  assert.equal(Object.keys(THEME_LEVERS).filter((k) => k !== "bundle_draft").length, Object.keys(map).length + 1);
 });
 
 // ---------------------------------------------------------------- source: brain-safe-act

@@ -100,6 +100,10 @@ function wireLogout() {
 // Listing acts (brain/14-listing-acts phase 9): listing_draft text items show before/after, then
 // Confirm change (listing_preview, then listing_confirm), then Undo (listing_undo) once applied.
 // Image-gap items are proposals only: no Apply. The browser never calls eBay itself.
+// Bundle acts (brain/15-bundles-engine phase 8): bundle_draft items show the profit math and Confirm.
+// buy2_discount -> bundle_confirm_discount, then Undo (bundle_undo_discount) when the previous percent
+// was stored. new_pack -> bundle_confirm_create: "No automatic undo" and no End control, ever.
+// Every check and refusal lives in brain-safe-act; the browser never calls eBay itself.
 
 const BELL_THEME_PAGES = {
   stock_sync: '/pages/admin/inventory.html',
@@ -114,10 +118,29 @@ const BELL_THEME_PAGES = {
   support: '/pages/admin/brain.html#support',
   restock: '/pages/admin/parcelImports.html#parcelPlanner',
   listing_draft: '/pages/admin/ebay-listings.html',
+  bundle_draft: '/pages/admin/ebay-listings.html',
 };
 
 const LISTING_THEME = 'listing_draft';
 const LISTING_ACT_TYPE = 'ebay_listing_text';
+const BUNDLE_THEME = 'bundle_draft';
+const BUNDLE_DISCOUNT_ACT_TYPE = 'ebay_bundle_discount';
+const BUNDLE_CREATE_ACT_TYPE = 'ebay_bundle_create';
+
+/** Bell payload kind for a bundle_draft row: 'discount' (buy2_discount), 'create' (new_pack), or 'unknown'. */
+function bundleKind(row) {
+  const p = row?.payload && typeof row.payload === 'object' ? row.payload : {};
+  if (p.kind === 'buy2_discount') return 'discount';
+  if (p.kind === 'new_pack') return 'create';
+  return 'unknown';
+}
+
+/** Dollar amount for the bundle math line ('?' when missing). */
+function bellMoney(v) {
+  if (v === null || v === undefined || v === '') return '?';
+  const x = Number(v);
+  return Number.isFinite(x) ? '$' + x.toFixed(2) : '?';
+}
 
 /** Long descriptions are clipped for the bell only; the full text is what gets sent. */
 function clipBellText(s, max = 600) {
@@ -175,6 +198,12 @@ const SAFE_ACT_ERRORS = {
   forbidden: 'Admins only.',
   not_listing_draft: 'Only listing drafts can be changed from here.',
   listing_draft_incomplete: 'This draft is missing its product or new text.',
+  no_undo: 'A new bundle listing has no automatic undo. Nothing was changed.',
+  act_type_disabled: 'Bundle acts are switched off in Brain settings.',
+  daily_cap_unconfigured: 'Bundle acts have no daily limit set yet, so nothing was changed.',
+  live_percent_changed: 'The live buy-2 percent changed since this draft, so nothing was changed.',
+  no_change: 'The live buy-2 percent already matches.',
+  bundle_draft_incomplete: 'This bundle draft is missing its details.',
 };
 
 function safeActMessage(res) {
@@ -309,8 +338,54 @@ async function wireBell() {
     return { body, btn };
   };
 
+  const renderBundleAct = (r) => {
+    const p = r.payload && typeof r.payload === 'object' ? r.payload : {};
+    const st = actState.get(r.id);
+    const kind = bundleKind(r);
+    const m = p.math && typeof p.math === 'object' ? p.math : {};
+    const busy = st?.phase === 'loading';
+    let body = '<div class="mt-1 text-[11px] border border-black/10 rounded px-2 py-1">';
+    if (kind === 'discount') {
+      body += '<p><span class="font-semibold">' + escapeBellText((p.group_key || 'Group') + ' buy-2:') + '</span> '
+        + escapeBellText((p.previous_percent ?? '?') + '% \u2192 ' + (p.proposed_percent ?? '?') + '%') + '</p>';
+      if (Array.isArray(p.member_skus) && p.member_skus.length) {
+        body += '<p class="text-black/60 break-words">Members: ' + escapeBellText(p.member_skus.join(', ')) + '</p>';
+      }
+    } else if (kind === 'create') {
+      body += '<p><span class="font-semibold">New 2-pack:</span> ' + escapeBellText((p.sku || r.sku || '?') + 'B at ' + bellMoney(p.pack_price))
+        + (p.channel_qty !== null && p.channel_qty !== undefined ? escapeBellText(' \u00b7 qty ' + p.channel_qty) : '') + '</p>';
+    }
+    body += '<p>' + escapeBellText('Bundle profit ' + bellMoney(m.bundleProfit) + ' vs two singles ' + bellMoney(m.singlesProfit) + ' (edge ' + bellMoney(m.edge) + ')') + '</p>';
+    if (kind === 'create') {
+      body += '<p class="font-semibold text-red-700">No automatic undo. Brain never ends this listing.</p>';
+    } else if (kind === 'discount') {
+      body += '<p class="text-[10px] text-black/50">' + escapeBellText('Undo puts ' + (p.previous_percent ?? '?') + '% back.') + '</p>';
+    } else {
+      body += '<p class="text-[10px] text-black/50">Proposal only. No Confirm.</p>';
+    }
+    if (p.is_test === true) body += '<p class="text-[10px] text-black/50">Test row.</p>';
+    body += '</div>';
+    if (st?.msg) {
+      const color = st.phase === 'done' || st.phase === 'undone' ? 'text-green-700' : st.phase === 'error' ? 'text-red-700' : 'text-black/60';
+      body += '<p class="mt-1 text-[11px] ' + color + ' break-words">' + escapeBellText(st.msg) + '</p>';
+    }
+    let btn = '';
+    if (kind === 'unknown') return { body, btn };
+    if (st?.phase === 'done') {
+      // Undo only for a discount whose previous percent was stored (phase 6). A create never gets Undo or End.
+      if (kind === 'discount' && st.done?.act_log_id && st.done?.previous_percent !== null && st.done?.previous_percent !== undefined) {
+        btn = '<button type="button" data-bell-bundle-undo class="text-[11px] px-2 py-0.5 border border-black/30 rounded hover:border-black">Undo</button>';
+      }
+    } else if (st?.phase !== 'undone') {
+      const label = busy ? 'Working\u2026' : kind === 'create' ? 'Confirm create (no undo)' : 'Confirm change';
+      btn = '<button type="button" data-bell-confirm class="text-[11px] font-bold px-2 py-0.5 bg-red-600 text-white rounded hover:bg-red-700"' + (busy ? ' disabled' : '') + '>' + escapeBellText(label) + '</button>';
+    }
+    return { body, btn };
+  };
+
   const renderSafeAct = (r) => {
     if (r.theme === LISTING_THEME) return renderListingAct(r);
+    if (r.theme === BUNDLE_THEME) return renderBundleAct(r);
     if (r.theme !== 'stock_sync') return null;
     const st = actState.get(r.id);
     const busy = st?.phase === 'loading';
@@ -351,14 +426,22 @@ async function wireBell() {
     const after = a.after_text == null || a.after_text === '' ? '(none)' : clipActText(a.after_text);
     return lever + ': ' + before + ' \u2192 ' + after;
   };
+  /** Bundle rows: discount shows the buy-2 percent change; a create says it has no undo. */
+  const bundleActLabel = (a) => (a.act_type === BUNDLE_CREATE_ACT_TYPE
+    ? 'new 2-pack listing \u00b7 no undo'
+    : 'buy-2 ' + (a.before_qty ?? '?') + '% \u2192 ' + (a.after_qty ?? '?') + '%');
 
   const renderRecent = () => {
     if (!recentOk) { recentBox.classList.add('hidden'); return; }
     recentBox.classList.remove('hidden');
     const items = recentActs.map((a) => {
-      const canUndo = a.status === 'applied' && a.act_type !== 'undo' && !a.undo_of;
+      const canUndo = a.status === 'applied' && a.act_type !== 'undo' && !a.undo_of
+        && a.act_type !== BUNDLE_CREATE_ACT_TYPE
+        && !(a.act_type === BUNDLE_DISCOUNT_ACT_TYPE && (a.before_qty === null || a.before_qty === undefined));
       const qty = a.act_type === LISTING_ACT_TYPE
         ? listingActLabel(a)
+        : a.act_type === BUNDLE_DISCOUNT_ACT_TYPE || a.act_type === BUNDLE_CREATE_ACT_TYPE
+        ? bundleActLabel(a)
         : (a.before_qty ?? '?') + ' \u2192 ' + (a.after_qty ?? '?');
       return '<li class="py-1 flex items-start gap-2" data-act-id="' + escapeBellText(a.id) + '">'
         + '<div class="min-w-0 flex-1 text-[11px]">'
@@ -534,6 +617,42 @@ async function wireBell() {
     loadRecentActs();
   };
 
+  const runBundleConfirm = async (row) => {
+    const kind = bundleKind(row);
+    if (kind === 'unknown') return;
+    const p = row.payload && typeof row.payload === 'object' ? row.payload : {};
+    const mode = kind === 'create' ? 'bundle_confirm_create' : 'bundle_confirm_discount';
+    actState.set(row.id, { phase: 'loading', msg: kind === 'create' ? 'Creating the 2-pack listing\u2026' : 'Changing the buy-2 percent\u2026' });
+    render();
+    const res = await callSafeAct({ mode, notification_id: row.id });
+    if (res && res.ok && res.mode === mode) {
+      const msg = kind === 'create'
+        ? 'Done. New 2-pack listing ' + (res.listing_id || '?') + ' is up. No automatic undo.'
+        : 'Done. ' + (p.group_key || 'Buy-2') + ' buy-2 ' + (res.previous_percent ?? '?') + '% \u2192 ' + (res.new_percent ?? '?') + '%.';
+      actState.set(row.id, { phase: 'done', done: res, msg });
+    } else {
+      actState.set(row.id, { phase: 'error', msg: safeActMessage(res) });
+    }
+    render();
+    loadRecentActs();
+  };
+
+  const runBundleUndo = async (row) => {
+    const prev = actState.get(row.id);
+    const actLogId = prev?.done?.act_log_id;
+    if (bundleKind(row) !== 'discount' || !actLogId) return;
+    actState.set(row.id, { ...prev, phase: 'loading', msg: 'Putting the old buy-2 percent back\u2026' });
+    render();
+    const res = await callSafeAct({ mode: 'bundle_undo_discount', act_log_id: actLogId });
+    if (res && res.ok) {
+      actState.set(row.id, { ...prev, phase: 'undone', msg: 'Undone. Buy-2 is back to ' + (res.restored_percent ?? '?') + '%.' });
+    } else {
+      actState.set(row.id, { ...prev, phase: 'done', msg: 'Undo refused: ' + safeActMessage(res) });
+    }
+    render();
+    loadRecentActs();
+  };
+
   buttons.forEach((b) => b.addEventListener('click', (e) => {
     e.stopPropagation();
     setOpen(panel.classList.contains('hidden'));
@@ -544,7 +663,7 @@ async function wireBell() {
   });
 
   list.addEventListener('click', async (e) => {
-    const btn = e.target.closest('[data-bell-act], [data-bell-dismiss], [data-bell-preview], [data-bell-confirm], [data-bell-listing-undo]');
+    const btn = e.target.closest('[data-bell-act], [data-bell-dismiss], [data-bell-preview], [data-bell-confirm], [data-bell-listing-undo], [data-bell-bundle-undo]');
     if (!btn) return;
     e.stopPropagation();
     const li = btn.closest('[data-bell-id]');
@@ -556,6 +675,15 @@ async function wireBell() {
       if (btn.hasAttribute('data-bell-listing-undo')) await runListingUndo(row);
       else if (btn.hasAttribute('data-bell-confirm')) await runListingConfirm(row);
       else await runListingPreview(row);
+      return;
+    }
+    if (row.theme === BUNDLE_THEME && (btn.hasAttribute('data-bell-confirm') || btn.hasAttribute('data-bell-bundle-undo'))) {
+      if (bundleKind(row) === 'unknown') return;
+      if (btn.hasAttribute('data-bell-confirm') && bundleKind(row) === 'create'
+        && !window.confirm('Create a new eBay 2-pack listing? There is no automatic undo.')) return;
+      btn.disabled = true;
+      if (btn.hasAttribute('data-bell-bundle-undo')) await runBundleUndo(row);
+      else await runBundleConfirm(row);
       return;
     }
     if (btn.hasAttribute('data-bell-preview') || btn.hasAttribute('data-bell-confirm')) {
@@ -584,6 +712,19 @@ async function wireBell() {
     btn.disabled = true;
     btn.textContent = 'Undoing\u2026';
     const act = recentActs.find((a) => String(a.id) === String(id));
+    if (act && act.act_type === BUNDLE_CREATE_ACT_TYPE) {
+      recentMsg = 'A new bundle listing has no automatic undo.';
+      await loadRecentActs();
+      return;
+    }
+    if (act && act.act_type === BUNDLE_DISCOUNT_ACT_TYPE) {
+      const res = await callSafeAct({ mode: 'bundle_undo_discount', act_log_id: id });
+      recentMsg = res && res.ok
+        ? 'Undone: ' + (act.sku || '') + ' buy-2 back to ' + (res.restored_percent ?? '?') + '%.'
+        : 'Undo refused: ' + safeActMessage(res);
+      await loadRecentActs();
+      return;
+    }
     if (act && act.act_type === LISTING_ACT_TYPE) {
       const res = await callSafeAct({ mode: 'listing_undo', act_log_id: id });
       recentMsg = res && res.ok && res.mode === 'listing_undo'

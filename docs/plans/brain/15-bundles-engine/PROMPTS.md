@@ -9,17 +9,17 @@ Hard rules for every block: no marketplace write, no spend, no customer email or
 ```text
 Do KK brain/bundles-engine phase 1. SOLO.
 
-Read: this README + PHASES phase 1; docs/plans/ebay/01-bundles/MATH.md; DISCOUNTS-AUDIT.md; STOCK.md; supabase/functions/_shared/virtualBundleChannelQty.ts; supabase/functions/ebay-manage-listing/index.ts actions create_item, create_offer, publish, get_volume_discount, update_volume_discount, create_volume_discount, withdraw; supabase/config.toml; docs/plans/README.md; docs/plans/brain/README.md; docs/plans/roadmap.md.
+Read: this README + PHASES phase 1; docs/plans/ebay/01-bundles/MATH.md; DISCOUNTS-AUDIT.md; STOCK.md; supabase/functions/_shared/virtualBundleChannelQty.ts; supabase/functions/ebay-manage-listing/index.ts actions create_item, create_offer, publish, get_volume_discount, update_volume_discount, create_volume_discount, withdraw; supabase/functions/_shared/ebayDoNotList.ts; supabase/config.toml; docs/plans/README.md; docs/plans/brain/README.md; docs/plans/roadmap.md.
 
-Do: Mark brain/15-bundles-engine Active. Write findings: which of those actions exist, that they are live writes, the component table name if the virtual-bundle migration names one, and whether brainLog.ts, brain_experiments, and brain_settings exist. Record the function count.
+Do: If plan 07 or 09 Status does not start with Done, or `_shared/brainLog.ts` / brain_experiments / brain_settings are missing, stop and leave Not started. Otherwise mark brain/15-bundles-engine Active on the plan README, both indexes, and the roadmap; set **Auto-chain:** on and leave **Auto-run-gated:** off. Write "Phase 1 findings": which of those actions exist and that they are live writes; the component table name if the virtual-bundle migration names one; three locked pack prices; that loadEbayDoNotListProductIds returns empty on error (guard must fail closed); [functions.*] count; prefix 20270202 free.
 
-Exit when: findings are in the README; indexes Active; phase 1 Done.
-Do not: call eBay; edit ebay-manage-listing.
+Exit when: findings are in the README; indexes Active iff deps Done; phase 1 Done.
+Do not: call eBay; edit ebay-manage-listing; deploy; promote if deps missing.
 
 Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 
-On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
+On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. Confirm reserved migration prefix 20270202 is unused before writing SQL.
 ```
 
 ## Phase 2 — Function-cap decision
@@ -29,7 +29,7 @@ Do KK brain/bundles-engine phase 2.
 
 Read: README findings + PHASES phase 2; docs/plans/brain/01-foundation/USAGE.md.
 
-Do: Record extend brain-safe-act, no new function, no new cron, usage class light.
+Do: Record extend brain-safe-act, no new function, no new cron, usage class light, verify_jwt stays false.
 
 Exit when: the note is in the README; phase 2 Done.
 Do not: edit config.toml; deploy.
@@ -45,7 +45,7 @@ Do KK brain/bundles-engine phase 3.
 
 Read: README findings + PHASES phase 3; supabase/migrations/20260930_inventory_phase10ac_virtual_bundle_channel_qty.sql; supabase/migrations/20261117_brain_act_log.sql for grant style.
 
-Do: One migration with function public.brain_bundle_candidates(), SECURITY INVOKER. Exclude ebay_do_not_list products and KK-0016B, KK-0017B, KK-0059B. Sellable qty from get_channel_sync_available_qty. Use the component table only if phase 1 named it. Revoke public and anon. Grant execute to authenticated and service_role. Do not create a table.
+Do: Write supabase/migrations/20270202_brain_bundle_candidates.sql (NOT APPLIED). Function public.brain_bundle_candidates(), SECURITY INVOKER. Exclude ebay_do_not_list products and KK-0016B, KK-0017B, KK-0059B. Sellable qty from get_channel_sync_available_qty. Use the component table only if phase 1 named it. rule_type = 'virtual_bundle'. Revoke public and anon. Grant execute to authenticated and service_role. Do not create a table.
 
 Exit when: the file exists; phase 3 Done.
 Do not: apply it; invent a table.
@@ -79,10 +79,10 @@ Do KK brain/bundles-engine phase 5.
 
 Read: README + PHASES phase 5; brainBundleMath.ts; the phase 3 SQL.
 
-Do: Add supabase/functions/_shared/brainBundleDraft.ts. One proposal per call: buy-2 percent on Beanies or Charms, or a new pack. Refuse a do-not-list component. Do not emit Mix & match. No eBay client.
+Do: Add supabase/functions/_shared/brainBundleDraft.ts. One proposal per call: buy-2 percent on Beanies or Charms, or a new pack. Refuse a do-not-list component (fail closed unless ebay_do_not_list === false; on lookup error refuse — never treat loadEbayDoNotListProductIds empty-on-error as clear). Do not emit Mix & match. No eBay client.
 
 Exit when: `node scripts/brain/15-bundles-engine-p5-selftest.mjs` exits 0; phase 5 Done.
-Do not: call eBay; edit brain-safe-act.
+Do not: call eBay; edit brain-safe-act; treat empty do-not-list set on error as clearance.
 
 Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 5 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
@@ -95,12 +95,12 @@ Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not 
 ```text
 Do KK brain/bundles-engine phase 6. SOLO.
 
-Read: README + PHASES phase 6; supabase/functions/brain-safe-act/index.ts; brainBundleDraft.ts. Use brain_settings, brain_experiments, and brainLog.ts only if present.
+Read: README + PHASES phase 6; supabase/functions/brain-safe-act/index.ts; brainBundleDraft.ts; brainPulseUtils.ts; brainLogCore.ts. Require brain_settings, brain_experiments, and brainLog.ts — if missing, mark Blocked and do not create those files.
 
-Do: Modes bundle_preview (no eBay), bundle_confirm_discount, and bundle_undo_discount. Preview writes theme bundle_draft. Confirm re-checks do-not-list, settings fail-closed, cap, and one open experiment, then calls update_volume_discount or create_volume_discount and stores the previous percent on the act row. Undo writes that percent back and does not end a listing. Log lever bundle_discount. If settings or brainLog.ts is missing, mark Blocked and do not create those files. Do not call publish or withdraw.
+Do: Modes bundle_preview (no eBay), bundle_confirm_discount, and bundle_undo_discount. Preview writes theme bundle_draft with decision_id + idempotent dedupe_key. Add bundle_draft to PulseItem["theme"] in brainPulseUtils.ts and THEME_LEVERS.bundle_draft = "bundle" in brainLogCore.ts. Confirm re-checks do-not-list (fail closed), settings fail-closed, cap, and one open experiment, then calls update_volume_discount or create_volume_discount and stores the previous percent on the act row. Undo writes that percent back and does not end a listing. Log a discount lever token that canonicalLever maps to bundle; experiment days only from windowFor('bundle') — do not hardcode 14 or 21. Do not call publish or withdraw.
 
-Exit when: `node scripts/brain/15-bundles-engine-p6-selftest.mjs` exits 0; phase 6 Done or Blocked with the missing path.
-Do not: deploy; invoke the function.
+Exit when: `node scripts/brain/15-bundles-engine-p6-selftest.mjs` exits 0; every refusal has a reason; phase 6 Done or Blocked with the missing path.
+Do not: deploy; invoke the function; recreate settings/log modules.
 
 Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 6 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
@@ -131,12 +131,12 @@ Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not 
 ```text
 Do KK brain/bundles-engine phase 8. SOLO.
 
-Read: README + PHASES phase 8; js/shared/adminNav.js.
+Read: README + PHASES phase 8; js/shared/adminNav.js (wireBell); brain-safe-act request shapes.
 
-Do: Theme bundle_draft shows the profit math and a Confirm button. Discount rows get Undo (bundle undo mode only if phase 6 stored the previous percent; otherwise hide Undo). Create rows show "No automatic undo" and no End control. Do not change stock_sync confirm.
+Do: Add BELL_THEME_PAGES.bundle_draft (deep-link Justin can open). Theme bundle_draft shows the profit math and a Confirm button calling bundle modes. Discount rows get Undo (bundle_undo_discount only if phase 6 stored the previous percent; otherwise hide Undo). Create rows show "No automatic undo" and no End control. Do not change stock_sync or listing_draft confirm paths. Escape all text.
 
-Exit when: node syntax check passes; phase 8 Done.
-Do not: call eBay from the browser; edit pulse files.
+Exit when: node --check passes; phase 8 Done.
+Do not: call eBay from the browser; edit brain-safe-act, brain-ebay-pulse, or brainPulseSensors.ts.
 
 Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 8 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
@@ -149,7 +149,7 @@ Do KK brain/bundles-engine phase 9.
 
 Read: README + PHASES phase 9.
 
-Do: Write RUNBOOK.md. Math bar, groups left alone, undo only for discount percents, create has no auto-undo, never end a listing. Link it from the README.
+Do: Write RUNBOOK.md. Math bar, groups left alone, undo only for discount percents, create has no auto-undo, never end a listing, discount lever maps to canonicalLever bundle / windowFor('bundle'). Link it from the README.
 
 Exit when: RUNBOOK.md is linked; phase 9 Done.
 Do not: deploy.
@@ -158,49 +158,43 @@ Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispa
 Then stop.
 ```
 
-## Phase 10 — Apply and deploy (GATED: Auto, with Justin's go)
+## Phase 10 — Apply and deploy (GATED)
 
 ```text
-Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
+Do KK brain/bundles-engine phase 10. SOLO.
+**Auto-run-gated:** off — wait for Justin's go in this chat before any command. Standing go does not cover this phase.
 
-Auto runs this with Justin's go: re-check the function count, apply brain_bundle_candidates, deploy brain-safe-act only. Do not publish a listing or change a discount. Do not add a function.
+Read: PHASES phase 10; the phase 3 migration; supabase/config.toml.
 
-Local CLI, exact commands:
-- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
-- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
-- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
-- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
-- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
-- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
-- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+Do:
+1. Re-check `[functions.*]` count (must not add a function).
+2. `node scripts/supabase/brain-exec-sql.mjs --file supabase/migrations/20270202_brain_bundle_candidates.sql` (use the real phase-3 filename; never `supabase db push`).
+3. If a table was touched, `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` — require `RLS_AUDIT_PASSED`.
+4. `supabase functions deploy brain-safe-act --project-ref yxdzvzscufkvewecvagq --no-verify-jwt` (never `functions download` in repo root).
+5. Unauthenticated POST and forged unsigned `service_role` JWT against bundle_preview → 401; record in EVIDENCE.md.
+Do not: publish a listing; change a discount; deploy brain-ebay-pulse.
 
-On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 10 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Exit when: migration applied; function deployed; 401s recorded; phase 10 Done.
+On hard failure: `mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 10 -Status "Blocked (<reason>)"` without `-Chain`.
 
-Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
-
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 10 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%).
 Then stop.
 ```
 
-## Phase 11 — Live smoke, one act (GATED: Justin picks it)
+## Phase 11 — Live smoke, one act (GATED)
 
 ```text
-Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
+Do KK brain/bundles-engine phase 11. SOLO.
+**Auto-run-gated:** off — wait for Justin's explicit go (standing go does NOT cover a live marketplace write).
 
-Default smoke: Justin confirms one buy-2 percent change on one existing Beanies or Charms group. Auto reads it back with get_volume_discount, then undo restores the previous percent. A new listing runs only if Justin names that SKU, and the evidence must say there is no undo. One target. Do not end a listing. Write EVIDENCE.md.
+Read: README + PHASES phase 11; brain-safe-act bundle_preview / bundle_confirm_discount / bundle_undo_discount / bundle_confirm_create shapes.
 
-Local CLI, exact commands:
-- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
-- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
-- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
-- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
-- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
-- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
-- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
+Do: Default smoke — Justin confirms one buy-2 percent change on one existing Beanies or Charms group. Run bundle_preview → bundle_confirm_discount → get_volume_discount read-back → bundle_undo_discount → second read-back. A new listing runs only if Justin names that SKU; EVIDENCE.md must say there is no undo. Prefer payload.is_test true on synthetic rows; do not DELETE brain_decisions. One target. Do not end a listing. Write EVIDENCE.md with act id(s).
 
-On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 11 -Status "Blocked (<reason>)"` with no -Chain, then stop.
+Exit when: both directions verified on that one discount (or create evidence with no-undo note); phase 11 Done.
+On hard failure: Blocked without `-Chain`.
 
-Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
-
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%).
 Then stop.
 ```
 
@@ -211,14 +205,11 @@ Do KK brain/bundles-engine phase 12. SOLO.
 
 Read: README + PHASES + EVIDENCE.md + both plan indexes + docs/plans/roadmap.md.
 
-Do: Confirm phases 1-11 are Done. Set Status Done (date) on this README, docs/plans/README.md, docs/plans/brain/README.md, and the roadmap row.
+Do: Confirm phases 1-11 are Done. Set Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README; Done (date) on docs/plans/README.md, docs/plans/brain/README.md, and the roadmap row. Leave Auto-run-gated unchanged.
 
 Exit when: those four say Done (date); phase 12 Done.
-Do not: mark Done without evidence; start another plan.
-Stop.
+Do not: mark Done without the smoke; start another plan.
 
-Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
-
-Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/15-bundles-engine -Phase 12 -Status Done` from the repo root (no `-Chain`) and report its output.
 Then stop.
 ```

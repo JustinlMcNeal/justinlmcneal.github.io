@@ -47,6 +47,27 @@
 // reads the live item with get_item (abort unless it works) and refuses unless the live text still equals after_text,
 // then ONE update_item (that field + live qty). Logs a new act row with undo_of, marks the original undone, reverts the
 // open experiment and moves the decision acted -> reverted. Never ends a listing.
+// Plan 15 phase 6 (bundles engine): admin-only { mode: "bundle_preview", ad_rate?, prefer?, is_test? } is DB-only
+// (never calls eBay): it runs the phase 5 bundle draft and writes one proposed decision + one bundle_draft bell
+// (decision_id + idempotent dedupe_key); nothing clears = refusal with a reason and zero rows.
+// { mode: "bundle_confirm_discount", notification_id } re-reads do-not-list for every member (fail closed), the
+// settings gate (acts_enabled + ebay_bundle_discount flag + daily cap, fail closed) and one open experiment per
+// member SKU, reads the live percent with get_volume_discount, then ONE update_volume_discount
+// (create_volume_discount only when no promotion exists). The previous percent is stored on the act row
+// (brain_act_log.before_qty). Lever token bundle_discount (canonicalLever -> bundle); experiment days only from
+// windowFor('bundle'). { mode: "bundle_undo_discount", act_log_id } writes that before_qty back with
+// update_volume_discount and moves the decision acted -> reverted. Never ends or publishes a listing.
+// Rules live in _shared/brainBundleAct.ts.
+// Plan 15 phase 7: admin-only { mode: "bundle_confirm_create", notification_id } confirms a new_pack bundle_draft
+// bell. It re-runs every check (fail closed): pack shell <code>B exists with one variant and active virtual_bundle
+// rules = 2 x the single, not a locked pack, not already listed; do-not-list for the shell and every component
+// (clear only when ebay_do_not_list === false; lookup error refuses); settings gate (acts_enabled +
+// ebay_bundle_create flag + daily cap); one open experiment per SKU; an approvable decision. Qty comes ONLY from
+// get_channel_sync_available_qty for the pack variant (null or error refuses). Then create_item -> create_offer ->
+// publish through the guarded callManageListing (checkBundleCreateEbayAction allows only those three). Decision
+// lever new_bundle (no experiment). NO UNDO: no_undo: create is not reversed by ending the listing. The act row's
+// error field carries that note, there is no end / take-down path, and mode undo on an ebay_bundle_create row
+// refuses no_undo. Rules live in _shared/brainBundleCreate.ts.
 // Every refusal returns { ok:false, error, reason }. Lookup errors fail closed.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
@@ -96,6 +117,48 @@ import {
   readLiveListing,
 } from "../_shared/brainListingAct.ts";
 import {
+  BUNDLE_ACT_TYPE,
+  type BundleBellRow,
+  BUNDLE_LEVER_TOKEN,
+  BUNDLE_OPEN_EXPERIMENT_STATUSES,
+  bundleRefusal,
+  type BundleRefusalResult,
+  buildBundleActRow,
+  buildBundleExperimentPlan,
+  buildBundleUndoActRow,
+  buildDiscountWriteBody,
+  checkBundleEbayAction,
+  checkBundleRequest,
+  checkLivePercentMatches,
+  evaluateBundleConfirm,
+  evaluateBundleUndo,
+  memberIdsFromActRow,
+  planBundlePreview,
+  readDiscountPayload,
+  readLivePercent,
+} from "../_shared/brainBundleAct.ts";
+import {
+  BUNDLE_CREATE_ACT_TYPE,
+  BUNDLE_CREATE_LEVER,
+  BUNDLE_CREATE_MODE,
+  BUNDLE_CREATE_OPEN_EXPERIMENT_STATUSES,
+  BUNDLE_CREATE_QTY_RPC,
+  buildBundleCreateActRow,
+  buildCreateDecisionMetrics,
+  buildCreateItemBody,
+  buildCreateOfferBody,
+  buildPublishBody,
+  checkBundleCreateEbayAction,
+  checkBundleCreateRequest,
+  createRefusal,
+  evaluateBundleCreate,
+  NO_UNDO_NOTE,
+  readCreatePayload,
+  readStepResult,
+  refuseCreateUndo,
+  shellIdsFrom,
+} from "../_shared/brainBundleCreate.ts";
+import {
   loadEbayVariationChildCandidate,
   validateVariationChildCandidateForQty,
 } from "../_shared/ebayVariationChildCandidateLoaders.ts";
@@ -110,7 +173,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -1308,13 +1371,19 @@ function refuseListing(
   return refuse(r.code, r.reason, { ...base, ...(r.detail ? { detail: r.detail } : {}), ...extra }, status);
 }
 
-/** The ONLY route from brain-safe-act to ebay-manage-listing: get_item / update_item, guard-checked first. */
+/**
+ * The ONLY route from brain-safe-act to ebay-manage-listing, guard-checked first. Listing acts:
+ * get_item / update_item (checkEbayAction). Bundle discount modes pass checkBundleEbayAction
+ * (get / update / create_volume_discount only) through callBundleDiscount. bundle_confirm_create passes
+ * checkBundleCreateEbayAction (create_item / create_offer / publish only) through callBundleCreate.
+ */
 async function callManageListing(
   ctx: ListingCtx,
   body: Record<string, unknown>,
+  actionCheck?: (action: unknown) => { ok: true } | { ok: false; reason: string },
   // deno-lint-ignore no-explicit-any
 ): Promise<{ httpStatus: number; data: any; threw: string | null }> {
-  const allowed = checkEbayAction(body.action);
+  const allowed = actionCheck ? actionCheck(body.action) : checkEbayAction(body.action);
   if (!allowed.ok) return { httpStatus: 0, data: null, threw: allowed.reason };
   try {
     const resp = await fetch(`${ctx.supabaseUrl}/functions/v1/${LISTING_FN}`, {
@@ -1952,6 +2021,827 @@ async function handleListingUndo(
   });
 }
 
+// ---------------------------------------------------------------------------
+// Plan 15 phase 6: bundle_preview / bundle_confirm_discount / bundle_undo_discount
+// (rules in _shared/brainBundleAct.ts). Lever token bundle_discount -> canonicalLever "bundle";
+// experiment days only from windowFor("bundle") (inside buildBundleExperimentPlan).
+// ---------------------------------------------------------------------------
+
+/** The bundle route to ebay-manage-listing: same guarded caller, volume discount actions only. */
+async function callBundleDiscount(
+  ctx: ListingCtx,
+  body: Record<string, unknown>,
+  // deno-lint-ignore no-explicit-any
+): Promise<{ httpStatus: number; data: any; threw: string | null }> {
+  return await callManageListing(ctx, body, checkBundleEbayAction);
+}
+
+function refuseBundle(
+  r: BundleRefusalResult,
+  base: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+  status = 200,
+): Response {
+  return refuse(r.code, r.reason, { ...base, ...(r.detail ? { detail: r.detail } : {}), ...extra }, status);
+}
+
+/**
+ * Decision first (keyed by the bell dedupe_key), then the bundle_draft bell carrying decision_id.
+ * A repeat preview with the same key reuses both rows (no bell ever has a null decision_id).
+ */
+async function writeBundleBell(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  bell: BundleBellRow,
+  decision: DecisionInsert,
+): Promise<BellWrite> {
+  let decisionId: string;
+  try {
+    decisionId = (await insertDecision(service, decision)).id;
+  } catch (e) {
+    return {
+      ok: false,
+      code: "decision_log_failed",
+      reason: "Could not record the bundle draft in the decision log, so no bell was written.",
+      detail: errMsg(e),
+    };
+  }
+  const up = await service
+    .from("brain_notifications")
+    .upsert({ ...bell, decision_id: decisionId }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+    .select("id");
+  if (up.error) {
+    return { ok: false, code: "bell_write_failed", reason: "Could not write the bundle_draft bell.", detail: up.error.message };
+  }
+  const rows = Array.isArray(up.data) ? up.data : [];
+  if (rows.length > 0) return { ok: true, notificationId: rows[0].id, decisionId, bellCreated: true };
+  const { data: existing, error: exErr } = await service
+    .from("brain_notifications")
+    .select("id, decision_id")
+    .eq("dedupe_key", bell.dedupe_key)
+    .maybeSingle();
+  if (exErr || !existing) {
+    return {
+      ok: false,
+      code: "bell_write_failed",
+      reason: "Could not read back the bundle_draft bell.",
+      detail: exErr?.message ?? "bell missing after upsert",
+    };
+  }
+  if (!existing.decision_id) {
+    const { error: linkErr } = await service
+      .from("brain_notifications")
+      .update({ decision_id: decisionId })
+      .eq("id", existing.id)
+      .is("decision_id", null);
+    if (linkErr) {
+      return { ok: false, code: "bell_link_failed", reason: "Could not link the bundle bell to its decision.", detail: linkErr.message };
+    }
+    return { ok: true, notificationId: existing.id, decisionId, bellCreated: false };
+  }
+  return { ok: true, notificationId: existing.id, decisionId: existing.decision_id, bellCreated: false };
+}
+
+/**
+ * bundle_preview: DB-only. Never calls eBay. Reads brain_bundle_candidates(), products
+ * (ebay_do_not_list + weight_g, fail closed) and earlier applied bundle acts (current buy-2
+ * percent), runs the phase 5 draft, then writes one proposed decision + one bundle_draft bell
+ * (decision_id + idempotent dedupe_key). Nothing clears = refusal with a reason, zero rows.
+ */
+async function handleBundlePreview(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "bundle_preview" };
+  const bad = checkBundleRequest(body);
+  if (bad) return refuseBundle(bad, base, {}, 400);
+  const isTest = body.is_test === true;
+  const etDate = easternDateKey(new Date());
+
+  // Seatbelts first (acts_enabled + act-type flag + cap from brain_settings; unreadable = refuse).
+  const gate = await loadActGate(service, BUNDLE_ACT_TYPE);
+  if (!gate.ok) return refuse(gate.code, gate.reason, { ...base, is_test: isTest });
+
+  const { data: candidates, error: candErr } = await service.rpc("brain_bundle_candidates");
+  const ids = Array.isArray(candidates)
+    ? candidates.map((c: { product_id?: unknown }) => c?.product_id).filter((x: unknown): x is string => typeof x === "string")
+    : [];
+  // Do-not-list straight from products (never the empty-on-error helper). Error = draft refuses.
+  let products: unknown[] | null = [];
+  let productsError: unknown = null;
+  if (!candErr && ids.length) {
+    const r = await service.from("products").select("id, code, ebay_do_not_list, weight_g").in("id", ids);
+    products = Array.isArray(r.data) ? r.data : null;
+    productsError = r.error ?? null;
+  }
+  const { data: acts, error: actsErr } = await service
+    .from("brain_act_log")
+    .select("after_qty, after_text, created_at")
+    .eq("act_type", BUNDLE_ACT_TYPE)
+    .eq("status", "applied")
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  const plan = planBundlePreview({
+    requestBody: body,
+    gate: { ok: true },
+    candidates: candErr ? null : (candidates ?? []),
+    candidatesError: candErr ?? null,
+    // deno-lint-ignore no-explicit-any
+    products: products as any,
+    productsError,
+    acts: actsErr ? null : (acts ?? []),
+    actsError: actsErr ?? null,
+    etDate,
+    isTest,
+  });
+  if (!plan.ok) {
+    const refusals = (plan as { refusals?: unknown }).refusals;
+    return refuseBundle(plan, base, { rows_written: 0, ...(Array.isArray(refusals) ? { refusals } : {}), is_test: isTest });
+  }
+
+  const w = await writeBundleBell(service, plan.bell, plan.decision);
+  if (!w.ok) return refuse(w.code, w.reason, { ...base, detail: w.detail }, 500);
+  return json({
+    ok: true,
+    ...base,
+    kind: plan.kind,
+    sku: plan.sku,
+    lever: plan.bell.payload.lever,
+    proposal: plan.bell.payload,
+    notification_id: w.notificationId,
+    decision_id: w.decisionId,
+    dedupe_key: plan.dedupeKey,
+    bell_created: w.bellCreated,
+    refusals: plan.refusals,
+    cap: gate.cap,
+    is_test: isTest,
+  });
+}
+
+/**
+ * bundle_confirm_discount: every check re-runs and fails closed (evaluateBundleConfirm: do-not-list
+ * for every member, settings gate + cap, one open experiment per member SKU, decision), then
+ * get_volume_discount (abort unless it works and the live percent still equals the draft's
+ * previous percent), then ONE update_volume_discount (create_volume_discount only when no
+ * promotion exists). The previous percent is stored on the act row (before_qty).
+ */
+async function handleBundleConfirmDiscount(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "bundle_confirm_discount" };
+  const bad = checkBundleRequest(body);
+  if (bad) return refuseBundle(bad, base, {}, 400);
+  const notificationId = typeof body.notification_id === "string" ? body.notification_id.trim() : "";
+  if (!UUID_RE.test(notificationId)) return refuseBundle(bundleRefusal("invalid_notification_id"), base, {}, 400);
+  base.notification_id = notificationId;
+
+  const { data: bell, error: bellError } = await service
+    .from("brain_notifications")
+    .select("id, dedupe_key, theme, sku, dismissed_at, acted_at, decision_id, payload")
+    .eq("id", notificationId)
+    .maybeSingle();
+  const payload = bell?.payload && typeof bell.payload === "object" ? bell.payload : {};
+  const draft = readDiscountPayload(payload);
+
+  // Do-not-list for every member, straight from products (fail closed on error / missing / null).
+  let guard: { rows: unknown[] | null; error: unknown } | null = null;
+  if (draft.ok) {
+    const r = await service.from("products").select("id, code, ebay_do_not_list").in("id", draft.memberProductIds);
+    guard = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+  }
+
+  // Seatbelts from brain_settings (acts_enabled, act_type_enabled, daily_caps). Unreadable = refuse.
+  const gate = await loadActGate(service, BUNDLE_ACT_TYPE);
+
+  // One open experiment per SKU (plan 07), checked on every member SKU. Not read = refuse.
+  let openExperiments: { rows: Array<{ id?: string | null }> | null; error: unknown } | null = null;
+  if (draft.ok) {
+    const r = await service
+      .from("brain_experiments")
+      .select("id, status, sku")
+      .in("sku", draft.memberSkus)
+      .in("status", [...BUNDLE_OPEN_EXPERIMENT_STATUSES])
+      .eq("is_test", false)
+      .limit(1);
+    openExperiments = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+  }
+
+  let decision: { status?: unknown; error?: unknown } | null = null;
+  const bellDecisionId = typeof bell?.decision_id === "string" ? bell.decision_id : "";
+  if (UUID_RE.test(bellDecisionId)) {
+    const r = await service.from("brain_decisions").select("id, status").eq("id", bellDecisionId).maybeSingle();
+    decision = r.error ? { error: r.error } : r.data ? { status: r.data.status } : null;
+  }
+
+  const plan = evaluateBundleConfirm({
+    requestBody: body,
+    bell,
+    bellError,
+    // deno-lint-ignore no-explicit-any
+    guard: guard as any,
+    gate: gate.ok ? { ok: true } : { ok: false, code: gate.code, reason: gate.reason },
+    openExperiments,
+    decision,
+  });
+  if (!plan.ok) return refuseBundle(plan, base);
+  const cap = gate.ok ? gate.cap : null;
+  const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: BUNDLE_LEVER_TOKEN, promotion_id: plan.promotionId };
+
+  if (plan.needsApprove) {
+    try {
+      await transitionDecision(service, plan.decisionId, "approved", "bundle_confirm_discount: Justin confirmed in the bell");
+    } catch (e) {
+      return refuse("decision_unavailable", "The decision could not move to approved, so nothing was changed.", {
+        ...base,
+        ...ids,
+        detail: errMsg(e),
+      });
+    }
+  }
+
+  // Previous percent: read live with get_volume_discount when a promotion exists (abort unless it works).
+  let previousPercent = 0;
+  if (plan.promotionId) {
+    const got = await callBundleDiscount(ctx, { action: "get_volume_discount", promotionId: plan.promotionId });
+    const live = readLivePercent(got.threw ? { success: false, error: got.threw } : got.data);
+    if (!live.ok) return refuseBundle(live, base, { ...ids, cap });
+    if (Math.round(live.percent) === plan.proposedPercent) {
+      return refuseBundle(bundleRefusal("no_change"), base, { ...ids, live_percent: live.percent, cap });
+    }
+    if (Math.round(live.percent) !== plan.previousPercent) {
+      return refuseBundle(bundleRefusal("live_percent_changed"), base, { ...ids, live_percent: live.percent, cap });
+    }
+    previousPercent = Math.round(live.percent);
+  }
+
+  const built = buildDiscountWriteBody({
+    promotionId: plan.promotionId,
+    listingId: plan.listingId,
+    productCode: plan.sku,
+    percent: plan.proposedPercent,
+  });
+  if (!built.ok) return refuseBundle(built, base, { ...ids, cap });
+
+  // The one live write: update_volume_discount (or create_volume_discount when no promotion exists).
+  const put = await callBundleDiscount(ctx, built.body as unknown as Record<string, unknown>);
+  const wrote = !put.threw && put.httpStatus >= 200 && put.httpStatus < 300 && put.data?.success === true;
+  const promotionId = plan.promotionId ?? (typeof put.data?.promotionId === "string" ? put.data.promotionId : "");
+
+  if (!wrote || !promotionId) {
+    const error = ("discount_update_failed: " + (put.threw ?? `HTTP ${put.httpStatus} ${String(put.data?.error ?? "")}`.trim())).slice(0, 500);
+    const { error: logErr } = await service
+      .from("brain_act_log")
+      .insert(buildBundleActRow({
+        status: "failed",
+        plan,
+        promotionId: promotionId || "unknown",
+        previousPercent,
+        newPercent: plan.proposedPercent,
+        notificationId,
+        createdBy: userId,
+        error,
+      }));
+    if (logErr) console.error(LOG_PREFIX, "bundle_failed_row_insert_failed", logErr.message);
+    const killSwitchTripped = await tripAfterWriteFailures(service, "bundle_confirm_discount", isLoggedRealWriteFailure(!logErr, error));
+    let decisionTransitionError: string | null = null;
+    try {
+      await transitionDecision(service, plan.decisionId, "failed", error);
+    } catch (e) {
+      decisionTransitionError = errMsg(e);
+    }
+    return refuse("discount_update_failed", "eBay did not accept the buy-2 change; the old percent should still be live.", {
+      ...base,
+      ...ids,
+      detail: error,
+      act_logged: !logErr,
+      kill_switch_tripped: killSwitchTripped,
+      cap,
+      ...(decisionTransitionError ? { decision_transition_error: decisionTransitionError } : {}),
+    });
+  }
+
+  // Written. Bookkeeping is best-effort and reported (the change is already live).
+  const bookkeepingErrors: string[] = [];
+  const { data: applied, error: appliedErr } = await service
+    .from("brain_act_log")
+    .insert(buildBundleActRow({
+      status: "applied",
+      plan,
+      promotionId,
+      previousPercent,
+      newPercent: plan.proposedPercent,
+      notificationId,
+      createdBy: userId,
+    }))
+    .select("id")
+    .maybeSingle();
+  if (appliedErr) bookkeepingErrors.push(`act_log_insert_failed: ${appliedErr.message}`);
+  const actLogId: string | null = applied?.id ?? null;
+
+  const { error: bellActErr } = await service
+    .from("brain_notifications")
+    .update({ acted_at: new Date().toISOString() })
+    .eq("id", notificationId)
+    .is("acted_at", null);
+  if (bellActErr) bookkeepingErrors.push(`bell_acted_failed: ${bellActErr.message}`);
+
+  let decisionStatus = "approved";
+  try {
+    await transitionDecision(service, plan.decisionId, "acted", `bundle_confirm_discount: ${plan.groupKey ?? "buy-2"} ${previousPercent}% -> ${plan.proposedPercent}%`, {
+      metrics_after: {
+        lever: BUNDLE_LEVER_TOKEN,
+        promotion_id: promotionId,
+        previous_percent: previousPercent,
+        new_percent: plan.proposedPercent,
+        act_log_id: actLogId,
+        write: built.body.action,
+      },
+    });
+    decisionStatus = "acted";
+  } catch (e) {
+    bookkeepingErrors.push(`decision_transition_failed: ${errMsg(e)}`);
+  }
+
+  let experimentId: string | null = null;
+  let windowDays: number | null = null;
+  const ep = buildBundleExperimentPlan({
+    sku: plan.sku,
+    previousPercent,
+    newPercent: plan.proposedPercent,
+    promotionId,
+    groupKey: plan.groupKey,
+    decisionId: plan.decisionId,
+    isTest: plan.isTest,
+  });
+  if (!ep.ok) {
+    bookkeepingErrors.push(`experiment_plan_refused: ${ep.code}`);
+  } else {
+    windowDays = ep.windowDays;
+    try {
+      const pr = await proposeExperiment(service, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
+      if (pr.ok) {
+        experimentId = pr.experiment_id;
+        await activateExperiment(service, {
+          experiment_id: pr.experiment_id,
+          act_log_id: actLogId,
+          before_patch: { buy2_percent: previousPercent, promotion_id: promotionId },
+          after_patch: { buy2_percent: plan.proposedPercent, promotion_id: promotionId },
+          window_days: ep.windowDays,
+        });
+      } else {
+        bookkeepingErrors.push(`experiment_refused: ${pr.refused}${pr.detail ? ` (${pr.detail})` : ""}`);
+      }
+    } catch (e) {
+      bookkeepingErrors.push(`experiment_failed: ${errMsg(e)}`);
+    }
+  }
+
+  if (bookkeepingErrors.length) console.error(LOG_PREFIX, "bundle_confirm_bookkeeping", notificationId, bookkeepingErrors.join("; "));
+  console.log(LOG_PREFIX, "bundle_confirm_discount", plan.groupKey, previousPercent, "->", plan.proposedPercent);
+  return json({
+    ok: true,
+    ...base,
+    ...ids,
+    promotion_id: promotionId,
+    write: built.body.action,
+    previous_percent: previousPercent,
+    new_percent: plan.proposedPercent,
+    act_log_id: actLogId,
+    decision_status: decisionStatus,
+    experiment_id: experimentId,
+    window_days: windowDays,
+    is_test: plan.isTest,
+    cap: cap ? { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) } : null,
+    ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+
+/**
+ * bundle_undo_discount: put the stored previous percent (act row before_qty) back with ONE
+ * update_volume_discount. Every check re-runs and fails closed (evaluateBundleUndo): applied,
+ * not an undo, no earlier undo, do-not-list for every member, settings + cap. Then
+ * get_volume_discount (abort unless it works) and the live percent must still equal what Brain
+ * wrote. Logs a new act row with undo_of, marks the original undone, reverts the open experiment
+ * and moves the decision acted -> reverted. Never ends a listing.
+ */
+async function handleBundleUndoDiscount(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "bundle_undo_discount" };
+  const bad = checkBundleRequest(body);
+  if (bad) return refuseBundle(bad, base, {}, 400);
+  const actLogId = typeof body.act_log_id === "string" ? body.act_log_id.trim() : "";
+  if (!UUID_RE.test(actLogId)) return refuseBundle(bundleRefusal("invalid_act_log_id"), base, {}, 400);
+  base.act_log_id = actLogId;
+
+  const { data: actRow, error: actRowError } = await service
+    .from("brain_act_log")
+    .select("id, notification_id, act_type, status, lever, sku, product_id, before_qty, after_qty, before_text, after_text, undo_of, created_at, decision_id")
+    .eq("id", actLogId)
+    .maybeSingle();
+
+  // An applied undo already pointing at this act = refuse (racing double-click). Not read = refuse.
+  let priorUndos: { rows: Array<{ id?: string | null }> | null; error: unknown } | null = null;
+  let guard: { rows: unknown[] | null; error: unknown } | null = null;
+  if (actRow && !actRowError) {
+    const r = await service
+      .from("brain_act_log")
+      .select("id")
+      .eq("undo_of", actLogId)
+      .eq("status", "applied")
+      .limit(1);
+    priorUndos = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+    // Do-not-list for every member, straight from products (fail closed).
+    const memberIds = memberIdsFromActRow(actRow);
+    const g = await service.from("products").select("id, code, ebay_do_not_list").in("id", memberIds);
+    guard = { rows: Array.isArray(g.data) ? g.data : null, error: g.error ?? null };
+  }
+
+  // Seatbelts: an undo is one write in the bundle discount family. Unreadable = refuse.
+  const gate = await loadActGate(service, BUNDLE_ACT_TYPE);
+
+  const plan = evaluateBundleUndo({
+    requestBody: body,
+    actRow,
+    actRowError,
+    priorUndos,
+    // deno-lint-ignore no-explicit-any
+    guard: guard as any,
+    gate: gate.ok ? { ok: true } : { ok: false, code: gate.code, reason: gate.reason },
+  });
+  if (!plan.ok) return refuseBundle(plan, base);
+  const cap = gate.ok ? gate.cap : null;
+  const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: BUNDLE_LEVER_TOKEN, promotion_id: plan.promotionId };
+
+  // Live read first: abort unless it works, and the live percent must still be ours.
+  const got = await callBundleDiscount(ctx, { action: "get_volume_discount", promotionId: plan.promotionId });
+  const live = readLivePercent(got.threw ? { success: false, error: got.threw } : got.data);
+  if (!live.ok) return refuseBundle(live, base, { ...ids, cap });
+  const drift = checkLivePercentMatches(live.percent, plan.appliedPercent);
+  if (drift) return refuseBundle(drift, base, { ...ids, live_percent: live.percent, cap });
+
+  const built = buildDiscountWriteBody({ promotionId: plan.promotionId, percent: plan.restorePercent });
+  if (!built.ok) return refuseBundle(built, base, { ...ids, cap });
+
+  // The one live write: the stored previous percent back via update_volume_discount.
+  const put = await callBundleDiscount(ctx, built.body as unknown as Record<string, unknown>);
+  const wrote = !put.threw && put.httpStatus >= 200 && put.httpStatus < 300 && put.data?.success === true;
+
+  if (!wrote) {
+    const error = ("undo_failed: " + (put.threw ?? ("HTTP " + put.httpStatus + " " + String(put.data?.error ?? "")).trim())).slice(0, 500);
+    const { data: failedRow, error: logErr } = await service
+      .from("brain_act_log")
+      .insert(buildBundleUndoActRow({ status: "failed", plan, createdBy: userId, error }))
+      .select("id")
+      .maybeSingle();
+    if (logErr) console.error(LOG_PREFIX, "bundle_undo_failed_row_insert_failed", logErr.message);
+    const killSwitchTripped = await tripAfterWriteFailures(service, "bundle_undo_discount", isLoggedRealWriteFailure(!logErr, error));
+    return refuse("undo_failed", "eBay did not accept the undo; the Brain buy-2 percent should still be live.", {
+      ...base,
+      ...ids,
+      detail: error,
+      undo_log_id: failedRow?.id ?? null,
+      act_logged: !logErr,
+      kill_switch_tripped: killSwitchTripped,
+      cap,
+    });
+  }
+
+  // Restored. Bookkeeping is best-effort and reported (the old percent is already live).
+  const bookkeepingErrors: string[] = [];
+  const { data: undoRow, error: undoLogErr } = await service
+    .from("brain_act_log")
+    .insert(buildBundleUndoActRow({ status: "applied", plan, createdBy: userId }))
+    .select("id")
+    .maybeSingle();
+  if (undoLogErr) bookkeepingErrors.push("undo_log_insert_failed: " + undoLogErr.message);
+
+  const { data: marked, error: markErr } = await service
+    .from("brain_act_log")
+    .update({ status: "undone" })
+    .eq("id", plan.actLogId)
+    .eq("status", "applied")
+    .select("id");
+  if (markErr) bookkeepingErrors.push("undo_mark_failed: " + markErr.message);
+  const originalMarked = !markErr && Array.isArray(marked) && marked.length > 0;
+
+  // Experiment opened by bundle_confirm_discount: active -> reverted (plan 07: revert only when undo runs).
+  let experimentClosed = 0;
+  const { data: closedExp, error: expErr } = await service
+    .from("brain_experiments")
+    .update({ status: "reverted", outcome: "revert", closed_reason: "bundle_undo_discount", status_note: "bundle_undo_discount of act " + plan.actLogId })
+    .eq("act_log_id", plan.actLogId)
+    .eq("status", "active")
+    .select("id");
+  if (expErr) bookkeepingErrors.push("experiment_close_failed: " + expErr.message);
+  else experimentClosed = Array.isArray(closedExp) ? closedExp.length : 0;
+
+  // Decision: acted -> reverted (legal move only; anything else is left as is and reported).
+  let decisionStatus: string | null = null;
+  if (plan.decisionId && originalMarked) {
+    try {
+      const { data: dRow, error: dErr } = await service.from("brain_decisions").select("id, status").eq("id", plan.decisionId).maybeSingle();
+      if (dErr) throw new Error("decision_read_failed: " + dErr.message);
+      const current = String(dRow?.status || "");
+      if (current === "acted" && canMove(current, "reverted")) {
+        await transitionDecision(service, plan.decisionId, "reverted", "bundle_undo_discount: " + plan.appliedPercent + "% -> " + plan.restorePercent + "% (act " + plan.actLogId + ")");
+        decisionStatus = "reverted";
+      } else {
+        decisionStatus = current || null;
+      }
+    } catch (e) {
+      bookkeepingErrors.push("decision_transition_failed: " + errMsg(e));
+    }
+  }
+
+  if (bookkeepingErrors.length) console.error(LOG_PREFIX, "bundle_undo_bookkeeping", plan.actLogId, bookkeepingErrors.join("; "));
+  console.log(LOG_PREFIX, "bundle_undo_discount", plan.promotionId, plan.appliedPercent, "->", plan.restorePercent);
+  return json({
+    ok: true,
+    ...base,
+    ...ids,
+    live_percent_before_undo: live.percent,
+    restored_percent: plan.restorePercent,
+    undo_log_id: undoRow?.id ?? null,
+    original_marked_undone: originalMarked,
+    decision_status: decisionStatus,
+    experiments_reverted: experimentClosed,
+    cap: cap ? { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) } : null,
+    ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Plan 15 phase 7: bundle_confirm_create (rules in _shared/brainBundleCreate.ts).
+// NO UNDO: no_undo: create is not reversed by ending the listing. This plan has no end / take-down path
+// for a create; mode undo (and bundle_undo_discount) on an ebay_bundle_create row refuses no_undo, and
+// every create act row carries NO_UNDO_NOTE in its error field. Lever new_bundle (no experiment).
+// ---------------------------------------------------------------------------
+
+/** The create route to ebay-manage-listing: same guarded caller, create_item / create_offer / publish only. */
+async function callBundleCreate(
+  ctx: ListingCtx,
+  body: Record<string, unknown>,
+  // deno-lint-ignore no-explicit-any
+): Promise<{ httpStatus: number; data: any; threw: string | null }> {
+  return await callManageListing(ctx, body, checkBundleCreateEbayAction);
+}
+
+/**
+ * bundle_confirm_create: confirm a new_pack bundle_draft bell. Every check re-runs and fails closed
+ * (evaluateBundleCreate: pack shell + one variant + virtual_bundle rules = 2 x the single, do-not-list for
+ * the shell and every component, settings gate acts_enabled + ebay_bundle_create flag + daily cap, one open
+ * experiment per SKU, decision). Qty is get_channel_sync_available_qty for the pack variant ONLY (null or
+ * error refuses). Then, in order: create_item -> create_offer -> publish. A failed step stops the chain, is
+ * logged (failed act row + decision failed) and nothing is rolled back.
+ * no_undo: create is not reversed by ending the listing (the act row's error field says so).
+ */
+async function handleBundleConfirmCreate(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: BUNDLE_CREATE_MODE, undo: "none", note: NO_UNDO_NOTE };
+  const bad = checkBundleCreateRequest(body);
+  if (bad) return refuseBundle(bad, base, {}, 400);
+  const notificationId = typeof body.notification_id === "string" ? body.notification_id.trim() : "";
+  if (!UUID_RE.test(notificationId)) return refuseBundle(createRefusal("invalid_notification_id"), base, {}, 400);
+  base.notification_id = notificationId;
+
+  const { data: bell, error: bellError } = await service
+    .from("brain_notifications")
+    .select("id, dedupe_key, theme, sku, dismissed_at, acted_at, decision_id, payload")
+    .eq("id", notificationId)
+    .maybeSingle();
+  const payload = bell?.payload && typeof bell.payload === "object" ? bell.payload : {};
+  const draft = readCreatePayload(payload);
+
+  // Pack shell (<single code>B), its one variant, and its virtual_bundle components. DB reads only.
+  let shell: { row: Record<string, unknown> | null; error: unknown } | null = null;
+  let variants: { rows: Array<{ id?: unknown; is_active?: unknown }> | null; error: unknown } | null = null;
+  let gallery: { rows: unknown[] | null; error: unknown } | null = null;
+  let rules: { rows: unknown[] | null; error: unknown } | null = null;
+  let componentVariants: { rows: unknown[] | null; error: unknown } | null = null;
+  let guard: { rows: unknown[] | null; error: unknown } | null = null;
+  let qtyRead: { data: unknown; error: unknown } | null = null;
+  if (draft.ok) {
+    const s = await service.from("products").select("*").eq("code", draft.packCode).maybeSingle();
+    shell = { row: s.data ?? null, error: s.error ?? null };
+    const packProductId = typeof s.data?.id === "string" ? s.data.id : null;
+    if (packProductId) {
+      const v = await service.from("product_variants").select("id, product_id, is_active").eq("product_id", packProductId);
+      variants = { rows: Array.isArray(v.data) ? v.data : null, error: v.error ?? null };
+      const gi = await service.from("product_gallery_images").select("url, is_active").eq("product_id", packProductId);
+      gallery = { rows: Array.isArray(gi.data) ? gi.data : null, error: gi.error ?? null };
+    }
+    const { packVariantId } = shellIdsFrom({ shell, variants });
+    if (packVariantId) {
+      const r = await service
+        .from("inventory_bundle_rules")
+        .select("component_variant_id, component_qty, rule_type, is_active")
+        .eq("bundle_variant_id", packVariantId)
+        .eq("rule_type", "virtual_bundle")
+        .eq("is_active", true);
+      rules = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+      const compIds = (rules.rows ?? [])
+        .map((x) => (x as { component_variant_id?: unknown })?.component_variant_id)
+        .filter((x): x is string => typeof x === "string");
+      if (!rules.error && compIds.length) {
+        const cv = await service.from("product_variants").select("id, product_id").in("id", compIds);
+        componentVariants = { rows: Array.isArray(cv.data) ? cv.data : null, error: cv.error ?? null };
+      }
+      // Channel qty: get_channel_sync_available_qty ONLY (null or error refuses in evaluateBundleCreate).
+      const q = await service.rpc(BUNDLE_CREATE_QTY_RPC, { p_variant_id: packVariantId });
+      qtyRead = { data: q.data ?? null, error: q.error ?? null };
+    }
+    // Do-not-list for the shell and every component, straight from products (fail closed).
+    const compProductIds = (componentVariants?.rows ?? [])
+      .map((x) => (x as { product_id?: unknown })?.product_id)
+      .filter((x): x is string => typeof x === "string");
+    const dnlIds = [...new Set([...(packProductId ? [packProductId] : []), draft.singleProductId, ...compProductIds])];
+    const g = await service.from("products").select("id, code, ebay_do_not_list").in("id", dnlIds);
+    guard = { rows: Array.isArray(g.data) ? g.data : null, error: g.error ?? null };
+  }
+
+  // Seatbelts from brain_settings (acts_enabled, act_type_enabled.ebay_bundle_create, daily_caps). Unreadable = refuse.
+  const gate = await loadActGate(service, BUNDLE_CREATE_ACT_TYPE);
+
+  // One open experiment per SKU (plan 07): the single and the pack SKU. Not read = refuse.
+  let openExperiments: { rows: Array<{ id?: string | null }> | null; error: unknown } | null = null;
+  if (draft.ok) {
+    const r = await service
+      .from("brain_experiments")
+      .select("id, status, sku")
+      .in("sku", [draft.singleSku, draft.packCode])
+      .in("status", [...BUNDLE_CREATE_OPEN_EXPERIMENT_STATUSES])
+      .eq("is_test", false)
+      .limit(1);
+    openExperiments = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+  }
+
+  let decision: { status?: unknown; lever?: unknown; error?: unknown } | null = null;
+  const bellDecisionId = typeof bell?.decision_id === "string" ? bell.decision_id : "";
+  if (UUID_RE.test(bellDecisionId)) {
+    const r = await service.from("brain_decisions").select("id, status, lever").eq("id", bellDecisionId).maybeSingle();
+    decision = r.error ? { error: r.error } : r.data ? { status: r.data.status, lever: r.data.lever } : null;
+  }
+
+  const plan = evaluateBundleCreate({
+    requestBody: body,
+    bell,
+    bellError,
+    shell,
+    // deno-lint-ignore no-explicit-any
+    variants: variants as any,
+    // deno-lint-ignore no-explicit-any
+    gallery: gallery as any,
+    // deno-lint-ignore no-explicit-any
+    rules: rules as any,
+    // deno-lint-ignore no-explicit-any
+    componentVariants: componentVariants as any,
+    // deno-lint-ignore no-explicit-any
+    guard: guard as any,
+    gate: gate.ok ? { ok: true } : { ok: false, code: gate.code, reason: gate.reason },
+    openExperiments,
+    decision,
+    qty: qtyRead,
+  });
+  if (!plan.ok) return refuseBundle(plan, base);
+  const cap = gate.ok ? gate.cap : null;
+  const ids = { decision_id: plan.decisionId, sku: plan.packCode, single_sku: plan.singleSku, lever: BUNDLE_CREATE_LEVER, qty: plan.qty, price_cents: plan.priceCents };
+
+  // Decision lever new_bundle (an older bell's decision may still say bundle), then approve.
+  if (plan.needsLeverFix) {
+    const { error: leverErr } = await service.from("brain_decisions").update({ lever: BUNDLE_CREATE_LEVER }).eq("id", plan.decisionId);
+    if (leverErr) {
+      return refuse("decision_unavailable", "The decision lever could not be set to new_bundle, so nothing was created.", { ...base, ...ids, detail: leverErr.message });
+    }
+  }
+  if (plan.needsApprove) {
+    try {
+      await transitionDecision(service, plan.decisionId, "approved", "bundle_confirm_create: Justin confirmed in the bell");
+    } catch (e) {
+      return refuse("decision_unavailable", "The decision could not move to approved, so nothing was created.", { ...base, ...ids, detail: errMsg(e) });
+    }
+  }
+
+  // Live writes, in order: create_item -> create_offer -> publish. Stop at the first failure; no rollback.
+  const stepsDone: string[] = [];
+  let offerId: string | null = null;
+  let listingId: string | null = null;
+  let failure: string | null = null;
+  const itemCall = await callBundleCreate(ctx, buildCreateItemBody(plan));
+  const itemRes = readStepResult("create_item", itemCall);
+  if (!itemRes.ok) failure = itemRes.error;
+  else stepsDone.push("create_item");
+  if (!failure) {
+    const offerCall = await callBundleCreate(ctx, buildCreateOfferBody(plan));
+    const offerRes = readStepResult("create_offer", offerCall);
+    if (!offerRes.ok) failure = offerRes.error;
+    else {
+      stepsDone.push("create_offer");
+      offerId = offerRes.offerId;
+    }
+  }
+  if (!failure) {
+    const pub = buildPublishBody(plan, offerId);
+    if (!pub.ok) failure = "publish_failed: " + pub.code;
+    else {
+      const pubCall = await callBundleCreate(ctx, pub.body);
+      const pubRes = readStepResult("publish", pubCall);
+      if (!pubRes.ok) failure = pubRes.error;
+      else {
+        stepsDone.push("publish");
+        listingId = pubRes.listingId;
+      }
+    }
+  }
+
+  if (failure) {
+    // no_undo: create is not reversed by ending the listing. Log it, fail the decision, stop.
+    const actRow = buildBundleCreateActRow({ status: "failed", plan, notificationId, createdBy: userId, stepsDone, offerId, listingId, error: failure });
+    const { error: logErr } = await service.from("brain_act_log").insert(actRow);
+    if (logErr) console.error(LOG_PREFIX, "bundle_create_failed_row_insert_failed", logErr.message);
+    const killSwitchTripped = await tripAfterWriteFailures(service, BUNDLE_CREATE_MODE, isLoggedRealWriteFailure(!logErr, String(actRow.error)));
+    let decisionTransitionError: string | null = null;
+    try {
+      await transitionDecision(service, plan.decisionId, "failed", String(actRow.error));
+    } catch (e) {
+      decisionTransitionError = errMsg(e);
+    }
+    return refuse("bundle_create_failed", "eBay did not finish the new 2-pack listing. Nothing was rolled back; check the pack SKU on eBay by hand.", {
+      ...base,
+      ...ids,
+      detail: String(actRow.error),
+      steps_done: stepsDone,
+      offer_id: offerId,
+      act_logged: !logErr,
+      kill_switch_tripped: killSwitchTripped,
+      cap,
+      ...(decisionTransitionError ? { decision_transition_error: decisionTransitionError } : {}),
+    });
+  }
+
+  // Live. Bookkeeping is best-effort and reported (the listing is already up).
+  const bookkeepingErrors: string[] = [];
+  const { data: applied, error: appliedErr } = await service
+    .from("brain_act_log")
+    .insert(buildBundleCreateActRow({ status: "applied", plan, notificationId, createdBy: userId, stepsDone, offerId, listingId }))
+    .select("id")
+    .maybeSingle();
+  if (appliedErr) bookkeepingErrors.push(`act_log_insert_failed: ${appliedErr.message}`);
+  const actLogId: string | null = applied?.id ?? null;
+
+  const { error: bellActErr } = await service
+    .from("brain_notifications")
+    .update({ acted_at: new Date().toISOString() })
+    .eq("id", notificationId)
+    .is("acted_at", null);
+  if (bellActErr) bookkeepingErrors.push(`bell_acted_failed: ${bellActErr.message}`);
+
+  let decisionStatus = "approved";
+  try {
+    await transitionDecision(service, plan.decisionId, "acted", `bundle_confirm_create: ${plan.packCode} listed at ${plan.priceCents} cents x ${plan.qty} (${NO_UNDO_NOTE})`, {
+      metrics_after: buildCreateDecisionMetrics({ plan, actLogId, offerId, listingId }),
+    });
+    decisionStatus = "acted";
+  } catch (e) {
+    bookkeepingErrors.push(`decision_transition_failed: ${errMsg(e)}`);
+  }
+
+  if (bookkeepingErrors.length) console.error(LOG_PREFIX, "bundle_create_bookkeeping", notificationId, bookkeepingErrors.join("; "));
+  console.log(LOG_PREFIX, BUNDLE_CREATE_MODE, plan.packCode, plan.priceCents, plan.qty, listingId);
+  return json({
+    ok: true,
+    ...base,
+    ...ids,
+    steps_done: stepsDone,
+    offer_id: offerId,
+    listing_id: listingId,
+    act_log_id: actLogId,
+    decision_status: decisionStatus,
+    is_test: plan.isTest,
+    cap: cap ? { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) } : null,
+    ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+
 async function handle(req: Request): Promise<Response> {  if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: corsHeadersJson });
   }
@@ -2002,8 +2892,16 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "listing_confirm"
     : body?.mode === "listing_undo"
     ? "listing_undo"
+    : body?.mode === "bundle_preview"
+    ? "bundle_preview"
+    : body?.mode === "bundle_confirm_discount"
+    ? "bundle_confirm_discount"
+    : body?.mode === "bundle_undo_discount"
+    ? "bundle_undo_discount"
+    : body?.mode === "bundle_confirm_create"
+    ? "bundle_confirm_create"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo".', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create").', {}, 400);
   if (mode === "settings_update") {
     // Not gated by the kill switch: this is how acts_enabled gets turned back on.
     return await handleSettingsUpdate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
@@ -2023,6 +2921,20 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
       .select("act_type")
       .eq("id", actLogId)
       .maybeSingle();
+    // Plan 15 phase 7: an ebay_bundle_create act has no undo (no_undo: create is not reversed by ending the
+    // listing). Refuse before any other undo path; there is no end / take-down route.
+    if (!undoTypeErr && undoTypeRow?.act_type === BUNDLE_CREATE_ACT_TYPE) {
+      const r = refuseCreateUndo();
+      return refuse(r.code, r.reason, { mode: "undo", act_log_id: actLogId, act_type: BUNDLE_CREATE_ACT_TYPE, undo: "none", note: NO_UNDO_NOTE });
+    }
+    // An ebay_bundle_discount act goes to bundle_undo_discount (restores the stored previous percent).
+    if (!undoTypeErr && undoTypeRow?.act_type === BUNDLE_ACT_TYPE) {
+      return await handleBundleUndoDiscount(undoService, body, admin.userId, {
+        supabaseUrl,
+        supabaseAnonKey,
+        authHeader,
+      });
+    }
     if (!undoTypeErr && undoTypeRow?.act_type === LISTING_ACT_TYPE) {
       return await handleListingUndo(undoService, body, admin.userId, {
         supabaseUrl,
@@ -2055,6 +2967,31 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
   }
   if (mode === "listing_undo") {
     return await handleListingUndo(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
+  }
+  if (mode === "bundle_preview") {
+    // DB-only: no eBay context is passed, so this mode cannot reach ebay-manage-listing.
+    return await handleBundlePreview(createClient(supabaseUrl, supabaseServiceKey), body);
+  }
+  if (mode === "bundle_confirm_discount") {
+    return await handleBundleConfirmDiscount(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
+  }
+  if (mode === "bundle_undo_discount") {
+    return await handleBundleUndoDiscount(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
+  }
+  if (mode === "bundle_confirm_create") {
+    return await handleBundleConfirmCreate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
       supabaseUrl,
       supabaseAnonKey,
       authHeader,
