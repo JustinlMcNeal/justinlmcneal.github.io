@@ -6,7 +6,7 @@ import { renderEmpty, renderWaits } from "./empty.js";
 const LIMIT = 100;
 const STATUSES = ["applied", "undone", "failed"]; // previewed rows stay hidden
 const LISTING_ACT_TYPE = "ebay_listing_text";
-const COLS = "id, act_type, sku, product_id, variant_id, before_qty, after_qty, status, undo_of, error, created_at, created_by, decision_id, notification_id";
+const COLS = "id, act_type, sku, product_id, variant_id, before_qty, after_qty, status, undo_of, error, created_at, created_by, decision_id, notification_id, lever, before_text, after_text";
 
 function fmtTs(ts) {
   if (!ts) return "";
@@ -28,14 +28,26 @@ const STATUS_CLASS = {
   failed: "bg-red-100 text-red-800",
 };
 
+/** Listing text rows: "ebay_title: before → after", each text clipped to ~60 chars, escaped. */
+function clipActText(s, max = 60) {
+  const t = String(s ?? "");
+  return t.length > max ? t.slice(0, max - 1) + "\u2026" : t;
+}
+function listingTextLabel(r) {
+  const lever = r.lever || "text";
+  const before = r.before_text == null || r.before_text === "" ? "(none)" : clipActText(r.before_text);
+  const after = r.after_text == null || r.after_text === "" ? "(none)" : clipActText(r.after_text);
+  return escHtml(lever) + ": " + escHtml(before) + " \u2192 " + escHtml(after);
+}
+
 function rowHtml(r) {
   const label = r.undo_of ? "undo" : (r.status || "unknown");
   const qty = r.before_qty != null || r.after_qty != null
     ? escHtml(r.before_qty ?? "?") + " \u2192 " + escHtml(r.after_qty ?? "?")
     : "";
-  const meta = [r.sku, qty ? "qty " + qty : "", r.created_by ? "by " + escHtml(r.created_by) : ""]
+  const change = r.act_type === LISTING_ACT_TYPE ? listingTextLabel(r) : (qty ? "qty " + qty : "");
+  const meta = [r.sku ? escHtml(r.sku) : "", change, r.created_by ? "by " + escHtml(r.created_by) : ""]
     .filter(Boolean)
-    .map((s, i) => (i === 0 ? escHtml(s) : s))
     .join(" \u00b7 ");
   return (
     '<li class="brain-act rounded-xl border border-gray-200 bg-white p-3" data-act-id="' + escHtml(r.id) + '">' +

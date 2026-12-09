@@ -340,13 +340,25 @@ async function wireBell() {
     return { body, btn };
   };
 
+  /** Listing text rows: "ebay_title: before → after", each text clipped to ~60 chars (escaped by caller). */
+  const clipActText = (s, max = 60) => {
+    const t = String(s ?? '');
+    return t.length > max ? t.slice(0, max - 1) + '\u2026' : t;
+  };
+  const listingActLabel = (a) => {
+    const lever = a.lever || 'text';
+    const before = a.before_text == null || a.before_text === '' ? '(none)' : clipActText(a.before_text);
+    const after = a.after_text == null || a.after_text === '' ? '(none)' : clipActText(a.after_text);
+    return lever + ': ' + before + ' \u2192 ' + after;
+  };
+
   const renderRecent = () => {
     if (!recentOk) { recentBox.classList.add('hidden'); return; }
     recentBox.classList.remove('hidden');
     const items = recentActs.map((a) => {
       const canUndo = a.status === 'applied' && a.act_type !== 'undo' && !a.undo_of;
       const qty = a.act_type === LISTING_ACT_TYPE
-        ? 'eBay text change'
+        ? listingActLabel(a)
         : (a.before_qty ?? '?') + ' \u2192 ' + (a.after_qty ?? '?');
       return '<li class="py-1 flex items-start gap-2" data-act-id="' + escapeBellText(a.id) + '">'
         + '<div class="min-w-0 flex-1 text-[11px]">'
@@ -368,7 +380,7 @@ async function wireBell() {
       if (!sb) { recentOk = false; renderRecent(); return; }
       const { data, error } = await sb
         .from('brain_act_log')
-        .select('id, act_type, sku, before_qty, after_qty, status, undo_of, created_at')
+        .select('id, act_type, sku, before_qty, after_qty, status, undo_of, created_at, lever, before_text, after_text')
         .in('status', ['applied', 'undone', 'failed'])
         .order('created_at', { ascending: false })
         .limit(5);

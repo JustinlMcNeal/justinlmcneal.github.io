@@ -15,7 +15,7 @@ Owner go: Justin in Grok Bot chat, 2026-12-08 22:18 ET ("Go phase 11"). Covers p
 
 
 
-## Phase 12 — Live smoke on one listing (in progress, 2026-12-08)
+## Phase 12 — Live smoke on one listing (Done, 2026-12-08)
 
 Owner go: Justin in Grok Bot chat, 2026-12-08 22:21 ET ("Go phase 12"). Covers phase 12 only: one listing, title lever, preview then one confirm and one undo clicked by Justin on the bell.
 
@@ -25,8 +25,11 @@ Owner go: Justin in Grok Bot chat, 2026-12-08 22:21 ET ("Go phase 12"). Covers p
 - listing_preview (lever ebay_title, is_test true, DB-only, no eBay call) -> 200 ok. Template after_text: "Cherry Bag Charm Red". Live before-text is read by get_item inside listing_confirm.
   - notification_id `e101d478-0b69-4784-b97c-aeafeb27a663`, decision_id `860b27e5-a5ed-48fd-8c46-d06a5177282e`, previewed act_log_id `45cd7b30-d7c7-4a33-b2f3-f7bd86b7adcf`, cap used 0/1.
 - WAITING ON OWNER: Justin clicks **Confirm change** on the listing_draft bell, checks the eBay title, then clicks **Undo**.
-- Confirm act id: _pending_
-- Undo act id: _pending_
+- Confirm act id: `a9f5708f-5f8a-4df6-803e-c3af4ab68b02` (applied 23:01 ET; before "Cherry Bag Charm Keychain - Red Glitter Resin Cherries & Pearl Heart" -> after "Cherry Bag Charm Red")
+- Undo act id: `77319313-96ab-4197-9a86-c2df40095f11` (undo_of a9f5708f, applied 23:31 ET; before "Cherry Bag Charm Red" -> after "Cherry Bag Charm Keychain - Red Glitter Resin Cherries & Pearl Heart")
+- Failed confirm attempt: `557beed7-3f33-4b92-820b-792fe46c534d` (22:45 ET, eBay 25718 empty description) -> fixed in **de645bd**.
+- Undo routing fix (Brain Acts tab sent generic undo): **23abbbd**.
+- Cap: `daily_caps.ebay_listing_text` 1 -> 2 (Justin approved 23:13 ET; undo counts toward the cap). Left at 2.
 
 ### Fresh preview after old-bell Act click (2026-12-08 22:43 ET)
 
@@ -61,3 +64,11 @@ Owner go: Justin in Grok Bot chat, 2026-12-08 22:21 ET ("Go phase 12"). Covers p
 - Fix 2 (frontend): acts.js sends `listing_undo` for ebay_listing_text rows and asks "puts the old eBay text back" instead of "previous quantity".
 - Deployed brain-safe-act; deployed source = local, includes the hand-off. p4-p8 selftests pass.
 - Cap check: today only one counted listing row (a9f5708f applied); previewed/failed rows don't count; cap 2 -> 1 slot left for the undo.
+
+### Undo succeeded — both directions verified (2026-12-08 23:33 ET)
+
+- Justin pressed Undo on a9f5708f (Brain Acts tab). Undo row `77319313-96ab-4197-9a86-c2df40095f11`: status applied, undo_of a9f5708f, lever ebay_title, before_text "Cherry Bag Charm Red", after_text "Cherry Bag Charm Keychain - Red Glitter Resin Cherries & Pearl Heart".
+- Original act a9f5708f status = **undone**. Experiment af34ea07 = **reverted** (outcome revert, closed_reason listing_undo). Decision d5c1965e = **reverted**.
+- Live eBay title (read-only get_item): **"Cherry Bag Charm Keychain - Red Glitter Resin Cherries & Pearl Heart"** = original. Both directions verified on KK-0013.
+- Leftover, no action: superseded decision 860b27e5 still "approved"; experiment decision 5224b671 still "proposed" (listing_undo closes the experiment row, not its decision row).
+- Justin: "Worked but says ? To ?". The Acts list / undo message rendered qty (? → ?) for listing rows. Fix: Brain Acts tab (acts.js) and bell Recent acts (adminNav.js) show "ebay_title: before → after" for ebay_listing_text rows, each text clipped to ~60 chars and escaped; qty rows unchanged.
