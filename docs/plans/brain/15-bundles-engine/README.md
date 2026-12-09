@@ -4,9 +4,9 @@
 
 **Done when:** One confirmed bundle act is live on one listing or one existing buy-2 group, logged as `new_bundle` or a discount experiment, with undo where the act has one. Do-not-list was respected. No listing was ended. Every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-09)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 10, 11
 

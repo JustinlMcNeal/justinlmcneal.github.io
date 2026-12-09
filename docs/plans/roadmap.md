@@ -20,7 +20,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 13 | brain | [`12-support-drafts`](brain/12-support-drafts/) | Done (2026-12-08) | Buyer-message drafts + approval queue |
 | 14 | brain | [`13-restock-parcel`](brain/13-restock-parcel/) | Done (2026-12-08) | Days-of-cover restock + parcel generator |
 | 15 | brain | [`14-listing-acts`](brain/14-listing-acts/) | Done (2026-12-08) | Approved title / description / image changes |
-| 16 | brain | [`15-bundles-engine`](brain/15-bundles-engine/) | Active | Bundle detection + approved push |
+| 16 | brain | [`15-bundles-engine`](brain/15-bundles-engine/) | Done (2026-12-09) | Bundle detection + approved push |
 | 17 | brain | [`16-pricing-ads-acts`](brain/16-pricing-ads-acts/) | Not started | Ads, Best Offer, price inside floors |
 | 18 | brain | [`17-site-pod`](brain/17-site-pod/) | Not started | KK site sensors, fire sale, backorder, CTA rotation |
 | 19 | brain | [`18-advisor`](brain/18-advisor/) | Not started | Weekly Advisor |
