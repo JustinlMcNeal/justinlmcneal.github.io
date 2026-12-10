@@ -10,6 +10,7 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   actTypesForFamily,
+  applyAwayModeRead,
   buildKillSwitchBell,
   countConsecutiveWriteFailures,
   easternDateKey,
@@ -19,7 +20,14 @@ import {
 import { insertDecision, transitionDecision } from "./brainLog.ts";
 
 export {
+  applyAwayModeRead,
+  AWAY_CODES,
   checkActGate,
+  checkAwayGate,
+  isAdsAct,
+  isAwayMode,
+  isMoneyAct,
+  isPriceAct,
   countConsecutiveWriteFailures,
   easternDayStartIso,
   hasGlobalCap,
@@ -29,7 +37,7 @@ export {
   parseGovernorSettings,
   validateAndMergeSettingsPatch,
 } from "./brainGovernorCore.ts";
-export type { GateResult, GovernorSettings, GovernorState, PatchResult } from "./brainGovernorCore.ts";
+export type { AwayCode, AwayGateResult, GateResult, GovernorSettings, GovernorState, PatchResult } from "./brainGovernorCore.ts";
 
 const SETTINGS_COLUMNS =
   "id, acts_enabled, act_type_enabled, daily_caps, fail_streak_limit, streak_reset_at, usage_week_pct, usage_entered_at, updated_at, updated_by";
@@ -47,10 +55,32 @@ function errText(e: unknown): string {
 export async function loadGovernorState(sb: SupabaseClient, now: Date = new Date()): Promise<GovernorState> {
   try {
     const { data, error } = await sb.from("brain_settings").select(SETTINGS_COLUMNS).eq("id", 1).maybeSingle();
-    return parseGovernorSettings(data ?? null, error ?? null, now);
+    const state = parseGovernorSettings(data ?? null, error ?? null, now);
+    if (!state.settingsReadable) return state;
+    return await withAwayMode(sb, state);
   } catch (e) {
     return parseGovernorSettings(null, e, now);
   }
+}
+
+/**
+ * Plan 38 phase 11: read brain_settings.away_mode on its own so a missing
+ * column (20270225b not applied) never makes the main row unreadable. Any
+ * error -> away_mode true, awayModeKnown false (fail closed for money acts).
+ */
+async function withAwayMode(sb: SupabaseClient, state: GovernorState): Promise<GovernorState> {
+  try {
+    const { data, error } = await sb.from("brain_settings").select("away_mode").eq("id", 1).maybeSingle();
+    return applyAwayModeRead(state, data ?? null, error ?? null);
+  } catch (e) {
+    return applyAwayModeRead(state, null, e);
+  }
+}
+
+/** away_mode from brain_settings id = 1 (fail closed: true unless read as false). */
+export async function loadAwayMode(sb: SupabaseClient, now: Date = new Date()): Promise<{ away_mode: boolean; known: boolean }> {
+  const state = await loadGovernorState(sb, now);
+  return { away_mode: state.away_mode, known: state.awayModeKnown };
 }
 
 export type ActWriteCounts =

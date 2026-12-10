@@ -41,6 +41,25 @@ export const GATE_CODES = [
 ] as const;
 export type GateCode = (typeof GATE_CODES)[number];
 
+/**
+ * Away mode (brain/38-crew-bots-and-mobile phase 11). Refusal codes for money
+ * acts (price, ads) while brain_settings.away_mode is on or cannot be read.
+ * Light acts (ebay_qty_lower / ebay_qty_undo, listing, bundle, settings_update)
+ * are not touched by this gate; ebay_qty_lower still needs its own flag via
+ * checkActGate.
+ */
+export const AWAY_CODES = [
+  "away_mode_price_refused",
+  "away_mode_ads_refused",
+  "away_mode_unreadable",
+] as const;
+export type AwayCode = (typeof AWAY_CODES)[number];
+
+/** Levers that count as ads acts (refused while away). */
+export const AWAY_ADS_LEVERS: readonly string[] = Object.freeze(["ebay_ads", "amazon_ads", "ads"]);
+/** Act modes / act types that count as price acts (refused while away). */
+export const AWAY_PRICE_ACTS: readonly string[] = Object.freeze(["price_preview", "price_confirm", "price_undo", "price_auto", "ebay_price_act"]);
+
 const FLAG_KEY_RE = /^[a-z0-9_]{1,64}$/;
 
 // ---------------------------------------------------------------
@@ -59,6 +78,8 @@ export type GovernorSettings = {
   updated_by: string | null;
   /** Plan 11 (20261223): gates Pulse mode "send" email only. Absent until that column is read. */
   email_fallback?: boolean;
+  /** Plan 38 (20270225b): away mode. Absent when the column is missing or unread. */
+  away_mode?: boolean;
 };
 
 export type UsageVerdict = {
@@ -75,6 +96,13 @@ export type GovernorState = UsageVerdict & {
   settings: GovernorSettings | null;
   /** Why settings are unreadable (null when readable). */
   error: string | null;
+  /**
+   * Plan 38 phase 11: away mode, fail closed. true unless brain_settings.away_mode
+   * was read as exactly false (missing row, missing column, or read error -> true).
+   */
+  away_mode: boolean;
+  /** true only when away_mode was read as a real boolean from the row. */
+  awayModeKnown: boolean;
 };
 
 export type ActCounts = { used: number; globalUsed?: number | null };
@@ -197,6 +225,8 @@ function unreadable(error: string): GovernorState {
     usageWeekPct: null,
     settings: null,
     error,
+    away_mode: true,
+    awayModeKnown: false,
   };
 }
 
@@ -245,12 +275,17 @@ export function parseGovernorSettings(row: unknown, readError: unknown = null, n
   };
   // Plan 11: optional column; never makes the row unreadable (older selects omit it).
   if (typeof r.email_fallback === "boolean") settings.email_fallback = r.email_fallback;
+  // Plan 38: optional column; never makes the row unreadable. Not a boolean -> away (fail closed).
+  const awayKnown = typeof r.away_mode === "boolean";
+  if (awayKnown) settings.away_mode = r.away_mode as boolean;
   return {
     settingsReadable: true,
     actsAllowed: settings.acts_enabled === true,
     ...isHeavyAllowed(settings, now),
     settings,
     error: null,
+    away_mode: awayKnown ? (r.away_mode as boolean) : true,
+    awayModeKnown: awayKnown,
   };
 }
 
@@ -265,6 +300,83 @@ export function isFlagEnabled(state: GovernorState | null | undefined, key: stri
 /** True when daily_caps has a _global key (callers must then count all acts). */
 export function hasGlobalCap(state: GovernorState | null | undefined): boolean {
   return !!state?.settings && Object.prototype.hasOwnProperty.call(state.settings.daily_caps, GLOBAL_CAP_KEY);
+}
+
+// ---------------------------------------------------------------
+// Away mode (plan 38 phase 11)
+// ---------------------------------------------------------------
+
+/**
+ * Merge a separate brain_settings.away_mode read into a governor state. The
+ * column is read on its own so a missing column (migration 20270225b not yet
+ * applied) never makes the whole row unreadable. Error, missing row, or a
+ * non-boolean value -> away_mode true, awayModeKnown false (fail closed).
+ */
+export function applyAwayModeRead(state: GovernorState, row: unknown, readError: unknown = null): GovernorState {
+  if (!state || !state.settingsReadable || !state.settings) return state;
+  const value = !readError && isPlainObject(row) ? row.away_mode : undefined;
+  const known = typeof value === "boolean";
+  const settings: GovernorSettings = { ...state.settings };
+  if (known) settings.away_mode = value as boolean;
+  else delete settings.away_mode;
+  return { ...state, settings, away_mode: known ? (value as boolean) : true, awayModeKnown: known };
+}
+
+/** Away mode as the gate sees it: true unless the row said exactly false. */
+export function isAwayMode(state: GovernorState | null | undefined): boolean {
+  if (!state || !state.settingsReadable || !state.settings) return true;
+  return !(state.awayModeKnown === true && state.away_mode === false);
+}
+
+/** Ads act: an ads lever (ebay_ads ...) or an act / mode name that starts with ads_ or contains _ads. */
+export function isAdsAct(mode: string | null | undefined, lever: string | null | undefined = null): boolean {
+  const m = typeof mode === "string" ? mode.trim() : "";
+  const l = typeof lever === "string" ? lever.trim() : "";
+  if (l && AWAY_ADS_LEVERS.includes(l)) return true;
+  return m.startsWith("ads_") || m.includes("_ads");
+}
+
+/** Price act: price_* modes and the ebay_price_act act type. */
+export function isPriceAct(mode: string | null | undefined): boolean {
+  const m = typeof mode === "string" ? mode.trim() : "";
+  return AWAY_PRICE_ACTS.includes(m) || m.startsWith("price_");
+}
+
+export function isMoneyAct(mode: string | null | undefined, lever: string | null | undefined = null): boolean {
+  return isPriceAct(mode) || isAdsAct(mode, lever);
+}
+
+export type AwayGateResult =
+  | { ok: true; money: boolean; away: boolean }
+  | { ok: false; code: AwayCode | "settings_unavailable"; message: string; money: true; away: boolean };
+
+/**
+ * Away gate for one act. Non-money acts always pass here (their own gates,
+ * e.g. checkActGate for ebay_qty_lower, still apply). Money acts: unreadable
+ * settings -> settings_unavailable; away_mode not readable as a boolean ->
+ * away_mode_unreadable; away_mode true -> away_mode_ads_refused (ads lever or
+ * ads act) or away_mode_price_refused. Order: settings, column, away.
+ */
+export function checkAwayGate(
+  state: GovernorState | null | undefined,
+  mode: string | null | undefined,
+  lever: string | null | undefined = null,
+): AwayGateResult {
+  const away = isAwayMode(state);
+  if (!isMoneyAct(mode, lever)) return { ok: true, money: false, away };
+  if (!state || !state.settingsReadable || !state.settings) {
+    return { ok: false, code: "settings_unavailable", message: "Brain settings are unreadable, so price and ads acts are refused" + (state?.error ? " (" + state.error + ")" : "") + ".", money: true, away };
+  }
+  if (state.awayModeKnown !== true) {
+    return { ok: false, code: "away_mode_unreadable", message: "Away mode could not be read (brain_settings.away_mode missing or unreadable), so price and ads acts are refused.", money: true, away };
+  }
+  if (state.away_mode !== false) {
+    if (isAdsAct(mode, lever)) {
+      return { ok: false, code: "away_mode_ads_refused", message: "Away mode is on, so ads acts wait until you turn it off.", money: true, away };
+    }
+    return { ok: false, code: "away_mode_price_refused", message: "Away mode is on, so price acts wait until you turn it off.", money: true, away };
+  }
+  return { ok: true, money: true, away: false };
 }
 
 // ---------------------------------------------------------------
@@ -383,6 +495,8 @@ export type SettingsUpdate = {
   usage_week_pct?: number | null;
   /** Plan 11: Pulse email fallback switch (brain_settings.email_fallback). */
   email_fallback?: boolean;
+  /** Plan 38: away mode switch (brain_settings.away_mode). */
+  away_mode?: boolean;
 };
 
 export type PatchResult =
@@ -400,7 +514,7 @@ export type PatchResult =
   }
   | { ok: false; code: "invalid_settings_payload" | "settings_unavailable"; errors: string[] };
 
-const PATCH_KEYS = ["acts_enabled", "act_type_enabled", "daily_caps", "fail_streak_limit", "usage_week_pct", "email_fallback"];
+const PATCH_KEYS = ["acts_enabled", "act_type_enabled", "daily_caps", "fail_streak_limit", "usage_week_pct", "email_fallback", "away_mode"];
 const PASSTHROUGH_KEYS = ["mode", "note", "is_test"];
 
 /**
@@ -477,6 +591,10 @@ export function validateAndMergeSettingsPatch(current: GovernorSettings | null |
   if ("email_fallback" in patch) {
     if (typeof patch.email_fallback !== "boolean") errors.push("email_fallback must be a boolean");
     else { update.email_fallback = patch.email_fallback; next.email_fallback = patch.email_fallback; }
+  }
+  if ("away_mode" in patch) {
+    if (typeof patch.away_mode !== "boolean") errors.push("away_mode must be a boolean");
+    else { update.away_mode = patch.away_mode; next.away_mode = patch.away_mode; }
   }
   let note: string | null = null;
   if ("note" in patch && patch.note !== null && patch.note !== undefined) {

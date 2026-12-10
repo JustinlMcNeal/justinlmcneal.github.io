@@ -12,6 +12,13 @@ const PULSE_FN = "brain-ebay-pulse";
 const MAX_TURNS = 20;
 const MAX_LEN = 2000;
 
+/** Quick-reply chips (brain/38-crew-bots-and-mobile phase 10): one tap sends the text as a chat message. */
+const QUICK_REPLIES = [
+  { label: "Afford?", text: "afford" },
+  { label: "What needs me", text: "what needs me" },
+  { label: "Away", text: "away" },
+];
+
 const CHAT_ERRORS = {
   usage_heavy_paused: "Chat is paused to save usage (weekly usage unknown or at/over 70%). Update usage in the Usage tab to resume.",
   chat_requires_admin_jwt: "Sign in as an admin to use chat.",
@@ -73,7 +80,10 @@ export async function mount(panel) {
     '<input data-chat-input type="text" maxlength="' + MAX_LEN + '" autocomplete="off" placeholder="Ask the Brain…" ' +
     'class="min-h-[44px] flex-1 rounded-lg border border-gray-300 px-3 text-sm" aria-label="Chat message">' +
     '<button data-chat-send type="submit" class="min-h-[44px] rounded-lg bg-black px-4 text-sm font-semibold text-white disabled:opacity-50">Send</button>' +
-    "</form></div>";
+    "</form>" +
+    '<div data-chat-chips class="flex flex-wrap gap-2" aria-label="Quick replies">' +
+    QUICK_REPLIES.map((q) => '<button type="button" data-chat-chip="' + escHtml(q.text) + '" class="min-h-[44px] touch-manipulation rounded-full border border-gray-300 px-4 text-sm font-semibold text-gray-900 active:bg-gray-100">' + escHtml(q.label) + "</button>").join("") +
+    "</div></div>";
 
   const log = panel.querySelector("[data-chat-log]");
   const form = panel.querySelector("[data-chat-form]");
@@ -101,5 +111,13 @@ export async function mount(panel) {
     turns.pop();
     push({ who: "brain", text: res.text, ok: res.ok });
     busy = false; btn.disabled = false; input.focus();
+  });
+
+  panel.querySelector("[data-chat-chips]")?.addEventListener("click", (ev) => {
+    const chip = ev.target.closest("[data-chat-chip]");
+    if (!chip || busy) return;
+    input.value = chip.getAttribute("data-chat-chip") || "";
+    if (typeof form.requestSubmit === "function") form.requestSubmit();
+    else form.dispatchEvent(new Event("submit", { cancelable: true }));
   });
 }

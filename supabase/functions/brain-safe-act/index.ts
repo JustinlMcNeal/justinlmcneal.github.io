@@ -88,6 +88,11 @@
 // before/after_price_cents + before/after_ad_pct, moves the decision approved -> acted and opens one experiment
 // whose days come only from windowFor(canonicalLever(lever)). Never ends or deletes a listing.
 // Rules live in _shared/brainPriceAct.ts.
+// Plan 38 phase 11 (away enforcement): price_preview / price_confirm / price_auto / price_undo (and an undo routed
+// to price_undo) first run checkAwayGate from _shared/brainGovernor.ts. Away on -> away_mode_price_refused or
+// away_mode_ads_refused (lever ebay_ads); away_mode unreadable -> away_mode_unreadable; settings unreadable ->
+// settings_unavailable. ebay_qty_lower is not touched by the away gate and still needs its own flag. The toggle is
+// settings_update { away_mode: true|false } (decision before write, refuse if the log write fails).
 // Every refusal returns { ok:false, error, reason }. Lookup errors fail closed.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
@@ -104,6 +109,7 @@ import {
 import { ensureDecisionForNotification, insertDecision, recordSnapshot, transitionDecision } from "../_shared/brainLog.ts";
 import {
   checkActGate,
+  checkAwayGate,
   countActWritesToday,
   easternDayStartIso,
   hasGlobalCap,
@@ -447,6 +453,24 @@ async function tripAfterWriteFailures(
   }
 }
 
+/**
+ * Plan 38 phase 11: away gate for price and ads acts. Reads brain_settings (fail closed) and returns a
+ * refusal Response, or null when the act may continue to its own checks. Never calls a marketplace.
+ */
+async function awayGate(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  mode: string,
+  lever: unknown,
+): Promise<Response | null> {
+  const state = await loadGovernorState(service);
+  const leverStr = typeof lever === "string" ? lever.trim() : null;
+  const gate = checkAwayGate(state, mode, leverStr);
+  if (gate.ok) return null;
+  console.log(LOG_PREFIX, "away_gate_refused", gate.code, mode, leverStr ?? "");
+  return refuse(gate.code, gate.message, { mode, away_mode: state.away_mode, ...(leverStr ? { lever: leverStr } : {}) });
+}
+
 function settingsSnapshot(row: Record<string, unknown> | null | undefined): Record<string, unknown> {
   const r = row ?? {};
   return {
@@ -458,6 +482,7 @@ function settingsSnapshot(row: Record<string, unknown> | null | undefined): Reco
     usage_week_pct: r.usage_week_pct ?? null,
     usage_entered_at: r.usage_entered_at ?? null,
     ...("email_fallback" in r ? { email_fallback: r.email_fallback ?? null } : {}),
+    ...("away_mode" in r ? { away_mode: r.away_mode ?? null } : {}),
   };
 }
 
@@ -508,7 +533,14 @@ async function handleSettingsUpdate(
       metricsBefore.email_fallback = null;
     }
   }
-  const selectColumns = touchesEmailFallback ? SETTINGS_COLUMNS + ", email_fallback" : SETTINGS_COLUMNS;
+  // Plan 38 phase 11: away_mode toggle. Before-value comes from the governor read (null when unknown).
+  const touchesAwayMode = "away_mode" in patch.update;
+  if (touchesAwayMode) {
+    metricsBefore.away_mode = state.awayModeKnown ? state.away_mode : null;
+    rationaleBits.push("away_mode -> " + String(patch.update.away_mode));
+  }
+  const selectColumns = (touchesEmailFallback ? SETTINGS_COLUMNS + ", email_fallback" : SETTINGS_COLUMNS) +
+    (touchesAwayMode ? ", away_mode" : "");
 
   let decisionId: string;
   try {
@@ -3767,6 +3799,8 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     }
     // Plan 16 phase 7: an ebay_price_act goes to price_undo (restores the logged before price / ad / Best Offer).
     if (!undoTypeErr && undoTypeRow?.act_type === PRICE_ACT_TYPE) {
+      const awayUndoRefusal = await awayGate(undoService, "price_undo", body?.lever);
+      if (awayUndoRefusal) return awayUndoRefusal;
       return await handlePriceUndo(undoService, body, admin.userId, {
         supabaseUrl,
         supabaseAnonKey,
@@ -3834,6 +3868,11 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
       supabaseAnonKey,
       authHeader,
     });
+  }
+  if (mode === "price_preview" || mode === "price_confirm" || mode === "price_auto" || mode === "price_undo") {
+    // Plan 38 phase 11: away mode refuses price and ads acts before any other price check (fail closed).
+    const awayRefusal = await awayGate(createClient(supabaseUrl, supabaseServiceKey), mode, body?.lever);
+    if (awayRefusal) return awayRefusal;
   }
   if (mode === "price_preview") {
     // DB-only: no eBay context is passed, so this mode cannot reach ebay-manage-listing or ebay-manage-ads.
