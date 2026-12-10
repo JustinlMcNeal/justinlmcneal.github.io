@@ -151,7 +151,21 @@ Justin ran the drill himself in the admin UI, because `settings_update` is admin
 - Note: after the restore, at 10:03:27 PM ET, Justin saved and rejected an `is_test` trial candidate "bgf" (`brain_trial_candidates` `edb66362-c565-4d0e-9c0f-6d38ad920ea1`, decision `64e5baaf-95e5-4f03-aa99-fba8d66d2441`, proposed → dismissed). This was after the switch was back on, so it is not part of the refusal proof. No marketplace, payment or outbound call.
 - The settings decisions have `is_test` false (the admin UI does not pass `is_test: true`).
 
-### Phase 11 — Usage governor drill (run by Justin in the admin UI; recorded, not yet marked)
+### Phase 10 - Restore drill (owner go 10:04 PM ET; run by Smojo 10:05 PM ET) - BLOCKED
+
+- Ran `node scripts/brain/brain-backup-restore-drill.mjs --json` twice. Dumps went to `~/.kk-brain-backups/` (outside git). Nothing was committed or deployed. Orders and products were not touched.
+- Both runs: `rolled_back: true`, `post_rollback_ok: true`, so live `brain_*` counts match the pre-drill read.
+- 12 of 13 tables restored with matching row count and SHA-256. `brain_decisions` restored 118/118 rows, but its SHA-256 did NOT match, so `restore_verified: false` and the script exits 1. The mismatch repeats every run (deterministic, not a race).
+- Result: not a pass. Phase 10 is marked Blocked. Next step: find which `brain_decisions` column differs after the jsonb_populate_recordset re-insert, fix the drill or the table, then re-run phase 10.
+
+### Phase 10 - Restore drill fix + re-run (2026-12-09 ~10:10 PM ET) - PASS
+
+- **Root cause:** the drill dumped each table with `jsonb_agg(to_jsonb(x))` and let node-postgres parse it into a JS object, then wrote `JSON.stringify(...)` to the dump file. JavaScript numbers cannot keep a trailing zero, so the jsonb number `26.20` in `brain_decisions.metrics_before` (decision `7f0f40d2-c416-48fa-b054-17d0eb91be01`, settings snapshot) became `26.2` in the dump. jsonb stores numeric scale, so the re-insert restored `26.2` and the Postgres `to_jsonb(t)::text` digest differed. It was a dump-serialization bug, not data loss and not a trigger: the three `brain_decisions` triggers were disabled during the restore, and a column-by-column compare of the parsed rows found no other difference.
+- **Fix:** `scripts/brain/brain-backup-restore-drill.mjs` now dumps `... jsonb_agg(to_jsonb(x)) ...::text`, so the dump file holds the exact Postgres jsonb text. No column is excluded or normalized, and the comparison SQL is unchanged, so real data loss would still show as a mismatch.
+- **Diagnosis method:** full-order restore inside one transaction that was rolled back, comparing a pre-restore snapshot of `to_jsonb(t)::text` per row. 1 of 118 `brain_decisions` rows differed, only in that `26.20` / `26.2` value.
+- **Re-run:** `node scripts/brain/brain-backup-restore-drill.mjs --json` -> `ok: true`, `restore_verified: true`, **13 of 13 tables** match on row count and SHA-256 (`brain_decisions` 118/118), `rolled_back: true`, `post_rollback_ok: true`. Dump: `~/.kk-brain-backups/2026-12-10T03-09-51-332Z/` (outside git).
+- **Live after:** `acts_enabled` = true, `usage_week_pct` = 26.20, `brain_decisions` 118 rows. Nothing committed to the DB, deployed, or deleted.
+### Phase 11 — Usage governor drill (run by Justin in the admin UI)
 
 | Step | Time (ET) | Evidence |
 |---|---|---|

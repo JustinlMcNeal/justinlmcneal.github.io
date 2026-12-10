@@ -190,8 +190,13 @@ async function liveDrill() {
     // 1) Dump + baseline digests (outside any transaction).
     pre = {};
     for (const t of order) {
-      const { rows } = await client.query("SELECT COALESCE(jsonb_agg(to_jsonb(x)), '[]'::jsonb) AS j FROM public." + qi(t) + " x");
-      const body = JSON.stringify(rows[0].j);
+      // Dump as Postgres jsonb TEXT (cast ::text), not a parsed JS value. node-postgres
+      // parses jsonb into JS objects, and JSON.stringify then drops trailing zeros from
+      // jsonb numbers (e.g. 26.20 -> 26.2). jsonb keeps numeric scale, so that made the
+      // brain_decisions digest differ after re-insert (brain/20 phase 10). ::text keeps
+      // the exact stored bytes; nothing is normalized or excluded from the comparison.
+      const { rows } = await client.query("SELECT COALESCE(jsonb_agg(to_jsonb(x)), '[]'::jsonb)::text AS j FROM public." + qi(t) + " x");
+      const body = rows[0].j; // already Postgres jsonb text
       const file = join(dir, t + ".json");
       writeFileSync(file, body, "utf8");
       const d = await tableDigest(client, t);
