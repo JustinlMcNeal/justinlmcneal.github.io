@@ -388,7 +388,7 @@ async function wireBell() {
     document.getElementById('adminBellBadge'),
     document.getElementById('adminBellBadgeMobile'),
   ].filter(Boolean);
-  if (!buttons.length || !panel || !list) return;
+  if (!buttons.length || !panel || !list) { window.kkBrainOpenConfirm = async () => false; return; }
 
   const hideBell = () => {
     buttons.forEach((b) => b.classList.add('hidden'));
@@ -640,7 +640,7 @@ async function wireBell() {
       if (!sb) { recentOk = false; renderRecent(); return; }
       const { data, error } = await sb
         .from('brain_act_log')
-        .select('id, act_type, sku, before_qty, after_qty, status, undo_of, created_at, lever, before_text, after_text')
+        .select('id, notification_id, act_type, sku, before_qty, after_qty, status, undo_of, created_at, lever, before_text, after_text')
         .in('status', ['applied', 'undone', 'failed'])
         .order('created_at', { ascending: false })
         .limit(5);
@@ -1033,6 +1033,76 @@ async function wireBell() {
   } catch (err) {
     console.debug('[adminNav] bell unavailable:', err);
     hideBell();
+  }
+
+  // Deep link (brain/38 phase 13 fix): /pages/admin/brain.html?action=approve|undo&notification_id=<id>
+  // from the Crew "Open" link and the push Approve/Undo actions. Opens the bell and, for approve,
+  // runs the same read-only preview the row's Review change / Confirm button runs. Never confirms,
+  // never undoes. Params are removed from the URL so a reload does not repeat it.
+  const deepLinkNote = document.createElement('p');
+  deepLinkNote.id = 'adminBellDeepLinkNote';
+  deepLinkNote.className = 'hidden px-3 py-2 text-xs font-semibold text-black/80 bg-amber-50 border-b border-black/10';
+  list.before(deepLinkNote);
+  const setDeepLinkNote = (text) => {
+    deepLinkNote.textContent = text || '';
+    deepLinkNote.classList.toggle('hidden', !text);
+  };
+  const cssId = (v) => (window.CSS && CSS.escape ? CSS.escape(String(v)) : String(v).replace(/["\\]/g, '\\$&'));
+
+  const openFromDeepLink = async (id, action) => {
+    const nid = String(id || '');
+    setOpen(true);
+    if (!nid) { setDeepLinkNote('This link has no item id.'); return; }
+    if (action === 'undo') {
+      await loadRecentActs();
+      const act = recentActs.find((a) => String(a.notification_id || '') === nid || String(a.id) === nid);
+      if (!act) {
+        setDeepLinkNote('No recent act found for this item, so there is nothing to undo here.');
+        return;
+      }
+      setDeepLinkNote('Tap Undo on the highlighted recent act if you want to undo it. Nothing was undone.');
+      const el = recentBox.querySelector('[data-act-id="' + cssId(act.id) + '"]');
+      if (el) { el.classList.add('ring-2', 'ring-amber-400', 'rounded'); el.scrollIntoView({ block: 'nearest' }); }
+      return;
+    }
+    const row = rows.find((r) => String(r.id) === nid);
+    if (!row) {
+      setDeepLinkNote('That item is no longer open in today\u2019s bell (it may be acted, dismissed, or from another day).');
+      return;
+    }
+    const li = list.querySelector('[data-bell-id="' + cssId(row.id) + '"]');
+    if (li) { li.classList.add('ring-2', 'ring-amber-400'); li.scrollIntoView({ block: 'nearest' }); }
+    const p = row.payload && typeof row.payload === 'object' ? row.payload : {};
+    if (row.theme === 'stock_sync') {
+      setDeepLinkNote('Preview only. Tap Confirm change if you want to apply it.');
+      await runPreview(row);
+    } else if (row.theme === LISTING_THEME && listingKind(row) === 'text') {
+      setDeepLinkNote('Preview only. Tap Confirm change if you want to apply it.');
+      await runListingPreview(row);
+    } else if (row.theme === PRICE_THEME && Object.prototype.hasOwnProperty.call(PRICE_LEVER_LABELS, p.lever)) {
+      setDeepLinkNote('Preview only. Tap Confirm change if you want to apply it.');
+      await runPricePreview(row);
+    } else if (row.theme === BUNDLE_THEME && bundleKind(row) !== 'unknown') {
+      setDeepLinkNote('Review the bundle below. Tap Confirm yourself if you want to apply it.');
+    } else {
+      setDeepLinkNote('This item has no confirm step. Use Act or Dismiss on it.');
+    }
+  };
+  window.kkBrainOpenConfirm = openFromDeepLink;
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const action = params.get('action');
+    const nid = params.get('notification_id');
+    if (action === 'approve' || action === 'undo') {
+      params.delete('action');
+      params.delete('notification_id');
+      const qs = params.toString();
+      history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : '') + window.location.hash);
+      await openFromDeepLink(nid, action);
+    }
+  } catch (err) {
+    console.debug('[adminNav] deep link skipped:', err);
   }
 }
 

@@ -3,7 +3,9 @@
  * Phone-first, one column. Reads v_brain_dept_scoreboard (phase 5) for department counts and
  * today's open action-severity rows from brain_notifications for the needs-me list.
  * Read-only: never calls brain-safe-act, never writes, never calls a marketplace.
- * The Open control only navigates to the row's admin page, where the normal confirm flow lives.
+ * Phase 13 fix: Open links to /pages/admin/brain.html?action=approve&notification_id=<id>, which opens
+ * the bell on that row and runs its read-only preview (adminNav deep link). Rows with no confirm step
+ * (no safe-act lever) link to their admin page and are labelled "View".
  * Phase 9 wires this into pages/admin/brain.html (Crew tab); needs-me renders first.
  */
 
@@ -44,6 +46,25 @@ const THEME_PAGES = {
   site_profit: "/pages/admin/brain.html#site",
 };
 const FALLBACK_PAGE = "/pages/admin/brain.html#today";
+
+/**
+ * Mirrors the bell (adminNav renderSafeAct): only these rows have a preview/confirm step.
+ * listing_draft needs payload.kind "text" (image-gap rows are proposals only);
+ * price_draft needs a known lever; bundle_draft needs kind buy2_discount or new_pack.
+ */
+const PRICE_LEVERS = ["ebay_price", "ebay_ads", "best_offer"];
+export function hasConfirmStep(row) {
+  const p = row?.payload && typeof row.payload === "object" ? row.payload : {};
+  if (row?.theme === "stock_sync") return true;
+  if (row?.theme === "listing_draft") return p.kind === "text" && p.propose_only !== true && p.apply !== false;
+  if (row?.theme === "price_draft") return PRICE_LEVERS.includes(p.lever);
+  if (row?.theme === "bundle_draft") return p.kind === "buy2_discount" || p.kind === "new_pack";
+  return false;
+}
+
+export function confirmHref(id) {
+  return "/pages/admin/brain.html?action=approve&notification_id=" + encodeURIComponent(String(id));
+}
 
 export function needsMeHref(row) {
   const url = row?.payload && typeof row.payload.url === "string" ? row.payload.url : "";
@@ -108,7 +129,8 @@ async function loadNeedsMe() {
 }
 
 function needsMeRowHtml(r) {
-  const href = needsMeHref(r);
+  const canConfirm = hasConfirmStep(r);
+  const href = canConfirm ? confirmHref(r.id) : needsMeHref(r);
   return (
     '<li class="rounded-xl border border-red-200 bg-white p-3">' +
       '<div class="flex flex-wrap items-center gap-2 text-xs">' +
@@ -120,7 +142,7 @@ function needsMeRowHtml(r) {
       (r.detail ? '<p class="mt-1 text-sm text-gray-600 break-words">' + escHtml(r.detail) + "</p>" : "") +
       '<a href="' + escHtml(href) + '" data-needs-me-open="' + escHtml(r.id) + '"' +
         ' class="mt-3 flex min-h-[48px] w-full items-center justify-center rounded-xl bg-black px-4 text-base font-bold text-white active:opacity-80">' +
-        "Open</a>" +
+        (canConfirm ? "Open" : "View") + "</a>" +
     "</li>"
   );
 }
@@ -202,7 +224,7 @@ export async function mount(panel) {
   if (!panel) return;
   panel.innerHTML =
     '<div class="mx-auto flex w-full max-w-xl flex-col gap-6">' +
-      sectionHtml("crew-needs-me", "What needs me", "Today's open action items. Open goes to the confirm screen; nothing acts from here.") +
+      sectionHtml("crew-needs-me", "What needs me", "Today's open action items. Open opens the bell on that item and shows its preview; you tap Confirm there. View opens the item's admin page. Nothing acts from here.") +
       sectionHtml("crew-scoreboard", "Crew scoreboard", "Brain decisions per department (test rows excluded).") +
     "</div>";
   const needsBody = panel.querySelector("#crew-needs-me [data-body]");
