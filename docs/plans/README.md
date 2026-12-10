@@ -35,7 +35,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/24-brain-complete/`](brain/24-brain-complete/) | Not started | Brain 2.0: all channels accepted |
 | [`brain/25-profit-sot-audit/`](brain/25-profit-sot-audit/) | Done (2026-12-09) | Audit the Orders-page profit number, drift check, gate tracker feed |
 | [`brain/26-analytics-views/`](brain/26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
-| [`brain/27-policy-guard/`](brain/27-policy-guard/) | Not started | Policy packs as data; policy_warning runs before every write |
+| [`brain/27-policy-guard/`](brain/27-policy-guard/) | Active | Policy packs as data; policy_warning runs before every write |
 | [`brain/28-listing-creation-pipeline/`](brain/28-listing-creation-pipeline/) | Not started | List-everywhere drafts from an admin product |
 | [`brain/29-image-pipeline/`](brain/29-image-pipeline/) | Not started | Improved photos with before/after approval and undo (creative decision) |
 | [`brain/30-restock-raise-acts/`](brain/30-restock-raise-acts/) | Not started | Confirmed raise of eBay qty after parcels arrive |

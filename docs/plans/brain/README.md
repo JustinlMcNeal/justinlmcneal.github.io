@@ -35,7 +35,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`24-brain-complete/`](24-brain-complete/) | Not started | **Brain 2.0** — all channels accepted (not the final close) |
 | [`25-profit-sot-audit/`](25-profit-sot-audit/) | Done (2026-12-09) | Audit the Orders-page profit number, drift check, gate tracker feed |
 | [`26-analytics-views/`](26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
-| [`27-policy-guard/`](27-policy-guard/) | Not started | Policy packs as data; policy_warning runs before every write |
+| [`27-policy-guard/`](27-policy-guard/) | Active | Policy packs as data; policy_warning runs before every write |
 | [`28-listing-creation-pipeline/`](28-listing-creation-pipeline/) | Not started | List-everywhere drafts from an admin product |
 | [`29-image-pipeline/`](29-image-pipeline/) | Not started | Improved photos with before/after approval and undo (creative decision) |
 | [`30-restock-raise-acts/`](30-restock-raise-acts/) | Not started | Confirmed raise of eBay qty after parcels arrive |
