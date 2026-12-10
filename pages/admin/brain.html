@@ -78,11 +78,17 @@
       <!-- Site mount (brain/17-site-pod phase 8): js/admin/brainSite.js -->
       <section id="site" role="tabpanel" aria-labelledby="tab-site" data-panel="site" class="brain-panel hidden"></section>
     </section>
+    <!-- Sourcing (brain/19-new-item-sourcing phase 7): js/admin/brainSourcing.js. Trial modes on brain-ebay-pulse only. -->
+    <section id="sourcing" aria-labelledby="sourcingTitle" class="mt-4 bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6">
+      <h2 id="sourcingTitle" class="text-sm font-black uppercase tracking-wider mb-2">Find supplier alts</h2>
+      <div data-sourcing-mount><p class="text-xs text-gray-500">Loading sourcing...</p></div>
+    </section>
   </main>
 
   <div id="kkFooterMount"></div>
 
   <script type="module" src="/js/admin/brain/index.js"></script>
+  <script type="module" src="/js/admin/brainSourcing.js"></script>
 <script type="module" src="/js/shared/pwa.js"></script>
 </body>
 </html>

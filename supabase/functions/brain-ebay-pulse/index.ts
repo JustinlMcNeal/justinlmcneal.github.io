@@ -55,6 +55,8 @@ import { createSupportDraft, ingestSupportMessages, isSupportAction, moveSupport
 import { getAccessToken } from "../_shared/ebayUtils.ts";
 import { buildRestockParcelProposal } from "../_shared/parcelProposal.ts";
 import { isSiteActMode, runSiteAct, type SiteActMode } from "../_shared/brainSiteActCore.ts";
+import { trialLandedMath, type TrialMathInput } from "../_shared/brainTrialMath.ts";
+import { evaluateTrialCandidate, type ProductsRead, type ProductsRow, type TrialCandidateInput } from "../_shared/brainTrialPolicy.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
@@ -64,7 +66,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "chat" = heavy class (brain/11-push-and-chat phase 6): admin JWT only, runs before sensors, no cron. */
 /** "support" = light class (brain/12-support-drafts phase 6): admin JWT only, runs before sensors, no cron. */
 /** "restock" = light class (brain/13-restock-parcel phase 6): compute-only parcel proposal, runs before sensors, writes nothing. */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | SiteActMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | SiteActMode | TrialMode;
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -449,6 +451,208 @@ async function countWouldLog(
   return { would_log: rows.filter((r) => !have.has(r.dedupe_key)).length, decision_check: "ok" };
 }
 
+// ---------------------------------------------------------------
+// BEGIN brain/19-new-item-sourcing phase 6 — trial modes (LIGHT)
+// trial_preview / trial_save / trial_reject. Branch BEFORE runAllSensors. No outbound HTTP:
+// only this project's DB (service client). Cron is refused; admin JWT or the exact service key only.
+// preview writes zero rows. save: brain_settings must be read and acts_enabled === true, then one
+// brain_trial_candidates row + one brain_decisions row (status proposed, lever supplier, usage_class light).
+// reject: candidate status -> rejected (row kept), decision may move only proposed -> dismissed. No DELETE.
+// No brain_experiments row (windowFor("supplier") is null). eBay fit fails closed via brainTrialPolicy
+// on a direct products read; the fail-open ebayDoNotList helpers are never called here.
+// ---------------------------------------------------------------
+type TrialMode = "trial_preview" | "trial_save" | "trial_reject";
+const TRIAL_MODES: readonly TrialMode[] = ["trial_preview", "trial_save", "trial_reject"];
+function isTrialMode(v: unknown): v is TrialMode {
+  return typeof v === "string" && (TRIAL_MODES as readonly string[]).includes(v);
+}
+const TRIAL_SOURCES = ["baestao", "1688", "alibaba", "aliexpress", "other"];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function trialNum(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function trialStr(v: unknown, max = 2000): string | null {
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  return s ? s.slice(0, max) : null;
+}
+function trialObj(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
+}
+
+function trialInputs(body: Record<string, unknown>): { candidate: TrialCandidateInput; math: TrialMathInput; isTest: boolean } {
+  const c = { ...body, ...trialObj(body.candidate) };
+  const m = { ...body, ...trialObj(body.math) };
+  const src = (trialStr(c.source, 40) || "baestao").toLowerCase();
+  const candidate: TrialCandidateInput = {
+    working_name: trialStr(c.working_name, 200) || "",
+    source: TRIAL_SOURCES.includes(src) ? src : "other",
+    demand_note: trialStr(c.demand_note),
+    paste: trialStr(c.paste, 8000),
+    channel_wanted: trialStr(c.channel_wanted ?? c.channel, 40),
+    product_code: trialStr(c.product_code, 40),
+    owner_shortlisted: c.owner_shortlisted === true,
+  };
+  const model = trialObj(m.model);
+  const math: TrialMathInput = {
+    unitCny: trialNum(m.unitCny ?? m.unit_cny) ?? NaN,
+    qty: trialNum(m.qty),
+    sellerFreightCny: trialNum(m.sellerFreightCny ?? m.seller_freight_cny),
+    unitWeightG: trialNum(m.unitWeightG ?? m.unit_weight_g ?? m.grams) ?? NaN,
+    otherParcelGrams: trialNum(m.otherParcelGrams ?? m.other_parcel_grams),
+    model: {
+      fixedCny: trialNum(model.fixedCny),
+      perKgCny: trialNum(model.perKgCny),
+      volumeFactor: trialNum(model.volumeFactor),
+      fxRate: trialNum(model.fxRate),
+    },
+    sellUsd: trialNum(m.sellUsd ?? m.sell_usd),
+    labelUsd: trialNum(m.labelUsd ?? m.label_usd),
+    fvfRate: trialNum(m.fvfRate ?? m.fvf_rate),
+    fixedFeeUsd: trialNum(m.fixedFeeUsd ?? m.fixed_fee_usd),
+    adRate: trialNum(m.adRate ?? m.ad_rate),
+    bundleProfitUsd: trialNum(m.bundleProfitUsd ?? m.bundle_profit_usd),
+  };
+  return { candidate, math, isTest: body.is_test === true };
+}
+
+/** Direct products read for channel fit. No code => no read => site-only (fail closed). */
+async function trialProductsRead(service: SupabaseClient, code: string | null | undefined): Promise<ProductsRead | null> {
+  if (!code) return null;
+  try {
+    const { data, error } = await service.from("products").select("code, name, ebay_do_not_list").eq("code", code).maybeSingle();
+    if (error) return { error: error.message || "products_read_failed" };
+    return { row: (data as ProductsRow | null) ?? null };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+async function runTrialMode(
+  service: SupabaseClient,
+  mode: TrialMode,
+  ctx: { isCron: boolean; adminUserId: string | null; body: Record<string, unknown> },
+): Promise<{ http: number; body: Record<string, unknown> }> {
+  const refuse = (http: number, error: string, detail?: string) => ({
+    http,
+    body: { ok: false, mode, error, detail: detail ?? null, written: 0 },
+  });
+  if (ctx.isCron) return refuse(403, "trial_requires_admin", "Trial modes need a signed-in admin or the service key, not cron.");
+
+  if (mode === "trial_reject") {
+    const id = trialStr(ctx.body.candidate_id, 64);
+    if (!id || !UUID_RE.test(id)) return refuse(400, "candidate_id_required");
+    const { data: cand, error: readErr } = await service
+      .from("brain_trial_candidates").select("id, status, decision_id, is_test").eq("id", id).maybeSingle();
+    if (readErr) return refuse(500, "candidate_read_failed", readErr.message);
+    if (!cand) return refuse(404, "candidate_not_found");
+    const row = cand as { id: string; status: string; decision_id: string | null; is_test: boolean };
+    let candidateMoved = false;
+    if (row.status !== "rejected") {
+      const { data: moved, error: upErr } = await service
+        .from("brain_trial_candidates").update({ status: "rejected" }).eq("id", id).eq("status", row.status).select("id");
+      if (upErr) return refuse(500, "candidate_update_failed", upErr.message);
+      candidateMoved = Array.isArray(moved) && moved.length > 0;
+    }
+    let decision: Record<string, unknown> = { id: row.decision_id, moved: false };
+    if (row.decision_id) {
+      const { data: d, error: dErr } = await service.from("brain_decisions").select("id, status").eq("id", row.decision_id).maybeSingle();
+      if (dErr) {
+        decision = { id: row.decision_id, moved: false, error: dErr.message };
+      } else if (d && (d as { status: string }).status === "proposed") {
+        try {
+          await transitionDecision(service, row.decision_id, "dismissed", "trial candidate rejected");
+          decision = { id: row.decision_id, moved: true, from: "proposed", to: "dismissed" };
+        } catch (e) {
+          decision = { id: row.decision_id, moved: false, error: e instanceof Error ? e.message : String(e) };
+        }
+      } else {
+        decision = { id: row.decision_id, moved: false, status: d ? (d as { status: string }).status : null };
+      }
+    }
+    return {
+      http: 200,
+      body: { ok: true, mode, candidate_id: id, status: "rejected", candidate_moved: candidateMoved, decision, written: candidateMoved ? 1 : 0 },
+    };
+  }
+
+  const { candidate, math: mathIn, isTest } = trialInputs(ctx.body);
+  const read = await trialProductsRead(service, candidate.product_code);
+  const math = trialLandedMath(mathIn);
+  if (math.ok) candidate.estimated_cost_usd = math.trialCostUsd;
+  const policy = evaluateTrialCandidate(candidate, read);
+  const fit = policy.channel_fit;
+  const preview = {
+    candidate: { ...candidate, paste: candidate.paste ? candidate.paste.slice(0, 200) : null },
+    math,
+    policy,
+    channel_fit: fit.channel,
+    is_test: isTest,
+  };
+
+  if (mode === "trial_preview") {
+    return { http: 200, body: { ok: true, mode, preview, written: 0 } };
+  }
+
+  // trial_save — kill switch fails closed.
+  const { data: settings, error: setErr } = await service.from("brain_settings").select("acts_enabled").eq("id", 1).maybeSingle();
+  if (setErr || !settings) return refuse(503, "settings_unreadable", setErr?.message ?? "no brain_settings row");
+  if ((settings as { acts_enabled?: unknown }).acts_enabled !== true) return refuse(409, "acts_disabled", "brain_settings.acts_enabled is not true.");
+  if (!math.ok) return refuse(400, "invalid_math", math.reason);
+  if (policy.refused) return refuse(422, "hard_no", policy.refuse_reasons.join("; "));
+  // eBay fit only on a successful direct read with ebay_do_not_list === false (double check; never trust a helper).
+  if (fit.channel === "ebay" && !(read && read.error == null && read.row && read.row.ebay_do_not_list === false)) {
+    return refuse(422, "ebay_not_cleared");
+  }
+
+  const landed = { ...math } as Record<string, unknown>;
+  let decisionId: string;
+  try {
+    const res = await insertDecision(service, {
+      actor: "trial_sourcing",
+      lever: "supplier",
+      usage_class: "light",
+      status: "proposed",
+      platform: fit.channel,
+      proposal: "Trial SKU candidate: " + candidate.working_name,
+      rationale: math.bundleNote + " Channel: " + fit.channel + " (" + fit.reason + ").",
+      metrics_before: { landed, hard_no_flags: policy.hard_no_flags, channel_fit: fit, source: candidate.source },
+      issue_key: "trial:" + candidate.working_name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60),
+      is_test: isTest,
+    });
+    decisionId = res.id;
+  } catch (e) {
+    return refuse(500, "decision_insert_failed", e instanceof Error ? e.message : String(e));
+  }
+  const { data: ins, error: insErr } = await service.from("brain_trial_candidates").insert({
+    working_name: candidate.working_name,
+    source: candidate.source,
+    demand_note: candidate.demand_note,
+    landed,
+    hard_no_flags: policy.hard_no_flags,
+    channel_fit: fit.channel,
+    status: "proposed",
+    estimated_cost_usd: math.trialCostUsd,
+    decision_id: decisionId,
+    is_test: isTest,
+    created_by: ctx.adminUserId,
+  }).select("id").single();
+  if (insErr || !ins) {
+    try {
+      await transitionDecision(service, decisionId, "dismissed", "trial candidate insert failed");
+    } catch { /* leave proposed; reported below */ }
+    return { http: 500, body: { ok: false, mode, error: "candidate_insert_failed", detail: insErr?.message ?? null, decision_id: decisionId, written: 1 } };
+  }
+  return {
+    http: 200,
+    body: { ok: true, mode, candidate_id: (ins as { id: string }).id, decision_id: decisionId, status: "proposed", preview, written: 2 },
+  };
+}
+// END brain/19-new-item-sourcing phase 6 — trial modes
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: corsHeadersJson });
@@ -514,6 +718,8 @@ Deno.serve(async (req) => {
       ? "support"
       : body?.mode === "restock"
       ? "restock"
+      : isTrialMode(body?.mode)
+      ? body.mode
       : isSiteActMode(body?.mode)
       ? body.mode
       : "preview";
@@ -538,6 +744,13 @@ Deno.serve(async (req) => {
       body: reqBody,
       deps: { loadGovernorState, insertDecision, transitionDecision },
     });
+    return json(res.body, res.http);
+  }
+
+  // brain/19-new-item-sourcing phase 6 — trial sourcing modes (LIGHT). Dispatches BEFORE runAllSensors.
+  // No outbound HTTP; preview writes zero rows; save needs acts_enabled === true.
+  if (isTrialMode(mode)) {
+    const res = await runTrialMode(service, mode, { isCron, adminUserId, body: reqBody });
     return json(res.body, res.http);
   }
 

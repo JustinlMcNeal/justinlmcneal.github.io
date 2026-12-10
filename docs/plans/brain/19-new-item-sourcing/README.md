@@ -114,6 +114,33 @@ solo: 1, 6, 9, 10, 11, 13
 4. **Auto-run-gated:** on. Phases 9–11 run under owner standing go 2026-12-07. Smojo uses the local CLI in that PROMPTS block. Standing go does not cover marketplace writes, spend, customer email or push, or push to `main` — this plan does none of those.
 5. Close sets Status Done (YYYY-MM-DD) and `**Auto-chain:** off` here, plus Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated. Mark phase 13 Done **without** `-Chain`.
 
+## Phase 1 findings (2026-12-09)
+
+| Check | Finding |
+|---|---|
+| Depends | 05 Done (2026-12-07), 09 Done (2026-12-07), 13 Done (2026-12-08), 17 Done (2026-12-09). `_shared/brainLog.ts`, `brain_settings` (`20261222_brain_settings.sql`), `brain-ebay-pulse/index.ts`, `pages/admin/brain.html`, and `parcelPlanMath.js` all exist. Promoted: Active on this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and the roadmap. Auto-chain on, Auto-run-gated on. |
+| Do-not-list (doc) | DO-NOT-LIST.md codes: KK-0025, KK-0033, KK-0034, KK-0034B, KK-0054. KK-0067 (elephant) and KK-0069 (koi) are named there as safe and active, not banned. |
+| Do-not-list (live column) | Read-only query 2026-12-09: `products.ebay_do_not_list = true` for KK-0025, KK-0033, KK-0034, KK-0034B, KK-0054 (5 rows). 79 rows are `false`, 0 are null, 84 total. The column and the doc agree. The column wins on any future drift. |
+| Fail-open helpers | `_shared/ebayDoNotList.ts`: `loadEbayDoNotListProductIds` returns an empty `Set` on a lookup error. `isEbayDoNotListProduct` (built on it) and `isEbayDoNotListProductCode` return `false` on error. All three fail open, so this plan never calls them. |
+| Landed math | `parcelPlanMath.js`: `FALLBACK_MODEL = { fixedCny: 300, perKgCny: 55, volumeFactor: 1.25, fxRate: 7.21 }`, `MIN_CHARGED_KG = 0.5`, `chargedKg = (rawG * m.volumeFactor) / 1000`, `shipCny = fixedCny + perKgCny * Math.max(chargedKg, MIN_CHARGED_KG)`. |
+| import-from-1688 | Paste-in only: it takes a client-supplied title and image URLs and translates them with GPT-4o vision. It does no search. Out of scope here. |
+| Baestao | The repo has `js/admin/parcelImports/parser/baestaoParser.js`, an HTML-table .xls file parser. There is no Baestao MCP or API client. |
+| Lever | `brainExperimentCore.ts`: `LEVER_ALIASES.supplier = "supplier"`, so `canonicalLever("supplier")` is `supplier`. `windowFor("supplier")` is null (supplier has no window and never goes active). `trial_sku` is not an alias. |
+| Migration prefix | `20270206` is free. `20270205` is used by plan 18 (`20270205_brain_advisor_digests.sql`). |
+
+## Baestao MCP evaluation
+
+**Decision: parked. Do not enable.**
+
+- **Need:** Trial sourcing needs pasted quotes and landed math. It does not need live agent access. The parser already reads Baestao exports offline.
+- **Risk:** An MCP would hold a Baestao login and could place or pay for orders. Spend is a human act that stays outside this plan. It would also add outbound HTTP, and trial modes promise none.
+- **Usage:** Agent-driven browsing of a supplier is heavy research, which this plan does not schedule.
+- **Revisit:** Only after a written owner risk accept, scoped read-only (no order or pay tools), as a separate plan.
+
+## Phase 11 note (2026-12-09): auth for admin-only trial modes
+
+- The admin-only trial modes (`trial_preview`, `trial_save`, `trial_reject`) refuse cron by design (403 `trial_requires_admin`). The `.env` `SUPABASE_SERVICE_ROLE_KEY` is the legacy JWT and does not match the key the deployed function expects, so it gets 401. Phase 11 was run by Justin in the admin UI (signed in as admin) instead.
+- Follow-up for Justin (not a blocker): update the local `.env` service key to the current one, or add an admin-JWT path to `invoke-brain-pulse.mjs`. The uncommitted `--service-key` flag in `invoke-brain-pulse.mjs` was reverted because it cannot work with the legacy key.
 ## Inspiration
 
 Soft notes only — does not change locks, phases, or Done criteria. Steal list: [../INSPIRATION.md#19-new-item-sourcing](../INSPIRATION.md#19-new-item-sourcing). Sources: [../inspiration/](../inspiration/).
