@@ -34,7 +34,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 27 | brain | [`26-analytics-views`](brain/26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
 | 28 | brain | [`27-policy-guard`](brain/27-policy-guard/) | Done (2026-12-10) | Policy packs as data; policy_warning runs before every write |
 | 29 | brain | [`28-listing-creation-pipeline`](brain/28-listing-creation-pipeline/) | Not started | List-everywhere drafts from an admin product |
-| 30 | brain | [`29-image-pipeline`](brain/29-image-pipeline/) | Not started | Improved photos with before/after approval and undo (creative decision) |
+| 30 | brain | [`29-image-pipeline`](brain/29-image-pipeline/) | Active | Improved photos with before/after approval and undo (creative decision) |
 | 31 | brain | [`30-restock-raise-acts`](brain/30-restock-raise-acts/) | Not started | Confirmed raise of eBay qty after parcels arrive |
 | 32 | brain | [`31-parcel-automation`](brain/31-parcel-automation/) | Not started | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
 | 33 | brain | [`32-seasonal-engine`](brain/32-seasonal-engine/) | Not started | Season calendar, themed parcels, seasonal tilt |

@@ -37,7 +37,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`26-analytics-views/`](26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
 | [`27-policy-guard/`](27-policy-guard/) | Done (2026-12-10) | Policy packs as data; policy_warning runs before every write |
 | [`28-listing-creation-pipeline/`](28-listing-creation-pipeline/) | Not started | List-everywhere drafts from an admin product |
-| [`29-image-pipeline/`](29-image-pipeline/) | Not started | Improved photos with before/after approval and undo (creative decision) |
+| [`29-image-pipeline/`](29-image-pipeline/) | Active | Improved photos with before/after approval and undo (creative decision) |
 | [`30-restock-raise-acts/`](30-restock-raise-acts/) | Not started | Confirmed raise of eBay qty after parcels arrive |
 | [`31-parcel-automation/`](31-parcel-automation/) | Not started | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
 | [`32-seasonal-engine/`](32-seasonal-engine/) | Not started | Season calendar, themed parcels, seasonal tilt |

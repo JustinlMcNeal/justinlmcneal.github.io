@@ -4,9 +4,9 @@
 
 **Done when:** `v_brain_image_gaps` and `brain_image_jobs` exist with admin-only read; originals are append-only; `ebay_image_set` stays off in `brain_settings` unless the one-SKU smoke passed and Justin then turns it on; that smoke applied one URL set through `ebay-manage-listing` `update_item` and the undo restored the prior set; `EVIDENCE.md` records both act ids; no generator was called unless `IMAGE-TOOLS.md` names a tool and a max cents.
 
-**Status:** Not started
+**Status:** Active
 
-**Auto-chain:** off
+**Auto-chain:** on
 
 **Gated phases:** 13, 14
 
