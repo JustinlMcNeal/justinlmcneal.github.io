@@ -93,6 +93,12 @@
 // away_mode_ads_refused (lever ebay_ads); away_mode unreadable -> away_mode_unreadable; settings unreadable ->
 // settings_unavailable. ebay_qty_lower is not touched by the away gate and still needs its own flag. The toggle is
 // settings_update { away_mode: true|false } (decision before write, refuse if the log write fails).
+// Plan 27 phase 6 (policy guard): checkBrainPolicy from _shared/brainPolicy.ts runs before every preview and confirm
+// (qty, listing, bundle discount/create, price/ads). A block refuses that SKU or draft only (policy_blocked, zero rows).
+// A warn writes one proposed decision (lever policy, policy_flags) and one policy_warning bell (decision_id +
+// idempotent dedupe_key). ebay_qty_lower / ebay_qty_undo are exempt: a lookup error or block only adds a warn.
+// Admin-only { mode: "policy_paste", text, channel?, sku?, source_url?, is_test? } writes one proposed decision
+// (lever policy) + one policy_warning bell. Admin JWT only (no cron secret). Ignores away mode; never flips the kill switch.
 // Every refusal returns { ok:false, error, reason }. Lookup errors fail closed.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
@@ -220,6 +226,17 @@ import {
   PRICE_AUTO_SETTINGS_FLAG,
 } from "../_shared/brainPriceAuto.ts";
 import {
+  applyPolicyExemption,
+  type BrainPolicyResult,
+  buildPolicyWarnRows,
+  checkBrainPolicy,
+  type GuardedPolicyResult,
+  mergePolicyResults,
+  planPolicyPaste,
+  type PolicyBellRow,
+  type PolicyDecisionRow,
+} from "../_shared/brainPolicy.ts";
+import {
   loadEbayVariationChildCandidate,
   validateVariationChildCandidateForQty,
 } from "../_shared/ebayVariationChildCandidateLoaders.ts";
@@ -234,7 +251,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -1576,6 +1593,15 @@ async function handleListingPreview(
   const etDate = easternDateKey(new Date());
   // Fail closed: loadListingGuardRow reads products.ebay_do_not_list itself (never the empty-on-error helper).
   const guardLookup = await loadListingGuardRow(service, productId);
+  // brain/27 phase 6: policy guard before the preview writes anything. A block refuses this SKU only.
+  const policy = await policyGuard(service, {
+    mode: "listing_preview",
+    actType: LISTING_ACT_TYPE,
+    productIds: [productId],
+    text: typeof body.after_text === "string" ? body.after_text : null,
+    isTest,
+  }, base);
+  if (policy.refusal) return policy.refusal;
 
   if (lever === IMAGE_GAP_LEVER) {
     const { data: product, error: pErr } = await service
@@ -1782,6 +1808,17 @@ async function handleListingConfirm(
   // Re-read do-not-list straight from products (fail closed on error / null).
   const productId = typeof actRow?.product_id === "string" ? actRow.product_id : "";
   const guardLookup = productId ? await loadListingGuardRow(service, productId) : { row: null, error: "product_id_missing" };
+  // brain/27 phase 6: policy guard re-runs on confirm (fail closed). A block refuses this SKU only.
+  if (productId) {
+    const policy = await policyGuard(service, {
+      mode: "listing_confirm",
+      actType: LISTING_ACT_TYPE,
+      productIds: [productId],
+      sku: typeof actRow?.sku === "string" ? actRow.sku : null,
+      text: typeof actRow?.after_text === "string" ? actRow.after_text : null,
+    }, base);
+    if (policy.refusal) return policy.refusal;
+  }
 
   // Seatbelts from brain_settings (acts_enabled, act_type_enabled, daily_caps). Unreadable = refuse.
   const gate = await loadActGate(service, LISTING_ACT_TYPE);
@@ -2265,6 +2302,16 @@ async function handleBundlePreview(
     return refuseBundle(plan, base, { rows_written: 0, ...(Array.isArray(refusals) ? { refusals } : {}), is_test: isTest });
   }
 
+  // brain/27 phase 6: policy guard on every product of the draft before its bell. A block refuses this draft only.
+  const policy = await policyGuard(service, {
+    mode: "bundle_preview",
+    actType: String(plan.kind) === "new_pack" ? BUNDLE_CREATE_ACT_TYPE : BUNDLE_ACT_TYPE,
+    productIds: policyProductIdsFromPayload(plan.bell.payload),
+    sku: plan.sku,
+    isTest,
+  }, base);
+  if (policy.refusal) return policy.refusal;
+
   const w = await writeBundleBell(service, plan.bell, plan.decision);
   if (!w.ok) return refuse(w.code, w.reason, { ...base, detail: w.detail }, 500);
   return json({
@@ -2313,6 +2360,16 @@ async function handleBundleConfirmDiscount(
     .maybeSingle();
   const payload = bell?.payload && typeof bell.payload === "object" ? bell.payload : {};
   const draft = readDiscountPayload(payload);
+  // brain/27 phase 6: policy guard on every member (fail closed). A block refuses this draft only.
+  if (draft.ok) {
+    const policy = await policyGuard(service, {
+      mode: "bundle_confirm_discount",
+      actType: BUNDLE_ACT_TYPE,
+      productIds: draft.memberProductIds,
+      sku: draft.sku,
+    }, base);
+    if (policy.refusal) return policy.refusal;
+  }
 
   // Do-not-list for every member, straight from products (fail closed on error / missing / null).
   let guard: { rows: unknown[] | null; error: unknown } | null = null;
@@ -2860,6 +2917,14 @@ async function handleBundleConfirmCreate(
     const dnlIds = [...new Set([...(packProductId ? [packProductId] : []), draft.singleProductId, ...compProductIds])];
     const g = await service.from("products").select("id, code, ebay_do_not_list").in("id", dnlIds);
     guard = { rows: Array.isArray(g.data) ? g.data : null, error: g.error ?? null };
+    // brain/27 phase 6: policy guard on the shell and every component (fail closed). A block refuses this pack only.
+    const policy = await policyGuard(service, {
+      mode: "bundle_confirm_create",
+      actType: BUNDLE_CREATE_ACT_TYPE,
+      productIds: dnlIds,
+      sku: draft.packCode,
+    }, base);
+    if (policy.refusal) return policy.refusal;
   }
 
   // Seatbelts from brain_settings (acts_enabled, act_type_enabled.ebay_bundle_create, daily_caps). Unreadable = refuse.
@@ -3199,6 +3264,10 @@ async function handlePricePreview(
   const gate = await loadActGate(service, PRICE_ACT_TYPE);
   if (!gate.ok) return refuse(gate.code, gate.reason, { ...base, rows_written: 0, is_test: isTest });
 
+  // brain/27 phase 6: policy guard before the price / ads draft bell. A block refuses this SKU only.
+  const policy = await policyGuard(service, { mode: "price_preview", actType: PRICE_ACT_TYPE, productIds: [productId], isTest }, base);
+  if (policy.refusal) return policy.refusal;
+
   // Do-not-list straight from products (never the empty-on-error helper). Error = refuse.
   const { data: product, error: productError } = await service
     .from("products")
@@ -3266,6 +3335,11 @@ async function handlePriceConfirm(
     .maybeSingle();
   const payload = bell?.payload && typeof bell.payload === "object" ? bell.payload : {};
   const draft = readPricePayload(payload);
+  // brain/27 phase 6: policy guard re-runs on confirm (fail closed). A block refuses this SKU only.
+  if (draft.ok) {
+    const policy = await policyGuard(service, { mode: "price_confirm", actType: PRICE_ACT_TYPE, productIds: [draft.productId] }, base);
+    if (policy.refusal) return policy.refusal;
+  }
 
   // Product (stored price / ad rate / do-not-list), read straight from products. Error = refuse.
   let product: unknown = null;
@@ -3696,6 +3770,204 @@ async function handlePriceUndo(
   });
 }
 
+
+// ---------------------------------------------------------------------------
+// brain/27-policy-guard phase 6: policy guard (checkBrainPolicy) before every preview and confirm, plus
+// admin mode policy_paste. A block refuses that SKU / draft only. A warn writes one proposed decision
+// (lever policy, policy_flags) and one policy_warning bell (decision_id + idempotent dedupe_key).
+// ebay_qty_lower / ebay_qty_undo are exempt (lower-only, protective): a lookup error or a block only
+// becomes a warn. The guard ignores away mode and never touches the kill switch.
+
+type PolicyGuardInput = {
+  mode: string;
+  actType: string;
+  channel?: string;
+  productIds: string[];
+  sku?: string | null;
+  text?: string | null;
+  isTest?: boolean;
+};
+
+type PolicyWarnWrite =
+  | { ok: true; notificationId: string; decisionId: string; bellCreated: boolean }
+  | { ok: false; code: string; reason: string; detail: string };
+
+type PolicyGuardOutcome = {
+  refusal: Response | null;
+  result: GuardedPolicyResult;
+  warn: PolicyWarnWrite | null;
+};
+
+/** Product ids carried on a bundle_draft payload (single product_id plus member_product_ids). */
+function policyProductIdsFromPayload(payload: unknown): string[] {
+  const p = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+  const out: string[] = [];
+  if (typeof p.product_id === "string" && UUID_RE.test(p.product_id)) out.push(p.product_id);
+  if (Array.isArray(p.member_product_ids)) {
+    for (const x of p.member_product_ids) if (typeof x === "string" && UUID_RE.test(x)) out.push(x);
+  }
+  return [...new Set(out)];
+}
+
+/** Product name + code for category rules. Best effort: the do-not-list check inside the guard still fails closed. */
+async function loadPolicyProductText(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  ids: string[],
+): Promise<Map<string, { name: string; code: string }>> {
+  const out = new Map<string, { name: string; code: string }>();
+  if (!ids.length) return out;
+  try {
+    const { data, error } = await service.from("products").select("id, code, name").in("id", ids);
+    if (error || !Array.isArray(data)) return out;
+    for (const r of data) {
+      if (r && typeof r.id === "string") out.set(r.id, { name: String(r.name ?? ""), code: String(r.code ?? "") });
+    }
+  } catch {
+    // ignore: name text is optional
+  }
+  return out;
+}
+
+function policySummary(r: GuardedPolicyResult): Record<string, unknown> {
+  return {
+    allowed: r.allowed,
+    exempt: r.exempt,
+    blocks: r.blocks.map((b) => ({ rule_id: b.rule_id, kind: b.kind, match: b.match, propose: b.propose })),
+    warns: r.warns.map((w) => ({ rule_id: w.rule_id, kind: w.kind, match: w.match, propose: w.propose })),
+  };
+}
+
+/** Decision first (lever policy, proposed), then the policy_warning bell carrying decision_id. Idempotent on dedupe_key. */
+async function writePolicyWarning(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  rows: { bell: PolicyBellRow; decision: PolicyDecisionRow },
+): Promise<PolicyWarnWrite> {
+  const { data: existing, error: exErr } = await service
+    .from("brain_notifications")
+    .select("id, decision_id")
+    .eq("dedupe_key", rows.bell.dedupe_key)
+    .maybeSingle();
+  if (exErr) return { ok: false, code: "policy_bell_lookup_failed", reason: "Could not check for an existing policy bell.", detail: exErr.message };
+  if (existing && existing.decision_id) {
+    return { ok: true, notificationId: existing.id, decisionId: existing.decision_id, bellCreated: false };
+  }
+  let decisionId: string;
+  try {
+    decisionId = (await insertDecision(service, rows.decision as unknown as DecisionInsert)).id;
+  } catch (e) {
+    return { ok: false, code: "decision_log_failed", reason: "Could not record the policy warning in the decision log, so no bell was written.", detail: errMsg(e) };
+  }
+  if (existing) {
+    const { error: linkErr } = await service
+      .from("brain_notifications")
+      .update({ decision_id: decisionId })
+      .eq("id", existing.id)
+      .is("decision_id", null);
+    if (linkErr) return { ok: false, code: "bell_link_failed", reason: "Could not link the policy bell to its decision.", detail: linkErr.message };
+    return { ok: true, notificationId: existing.id, decisionId, bellCreated: false };
+  }
+  const up = await service
+    .from("brain_notifications")
+    .upsert({ ...rows.bell, decision_id: decisionId }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+    .select("id");
+  if (up.error) return { ok: false, code: "bell_write_failed", reason: "Could not write the policy_warning bell.", detail: up.error.message };
+  const got = Array.isArray(up.data) ? up.data : [];
+  if (got.length > 0) return { ok: true, notificationId: got[0].id, decisionId, bellCreated: true };
+  return { ok: false, code: "bell_write_failed", reason: "Could not read back the policy_warning bell.", detail: "bell missing after upsert" };
+}
+
+/**
+ * Run checkBrainPolicy for every product of one act. Guard error = block (fail closed) unless the act is
+ * exempt. A block returns a policy_blocked refusal for this SKU / draft and writes zero rows. Warns on an
+ * allowed act write one policy_warning bell; a failed warn write is logged, never a refusal.
+ */
+async function policyGuard(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  input: PolicyGuardInput,
+  base: Record<string, unknown> = {},
+): Promise<PolicyGuardOutcome> {
+  const channel = input.channel ?? "ebay";
+  const ids = [...new Set((input.productIds || []).filter((x) => typeof x === "string" && !!x))];
+  const names = await loadPolicyProductText(service, ids);
+  const per: GuardedPolicyResult[] = [];
+  const targets: Array<string | null> = ids.length ? ids : [null];
+  for (const id of targets) {
+    const nameText = id ? names.get(id)?.name ?? "" : "";
+    const text = [input.text ?? "", nameText].filter((x) => !!x).join("\n");
+    let r: BrainPolicyResult;
+    try {
+      r = await checkBrainPolicy({ sb: service, channel, productId: id, text: text || null });
+    } catch (e) {
+      console.error(LOG_PREFIX, "policy_guard_error", errMsg(e));
+      const propose = "Policy guard errored; refused (fail closed).";
+      r = {
+        allowed: false,
+        blocks: [{ rule_id: "builtin:guard_error", kind: "guard_error", severity: "block", channel, match: null, propose }],
+        warns: [],
+        refusal: propose,
+      };
+    }
+    per.push(applyPolicyExemption(r, input.actType));
+  }
+  const result = mergePolicyResults(per);
+  if (!result.allowed) {
+    return {
+      refusal: refuse("policy_blocked", result.refusal ?? "Policy guard refused this SKU.", {
+        ...base,
+        policy: policySummary(result),
+        rows_written: 0,
+      }),
+      result,
+      warn: null,
+    };
+  }
+  let warn: PolicyWarnWrite | null = null;
+  const firstCode = ids.length ? names.get(ids[0])?.code ?? null : null;
+  const rows = buildPolicyWarnRows({
+    mode: input.mode,
+    actType: input.actType,
+    channel,
+    productIds: ids,
+    sku: input.sku ?? firstCode,
+    warns: result.warns,
+    etDate: easternDateKey(new Date()),
+    isTest: input.isTest === true,
+  });
+  if (rows) {
+    warn = await writePolicyWarning(service, rows);
+    if (!warn.ok) console.warn(LOG_PREFIX, "policy_warning_write_failed", warn.code, warn.detail);
+  }
+  return { refusal: null, result, warn };
+}
+
+/** policy_paste: admin-only. One proposed decision (lever policy) + one policy_warning bell. No marketplace call. */
+async function handlePolicyPaste(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "policy_paste" };
+  const plan = planPolicyPaste({ body, etDate: easternDateKey(new Date()) });
+  if (!plan.ok) return refuse(plan.code, plan.reason, { ...base, rows_written: 0 }, 400);
+  const w = await writePolicyWarning(service, { bell: plan.bell, decision: plan.decision });
+  if (!w.ok) return refuse(w.code, w.reason, { ...base, detail: w.detail }, 500);
+  return json({
+    ok: true,
+    ...base,
+    notification_id: w.notificationId,
+    decision_id: w.decisionId,
+    dedupe_key: plan.dedupeKey,
+    bell_created: w.bellCreated,
+    theme: plan.bell.theme,
+    marketplace_calls: 0,
+    is_test: plan.decision.is_test,
+  });
+}
+
 async function handle(req: Request): Promise<Response> {  if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: corsHeadersJson });
   }
@@ -3762,11 +4034,17 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "price_undo"
     : body?.mode === "price_auto"
     ? "price_auto"
+    : body?.mode === "policy_paste"
+    ? "policy_paste"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto").', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste".', {}, 400);
   if (mode === "settings_update") {
     // Not gated by the kill switch: this is how acts_enabled gets turned back on.
     return await handleSettingsUpdate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
+  }
+  if (mode === "policy_paste") {
+    // brain/27 phase 6: admin JWT only (no cron secret). Ignores away mode; never flips the kill switch.
+    return await handlePolicyPaste(createClient(supabaseUrl, supabaseServiceKey), body);
   }
   if (mode === "undo") {
     const actLogId = typeof body?.act_log_id === "string" ? body.act_log_id.trim() : "";
@@ -3952,6 +4230,10 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
   }
   const productId = String(product.id);
 
+  // brain/27 phase 6: policy guard. ebay_qty_lower is exempt (lower-only): it may only add a warn, never refuse.
+  const policy = await policyGuard(service, { mode, actType: ACT_TYPE, productIds: [productId], sku: productCode });
+  if (policy.refusal) return policy.refusal;
+
   // 3) Recompute from admin stock (view + get_channel_sync_available_qty), never the payload.
   let lines: Line[];
   try {
@@ -3987,6 +4269,7 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
       reason: l.reason,
     })),
     cap,
+    policy: policySummary(policy.result),
   };
 
   let refusal: { error: string; reason: string } | null = null;

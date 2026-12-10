@@ -25,6 +25,7 @@ export type PulseItem = {
     | "site_review"
     | "site_cta"
     | "advisor"
+    | "policy_warning"
     | "other";
   severity: PulseSeverity;
   sku?: string;

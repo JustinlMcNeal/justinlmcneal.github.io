@@ -16,6 +16,43 @@ Phase 11 applies SQL and deploys. Phase 12 sends one paste through the live admi
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · events [`../01-foundation/ARCHITECTURE.md`](../01-foundation/ARCHITECTURE.md) · do-not-list [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md) · channels [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · helper [`../../../supabase/functions/_shared/ebayDoNotList.ts`](../../../supabase/functions/_shared/ebayDoNotList.ts) · compliance notes [`../../../docs/ebayAPI/ebayAPI_001.md`](../../../docs/ebayAPI/ebayAPI_001.md)
 
+## Phase 1 findings
+
+Checked 2026-12-10 (phase 1, Smojo).
+
+- Depends: plan 05 Done (2026-12-07), 09 Done (2026-12-07), 10 Done (2026-12-08). `_shared/brainLog.ts` and `pages/admin/brain.html` exist; `brain_settings` is in `20261222_brain_settings.sql`.
+- Fail-open helper: `loadEbayDoNotListProductIds` returns an empty set on error, and `isEbayDoNotListProductCode` returns false on error (`_shared/ebayDoNotList.ts`). Left unchanged; new call sites use `brainPolicy.ts`.
+- `brain-safe-act` is admin JWT (`requireAdminJson`) and does not accept `x-cron-secret`.
+- `policy_warning` in ARCHITECTURE: understand and correct; no blanket write freeze.
+- Official GETs (ebayAPI_001): `/sell/compliance/v1/listing_violation_summary` and `/sell/analytics/v1/seller_standards_profile`.
+- `supabase/functions/ebay-compliance-check` is absent. Function entry count (dirs with `index.ts`, excluding `_shared`): 101.
+- No `supabase/migrations/20270214*` file exists. Prefix `20270214` is free.
+- Token note: `getAccessToken` reads `marketplace_tokens`; its refresh scopes do not list `sell.analytics.readonly`, so phase 13 may get a scope error on `seller_standards_profile`. Phase 10/13 must treat that as a recorded result, not a reason to add scopes.
+
+TOKEN_HELPER: supabase/functions/_shared/ebayUtils.ts
+
+## Phase 11 apply and deploy
+
+Run 2026-12-10 (phase 11, Smojo, owner standing infra go 2026-12-09).
+
+- Applied `20270214_brain_policy_rules.sql` and `20270214b_brain_policy_category_seed.sql` via `brain-exec-sql.mjs`.
+- `--audit-rls brain_policy_rules`: RLS_AUDIT_PASSED.
+- Deployed `brain-safe-act` and `brain-ebay-pulse` (`--no-verify-jwt`).
+- `PASS: unauthenticated POST brain-safe-act -> 401`
+- `PASS: unauthenticated POST brain-ebay-pulse -> 401`
+- Function entry count still 101; no `supabase/config.toml` change. No paste, no `policy_ingest`, no eBay call, `acts_enabled` untouched.
+
+## Phase 11 evidence
+
+Applied 2026-12-10 (phase 11, Smojo, owner go 01:04 ET).
+
+- Applied `20270214_brain_policy_rules.sql` and `20270214b_brain_policy_category_seed.sql` via brain-exec-sql.mjs.
+- `--audit-rls brain_policy_rules`: RLS_AUDIT_PASSED (admin SELECT + service role all; anon denied; authenticated SELECT-only).
+- Deployed `brain-safe-act` (one 409 concurrent-deploy retry) and `brain-ebay-pulse`.
+- PASS: unauthenticated POST brain-safe-act -> 401
+- PASS: unauthenticated POST brain-ebay-pulse -> 401
+- Function entry count still 101; no config.toml change. No paste, no policy_ingest, no eBay call, acts_enabled untouched, no push.
+
 ## Why
 
 `policy_warning` in ARCHITECTURE means understand and correct, not a blanket write freeze. Today `loadEbayDoNotListProductIds` returns an empty set on error, and `isEbayDoNotListProductCode` returns false on error. Either result clears the block. There is no rules table. Docs list `GET /sell/compliance/v1/listing_violation_summary` and `GET /sell/analytics/v1/seller_standards_profile`. `ebay-compliance-check` is not in `supabase/functions` and this plan does not add it.

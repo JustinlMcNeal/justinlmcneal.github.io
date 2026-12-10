@@ -19,6 +19,8 @@
 // severity=action rows whose theme is enabled in brain_push_prefs (x-cron-secret; failure => push_error,
 // never fails the store). (c) send: skips sendPulseEmail when brain_settings.email_fallback === false.
 // brain/12-support-drafts phase 6: mode:"support" — admin JWT only, LIGHT (ignores kill switch / acts_enabled),
+// brain/27-policy-guard phase 7: mode:"store" runs checkBrainPolicy per SKU before inserts (blocked SKUs dropped,
+// stock_sync/restock only warn, warns => one policy_warning bell). Never writes acts_enabled.
 // branches BEFORE runAllSensors; actions paste|approve|reject|copy via _shared/brainSupport.ts (draft row +
 // proposed decision + support/action bell + best-effort push). No eBay calls, no send.
 // Phase 9: action "ingest" (read-only Message API poll) is runtime-gated by SUPPORT_CAN_READ (false today).
@@ -56,7 +58,7 @@ import { autoRevertAllowed, cancelStaleProposals, evaluateActiveExperiments } fr
 import { runRevivePass } from "../_shared/brainRevive.ts";
 import { loadGovernorState } from "../_shared/brainGovernor.ts";
 import { createSupportDraft, ingestSupportMessages, isSupportAction, moveSupportDraft, parsePasteBody, SupportError } from "../_shared/brainSupport.ts";
-import { getAccessToken } from "../_shared/ebayUtils.ts";
+import { EBAY_API, getAccessToken } from "../_shared/ebayUtils.ts";
 import {
   compareProfitDrift,
   PROFIT_DRIFT_ISSUE_KEY,
@@ -66,6 +68,24 @@ import {
   type ProfitRow,
 } from "../_shared/brainProfitDriftCore.ts";
 import { buildRestockParcelProposal } from "../_shared/parcelProposal.ts";
+import {
+  type BrainPolicyResult,
+  buildPolicyIngestRows,
+  checkBrainPolicy,
+  ingestErrorLabel,
+  POLICY_INGEST_GETS,
+  POLICY_INGEST_MODE,
+  POLICY_INGEST_NOT_CONFIGURED,
+  POLICY_INGEST_TOKEN_LINE,
+  type PolicyIngestRead,
+  planPulsePolicyFilter,
+  POLICY_WARNING_THEME,
+  pulseChannelForTheme,
+  pulsePolicyKey,
+  type PulsePolicyPlan,
+  summarizeSellerStandards,
+  summarizeViolationSummary,
+} from "../_shared/brainPolicy.ts";
 import { isSiteActMode, runSiteAct, type SiteActMode } from "../_shared/brainSiteActCore.ts";
 import { trialLandedMath, type TrialMathInput } from "../_shared/brainTrialMath.ts";
 import { evaluateTrialCandidate, type ProductsRead, type ProductsRow, type TrialCandidateInput } from "../_shared/brainTrialPolicy.ts";
@@ -79,7 +99,8 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "support" = light class (brain/12-support-drafts phase 6): admin JWT only, runs before sensors, no cron. */
 /** "restock" = light class (brain/13-restock-parcel phase 6): compute-only parcel proposal, runs before sensors, writes nothing. */
 /** "profit_drift" = light class (brain/25-profit-sot-audit phase 8): same auth as store, runs before sensors, no new cron. */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | SiteActMode | TrialMode;
+/** "policy_ingest" = light class (brain/27-policy-guard phase 10): same auth as store, runs before sensors, never on a cron. */
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | SiteActMode | TrialMode;
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -492,6 +513,108 @@ async function linkExistingBellRows(
 }
 
 // ---------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// brain/27-policy-guard phase 7: policy filter before mode:"store" inserts.
+// checkBrainPolicy per unique SKU (channel from theme: site_* => site, else ebay). Blocked SKUs are dropped
+// from the bell; protective stock themes only warn. Warns become ONE policy_warning bell (decision first,
+// decision_id + dedupe_key). Fails closed per SKU; never writes acts_enabled; no eBay call.
+
+type PulsePolicyStep = PulsePolicyPlan<BrainNotificationRow> & { checked: number; lookup_error: string | null };
+
+async function runPulsePolicyFilter(
+  service: SupabaseClient,
+  rows: BrainNotificationRow[],
+  etDate: string,
+): Promise<PulsePolicyStep> {
+  const targets = new Map<string, { sku: string; channel: string }>();
+  for (const r of rows) {
+    const sku = typeof r.sku === "string" ? r.sku.trim() : "";
+    if (!sku || r.theme === POLICY_WARNING_THEME) continue;
+    const channel = pulseChannelForTheme(r.theme);
+    targets.set(pulsePolicyKey(channel, sku), { sku, channel });
+  }
+  const results = new Map<string, BrainPolicyResult>();
+  let lookupError: string | null = null;
+  if (targets.size) {
+    const byCode = new Map<string, { id: string; name: string }>();
+    const codes = [...new Set([...targets.values()].map((t) => t.sku))];
+    try {
+      const { data, error } = await service.from("products").select("id, code, name").in("code", codes);
+      if (error) lookupError = error.message;
+      else {
+        for (const p of (data || []) as { id: string; code: string | null; name: string | null }[]) {
+          if (p && p.code) byCode.set(String(p.code), { id: String(p.id), name: String(p.name ?? "") });
+        }
+      }
+    } catch (e) {
+      lookupError = errMsg(e);
+    }
+    for (const [key, t] of targets) {
+      const prod = byCode.get(t.sku);
+      let r: BrainPolicyResult;
+      try {
+        r = await checkBrainPolicy({ sb: service, channel: t.channel, productId: prod?.id ?? null, text: prod?.name || null });
+      } catch (e) {
+        console.error(LOG_PREFIX, "policy_guard_error", errMsg(e));
+        const propose = "Policy guard errored; refused (fail closed).";
+        r = {
+          allowed: false,
+          blocks: [{ rule_id: "builtin:guard_error", kind: "guard_error", severity: "block", channel: t.channel, match: null, propose }],
+          warns: [],
+          refusal: propose,
+        };
+      }
+      results.set(key, r);
+    }
+  }
+  const plan = planPulsePolicyFilter(rows, results, etDate);
+  return { ...plan, checked: targets.size, lookup_error: lookupError };
+}
+
+function pulsePolicySummary(step: PulsePolicyStep) {
+  return {
+    checked: step.checked,
+    dropped: step.dropped,
+    warned_skus: step.warned_skus,
+    warn_bell_key: step.warnRows ? step.warnRows.bell.dedupe_key : null,
+    lookup_error: step.lookup_error,
+  };
+}
+
+/** Decision first (lever policy, proposed), then ONE policy_warning bell with decision_id. Idempotent. Never throws. */
+async function writePulsePolicyWarning(
+  service: SupabaseClient,
+  step: PulsePolicyStep,
+): Promise<{ written: boolean; decision_id: string | null; error: string | null }> {
+  const rows = step.warnRows;
+  if (!rows) return { written: false, decision_id: null, error: null };
+  try {
+    const { data: existing, error: exErr } = await service
+      .from("brain_notifications")
+      .select("id, decision_id")
+      .eq("dedupe_key", rows.bell.dedupe_key)
+      .maybeSingle();
+    if (exErr) return { written: false, decision_id: null, error: "policy_bell_lookup: " + exErr.message };
+    if (existing && existing.decision_id) return { written: false, decision_id: String(existing.decision_id), error: null };
+    const decisionId = (await insertDecision(service, rows.decision as unknown as DecisionInsert)).id;
+    if (existing) {
+      const { error: linkErr } = await service
+        .from("brain_notifications")
+        .update({ decision_id: decisionId })
+        .eq("id", existing.id)
+        .is("decision_id", null);
+      return { written: false, decision_id: decisionId, error: linkErr ? "policy_bell_link: " + linkErr.message : null };
+    }
+    const { error: upErr } = await service
+      .from("brain_notifications")
+      .upsert({ ...rows.bell, decision_id: decisionId }, { onConflict: "dedupe_key", ignoreDuplicates: true });
+    if (upErr) return { written: false, decision_id: decisionId, error: "policy_bell_write: " + upErr.message };
+    return { written: true, decision_id: decisionId, error: null };
+  } catch (e) {
+    return { written: false, decision_id: null, error: "policy_warning: " + errMsg(e) };
+  }
+}
+
 // Expiry (brain/05-decision-log phase 8) — mode:"store" (non-dry-run) only
 // ---------------------------------------------------------------
 
@@ -796,6 +919,66 @@ async function runTrialMode(
 }
 // END brain/19-new-item-sourcing phase 6 — trial modes
 
+// ---------------------------------------------------------------
+// brain/27-policy-guard phase 10 — mode "policy_ingest" (LIGHT). Same auth as store (cron secret or admin),
+// but never scheduled. Branches BEFORE runAllSensors. INGEST.md says TOKEN_HELPER, so it calls ONLY the two
+// documented read-only GETs (POLICY_INGEST_GETS), then ONE proposed decision + ONE policy_warning bell.
+// NO_TOKEN_HELPER => ingest_not_configured, zero writes. dry_run => zero writes. Never touches acts_enabled.
+// A scope error (e.g. sell.analytics.readonly) is a recorded result, not a reason to add scopes.
+// ---------------------------------------------------------------
+
+async function runPolicyIngest(service: SupabaseClient, opts: { dryRun: boolean }) {
+  const etDate = easternDateKey();
+  if (POLICY_INGEST_TOKEN_LINE !== "TOKEN_HELPER") {
+    return { ok: true, http: 200, body: { ok: true, mode: POLICY_INGEST_MODE, status: POLICY_INGEST_NOT_CONFIGURED, et_date: etDate, written: 0 } };
+  }
+  const reads: PolicyIngestRead[] = [];
+  let token: string | null = null;
+  let tokenError: string | null = null;
+  try {
+    token = await getAccessToken(service);
+  } catch (e) {
+    tokenError = "token_error: " + errMsg(e).slice(0, 160);
+  }
+  for (const g of POLICY_INGEST_GETS) {
+    if (!token) {
+      reads.push({ key: g.key, path: g.path, http: null, ok: false, error: tokenError ?? "token_error", summary: {} });
+      continue;
+    }
+    try {
+      const resp = await fetch(EBAY_API + g.path, {
+        method: "GET",
+        headers: {
+          Authorization: "Bearer " + token,
+          Accept: "application/json",
+          "X-EBAY-C-MARKETPLACE-ID": "EBAY_US",
+        },
+      });
+      const http = resp.status;
+      let body: unknown = null;
+      try { body = http === 204 ? {} : await resp.json(); } catch { body = null; }
+      if (resp.ok) {
+        const summary = g.key === "listing_violation_summary" ? summarizeViolationSummary(body) : summarizeSellerStandards(body);
+        reads.push({ key: g.key, path: g.path, http, ok: true, error: null, summary });
+      } else {
+        reads.push({ key: g.key, path: g.path, http, ok: false, error: ingestErrorLabel(http, body), summary: {} });
+      }
+    } catch (e) {
+      reads.push({ key: g.key, path: g.path, http: null, ok: false, error: "fetch_error: " + errMsg(e).slice(0, 160), summary: {} });
+    }
+  }
+  const rows = buildPolicyIngestRows(reads, etDate);
+  const base = { mode: POLICY_INGEST_MODE, et_date: etDate, dry_run: opts.dryRun, dedupe_key: rows.bell.dedupe_key, reads: reads.map((r) => ({ key: r.key, http: r.http, ok: r.ok, error: r.error, summary: r.summary })) };
+  if (opts.dryRun) return { ok: true, http: 200, body: { ok: true, ...base, would_write: 2, written: 0 } };
+  const w = await writePulsePolicyWarning(service, { warnRows: rows } as unknown as PulsePolicyStep);
+  if (w.error) console.warn(LOG_PREFIX, "policy_ingest_write_failed", w.error);
+  return {
+    ok: !w.error,
+    http: w.error ? 500 : 200,
+    body: { ok: !w.error, ...base, decision_id: w.decision_id, bell_written: w.written, error: w.error, written: w.written ? 2 : 0 },
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: corsHeadersJson });
@@ -863,6 +1046,8 @@ Deno.serve(async (req) => {
       ? "restock"
       : body?.mode === "profit_drift"
       ? "profit_drift"
+      : body?.mode === "policy_ingest"
+      ? "policy_ingest"
       : isTrialMode(body?.mode)
       ? body.mode
       : isSiteActMode(body?.mode)
@@ -1201,6 +1386,13 @@ Deno.serve(async (req) => {
     return json({ mode: "profit_drift", ...res }, res.ok ? 200 : 500);
   }
 
+  // brain/27-policy-guard phase 10 — policy_ingest (light, read-only eBay GETs). Same auth as store; not on a cron.
+  // Dispatches BEFORE runAllSensors. NO_TOKEN_HELPER => ingest_not_configured; dry_run => zero writes.
+  if (mode === "policy_ingest") {
+    const res = await runPolicyIngest(service, { dryRun });
+    return json(res.body, res.http);
+  }
+
   // brain/13-restock-parcel phase 6 — restock parcel calibrate (light, compute-only). Dispatches BEFORE
   // runAllSensors. Never writes brain_notifications or brain_decisions (dry_run is moot: nothing is written);
   // the daily mode:"store" path owns the bell + decision via sensorRestockParcel + buildProposalRow.
@@ -1306,7 +1498,10 @@ Deno.serve(async (req) => {
   // brain/03-notifications phase 3 — store today's items for the admin bell (no email, no eBay).
   if (mode === "store") {
     const createdForDate = easternDateKey(new Date(pkg.generatedAtIso));
-    const rows = buildNotificationRows(pkg, createdForDate, skuScores);
+    // brain/27-policy-guard phase 7: guard every SKU row before any insert (dry run reports, writes nothing).
+    const policyStep = await runPulsePolicyFilter(service, buildNotificationRows(pkg, createdForDate, skuScores), createdForDate);
+    const rows = policyStep.kept;
+    const policy = pulsePolicySummary(policyStep);
 
     if (dryRun) {
       // Read-only check of which keys already exist (re-run safety). Table may not exist yet.
@@ -1341,9 +1536,15 @@ Deno.serve(async (req) => {
         decision_check,
         score_ranking: scoreRanking,
         profit_drift: profitDrift,
+        policy,
+        policy_warning_rows: policyStep.warnRows,
         rows,
       });
     }
+
+    // brain/27 phase 7: one policy_warning bell for the day's warns (fails open; never fails the store).
+    const policyWarning = await writePulsePolicyWarning(service, policyStep);
+    if (policyWarning.error) console.warn(LOG_PREFIX, "policy_warning_write_failed", policyWarning.error);
 
     // Empty or non-actionable day writes nothing to the bell, but the 14-day age rule still runs (phase 8).
     if (rows.length === 0) {
@@ -1356,6 +1557,8 @@ Deno.serve(async (req) => {
         created_for_date: createdForDate,
         written: 0,
         skipped: "not_actionable",
+        policy,
+        policy_warning: policyWarning,
         expired_count: expiry.expired_count,
         expire_error: expiry.expire_error,
         score_ranking: scoreRanking,
@@ -1416,6 +1619,8 @@ Deno.serve(async (req) => {
       decisions_created: decisions.created,
       decisions_linked_existing: decisionsLinked,
       decision_errors: decisions.errors,
+      policy,
+      policy_warning: policyWarning,
       expired_count: expiry.expired_count,
       expire_error: expiry.expire_error,
       score_ranking: scoreRanking,

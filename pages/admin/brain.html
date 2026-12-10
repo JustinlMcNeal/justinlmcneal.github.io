@@ -86,12 +86,18 @@
       <h2 id="sourcingTitle" class="text-sm font-black uppercase tracking-wider mb-2">Find supplier alts</h2>
       <div data-sourcing-mount><p class="text-xs text-gray-500">Loading sourcing...</p></div>
     </section>
+    <!-- Policy paste (brain/27-policy-guard phase 8): js/admin/brain/policyPaste.js -> brain-safe-act mode policy_paste. Admin JWT; no eBay call. -->
+    <section id="policy" aria-labelledby="policyTitle" class="mt-4 bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6">
+      <h2 id="policyTitle" class="text-base font-black uppercase tracking-wider mb-2">Policy notice</h2>
+      <div data-policy-mount><p class="text-base text-gray-500">Loading policy form...</p></div>
+    </section>
   </main>
 
   <div id="kkFooterMount"></div>
 
   <script type="module" src="/js/admin/brain/index.js"></script>
   <script type="module" src="/js/admin/brainSourcing.js"></script>
+  <script type="module" src="/js/admin/brain/policyPaste.js"></script>
 <script type="module" src="/js/shared/pwa.js"></script>
 <!-- Crew tab wiring (brain/38-crew-bots-and-mobile phase 9). index.js TAB_IDS does not list crew, so this script owns its show/hide. Read-only: never calls brain-safe-act. -->
 <script type="module">
