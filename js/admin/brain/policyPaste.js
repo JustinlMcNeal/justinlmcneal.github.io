@@ -30,6 +30,7 @@ export function buildPasteBody(fields) {
   const channel = String(fields?.channel ?? "ebay").trim().toLowerCase();
   if (!CHANNELS.includes(channel)) return { ok: false, message: PASTE_ERRORS.invalid_channel };
   const body = { mode: MODE, text, channel };
+  if (fields?.is_test === true) body.is_test = true;
   const sku = String(fields?.sku ?? "").trim();
   if (sku) body.sku = sku.slice(0, 64);
   const url = String(fields?.source_url ?? "").trim();
@@ -49,6 +50,7 @@ function formHtml() {
       '<input id="policySku" name="sku" type="text" maxlength="64" autocomplete="off" class="' + INPUT_CLASS + '"></div>' +
       '<div><label for="policyUrl" class="' + LABEL_CLASS + '">Source link (optional)</label>' +
       '<input id="policyUrl" name="source_url" type="url" maxlength="500" inputmode="url" class="' + INPUT_CLASS + '"></div>' +
+      '<label for="policyIsTest" class="flex items-center gap-3 text-base font-bold"><input id="policyIsTest" name="is_test" type="checkbox" checked class="h-6 w-6 rounded border-gray-300">This is a test</label>' +
       '<button type="submit" data-policy-submit class="w-full rounded-xl bg-black text-white font-bold text-base py-3">Save policy notice</button>' +
       '<p data-policy-status role="status" aria-live="polite" class="text-base text-gray-700"></p>' +
     "</form>"
@@ -70,6 +72,7 @@ async function onSubmit(ev) {
   const fd = new FormData(form);
   const built = buildPasteBody({
     text: fd.get("text"), channel: fd.get("channel"), sku: fd.get("sku"), source_url: fd.get("source_url"),
+    is_test: Boolean(form.querySelector("#policyIsTest")?.checked),
   });
   if (!built.ok) return setStatus(form, built.message, true);
   if (btn) btn.disabled = true;

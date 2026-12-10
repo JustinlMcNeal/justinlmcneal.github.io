@@ -173,5 +173,14 @@ await check("new paths do not call windowFor, touch LEVER_ALIASES, away_mode or 
 await check("new paths make no eBay or marketplace call", () => !/EBAY_API|getAccessToken|fetch\(|callManageListing|ebay-manage/.test(strip(NEW_PATHS)));
 await check("new paths never transition or delete decisions", () => !/transitionDecision|\.delete\(/.test(strip(NEW_PATHS)));
 
+// ---- phone test toggle (2026-12-10): "This is a test" checkbox on the Policy notice form ----
+const FORM = strip(read(join(ROOT, "js", "admin", "brain", "policyPaste.js")));
+await check("policyPaste.js has a checked 'This is a test' checkbox (text-base label) and sends is_test true only when checked", () =>
+  /id="policyIsTest"[^>]*type="checkbox"[^>]*checked/.test(FORM) &&
+  /text-base[^>]*>\s*<input id="policyIsTest"/.test(FORM) &&
+  FORM.includes(">This is a test</label>") &&
+  /if \(fields\?\.is_test === true\) body\.is_test = true;/.test(FORM) &&
+  /is_test: Boolean\(form\.querySelector\("#policyIsTest"\)\?\.checked\)/.test(FORM));
+
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);
