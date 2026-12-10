@@ -18,7 +18,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/07-learning-loop/`](brain/07-learning-loop/) | Done (2026-12-07) | One-lever experiments, keep / revert / inconclusive |
 | [`brain/08-revive-workflow/`](brain/08-revive-workflow/) | Done (2026-12-07) | Revive checklist state machine, propose-end |
 | [`brain/09-trust-and-seatbelts/`](brain/09-trust-and-seatbelts/) | Done (2026-12-07) | Kill switch, caps, health, usage governor, security audit |
-| [rain/10-brain-page/](brain/10-brain-page/) | Done (2026-12-08) | Admin Brain page |
+| [`brain/10-brain-page/`](brain/10-brain-page/) | Done (2026-12-08) | Admin Brain page |
 | [`brain/11-push-and-chat/`](brain/11-push-and-chat/) | Done (2026-12-08) | Push + in-app Brain chat; settles email and plan 02 |
 | [`brain/12-support-drafts/`](brain/12-support-drafts/) | Done (2026-12-08) | Buyer-message drafts + approval queue |
 | [`brain/13-restock-parcel/`](brain/13-restock-parcel/) | Done (2026-12-08) | Days-of-cover restock + parcel generator |
@@ -49,6 +49,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/38-crew-bots-and-mobile/`](brain/38-crew-bots-and-mobile/) | Done (2026-12-10) | Real KK Crew departments, phone-first approvals, away mode |
 | [`brain/39-brain-evals/`](brain/39-brain-evals/) | Not started | Golden cases, decision-quality score, pre-flight for new acts |
 | [`brain/40-brain-end-game/`](brain/40-brain-end-game/) | Not started | Brain complete: the whole end game accepted |
+| [`brain/41-crew-specialist-bots/`](brain/41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialist bots under Smojo: KK Support and KK Content/Marketing (drafts only) |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 

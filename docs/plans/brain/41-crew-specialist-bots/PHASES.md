@@ -1,0 +1,22 @@
+# KK Brain crew specialist bots — phases
+
+**One phase per job.** Auto-chain stays off until this plan is promoted. Gated phases **7, 8** (bot creation; trial week with Justin approving each draft). **Auto-run-gated** stays off. Standing go does not cover bot creation, a buyer send, a social post, or a live promo. Docs only: no code, no SQL, no migration. Authoring: [`../../../plan-authoring.md`](../../../plan-authoring.md).
+
+| Parallel | Meaning |
+|---|---|
+| `P` | Prep / findings |
+| `X` | Docs / runbook |
+| `solo` | Promote, gated steps, close |
+
+| # | Phase | Status | Depends | Parallel | Do | Exit | Do not |
+|---|---|---|---|---|---|---|---|
+| 1 | Promote + findings (solo) | Not started | - | solo | Hard-stop unless plans 38 and 12 Status start with Done, plan 20 Status starts with Done (Justin's sign-off), settled trailing 30-day profit from v_brain_gate_tracker is >= $150, weekly usage is < 70%, and Justin said "promote". Record the gate reads in the README. Inventory plan 12 support drafts, brain-safe-act support_send refusals, plan 38 ROUTING.md and STANDING-ORDERS.md. | Findings and gate reads in README; indexes Active; phase 1 Done | Create a bot; send; post; treat a query error as a pass |
+| 2 | Template check | Not started | 1 | P | Write TEMPLATE-CHECK.md: for KK Support and KK Content/Marketing, check premade Grok Bot / Agent SDK templates first (ORG.md). Record "not in repo" or the named template. No invented names. | Two rows; no invented template; phase 2 Done | Create a bot; call a bot API |
+| 3 | KK Support standing orders | Not started | 2 | X | Write SUPPORT-BOT.md: may read (buyer messages, order context, returns policy), may propose (reply drafts in brain_support_drafts), never sends without Justin's OK. Flag unhappy buyers, disputes, big refunds to Justin. Reference plan 12 and support_send refusals. | File has read / propose / never; phase 3 Done | Grant a send; promise refunds |
+| 4 | KK Content/Marketing standing orders | Not started | 2 | X | Write CONTENT-BOT.md: photo and title ideas, social drafts (TikTok, Instagram, Pinterest), promo ideas. Never posts or launches promos live without Justin's go. DO-NOT-LIST respected; backorder SKUs KK site only. No heavy image gen at >= 70% weekly usage. | File has read / propose / never; phase 4 Done | Post; launch a promo; push backorder SKUs to marketplaces |
+| 5 | Routing update | Not started | 3,4 | X | Update plan 38 ROUTING.md: what Smojo hands to KK Support and KK Content/Marketing, how (SendToAgent / teammate handoff), and the reply path back to where Justin approves. Pricing, Inventory/Parcel, Pulse/Analytics, Advisor stay with Smojo. | ROUTING.md has both specialist rows and the reply path; phase 5 Done | Duplicate departments; move guarded acts to a bot |
+| 6 | Usage budget per bot | Not started | 1 | X | Write USAGE-BUDGET.md: per-bot run caps per week, light vs heavy, no heavy image gen at >= 70% weekly usage, away mode pauses heavy work. | Budget per bot written; phase 6 Done | Add a cron or scheduler |
+| 7 | Bot creation (GATED: owner go) | Not started | 3,4,5,6 | solo | Owner go in this chat. Justin creates KK Support and KK Content/Marketing, or gives his go for Smojo to create them in the app using the phase 2 template decision. Load each bot's standing orders. Record bot names (no tokens). | Two bots exist with standing orders loaded; phase 7 Done | Create without go; ask for or print secrets; send; post |
+| 8 | Trial week (GATED: owner go) | Not started | 7 | solo | Owner go in this chat. One draft from each bot, routed by Smojo, approved by Justin. Record drafts and Justin's approval in EVIDENCE.md. No live send or post. | Two approved drafts recorded; phase 8 Done | Send a buyer reply; post to social; launch a promo |
+| 9 | Runbook | Not started | 8 | X | Write RUNBOOK.md: how Smojo routes to each bot, how drafts come back, where Justin approves, usage caps, what to do when a bot misbehaves (pause it). | RUNBOOK.md exists and is linked; phase 9 Done | Change live flags |
+| 10 | Indexes + plan close (solo) | Not started | 9 | solo | Confirm phases 1-9 Done. Set Status Done (date) here and on docs/plans/README.md, docs/plans/brain/README.md, roadmap. Auto-chain off. Mark Done without -Chain. | All four say Done (date); phase 10 Done | Use -Chain; create more bots |

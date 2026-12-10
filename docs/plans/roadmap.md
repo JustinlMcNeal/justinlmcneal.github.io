@@ -46,6 +46,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 39 | brain | [`38-crew-bots-and-mobile`](brain/38-crew-bots-and-mobile/) | Done (2026-12-10) | Real KK Crew departments, phone-first approvals, away mode |
 | 40 | brain | [`39-brain-evals`](brain/39-brain-evals/) | Not started | Golden cases, decision-quality score, pre-flight for new acts |
 | 41 | brain | [`40-brain-end-game`](brain/40-brain-end-game/) | Not started | **Brain complete**: the whole end game accepted |
+| 42 | brain | [`41-crew-specialist-bots`](brain/41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialist bots under Smojo: KK Support + KK Content/Marketing (drafts only; parked until $150 gate + owner promote) |
 
 ## Active now
 
