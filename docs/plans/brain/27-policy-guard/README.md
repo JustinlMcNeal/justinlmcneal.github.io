@@ -4,9 +4,9 @@
 
 **Done when:** `brain_policy_rules` is live with admin-only read; `_shared/brainPolicy.ts` fails closed when the table or the do-not-list lookup errors; `brain-safe-act` and the pulse insert path call it; theme `policy_warning` is on `PulseItem` and `THEME_LEVERS`; a phone paste form creates one `policy_warning` bell; a gated official read either stores one compliance summary or records `NO_TOKEN_HELPER`; `acts_enabled` stays untouched by a warning; a runbook says what Justin does on the phone.
 
-**Status:** Active
+**Status:** Done (2026-12-10)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 11, 12, 13
 
@@ -14,7 +14,7 @@
 
 Phase 11 applies SQL and deploys. Phase 12 sends one paste through the live admin function. Phase 13 may call eBay `GET /sell/compliance/v1/listing_violation_summary`. Standing go does not cover that marketplace read. Smojo stops at 11, 12, and 13 for owner go in that chat.
 
-**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · events [`../01-foundation/ARCHITECTURE.md`](../01-foundation/ARCHITECTURE.md) · do-not-list [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md) · channels [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · helper [`../../../supabase/functions/_shared/ebayDoNotList.ts`](../../../supabase/functions/_shared/ebayDoNotList.ts) · compliance notes [`../../../docs/ebayAPI/ebayAPI_001.md`](../../../docs/ebayAPI/ebayAPI_001.md)
+**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · runbook [`RUNBOOK.md`](RUNBOOK.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · events [`../01-foundation/ARCHITECTURE.md`](../01-foundation/ARCHITECTURE.md) · do-not-list [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md) · channels [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · helper [`../../../supabase/functions/_shared/ebayDoNotList.ts`](../../../supabase/functions/_shared/ebayDoNotList.ts) · compliance notes [`../../../docs/ebayAPI/ebayAPI_001.md`](../../../docs/ebayAPI/ebayAPI_001.md)
 
 ## Phase 1 findings
 

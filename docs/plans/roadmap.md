@@ -32,7 +32,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 25 | brain | [`24-brain-complete`](brain/24-brain-complete/) | Not started | **Brain 2.0** — all channels accepted |
 | 26 | brain | [`25-profit-sot-audit`](brain/25-profit-sot-audit/) | Done (2026-12-09) | Audit the Orders-page profit number, drift check, gate tracker feed |
 | 27 | brain | [`26-analytics-views`](brain/26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
-| 28 | brain | [`27-policy-guard`](brain/27-policy-guard/) | Active | Policy packs as data; policy_warning runs before every write |
+| 28 | brain | [`27-policy-guard`](brain/27-policy-guard/) | Done (2026-12-10) | Policy packs as data; policy_warning runs before every write |
 | 29 | brain | [`28-listing-creation-pipeline`](brain/28-listing-creation-pipeline/) | Not started | List-everywhere drafts from an admin product |
 | 30 | brain | [`29-image-pipeline`](brain/29-image-pipeline/) | Not started | Improved photos with before/after approval and undo (creative decision) |
 | 31 | brain | [`30-restock-raise-acts`](brain/30-restock-raise-acts/) | Not started | Confirmed raise of eBay qty after parcels arrive |
