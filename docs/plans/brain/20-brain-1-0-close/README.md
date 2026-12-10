@@ -133,6 +133,35 @@ NOT:  solo or gated beside anything
 4. **Auto-run-gated:** off. Smojo stops at gated phases 9–12 for Justin's go in that chat (standing go does not cover a live settings change or the acceptance sentence). After go, run the local CLI in the PROMPTS block. Do not invent `supabase db push`, a pulse invoke, or a cron.
 5. Close sets Status Done (YYYY-MM-DD) and `**Auto-chain:** off` here, plus Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It marks phase 13 Done without `-Chain`.
 
+## Drill evidence (2026-12-09)
+
+### Phase 9 — Kill-switch drill (owner go 9:45 PM ET; run by Justin in the admin UI)
+
+Justin ran the drill himself in the admin UI, because `settings_update` is admin-only (signed-in admin user; cron and service-key callers are refused).
+
+| Step | Time (ET) | Evidence |
+|---|---|---|
+| Before | — | `acts_enabled` = **true** |
+| Off saved by Justin (Brain → Usage → Kill switch) | 9:51:13 PM | settings decision `f7643d41-9cad-4566-b099-1f43cfef8307` (admin, acted): `acts_enabled` true → **false** |
+| Refusal while off (Find supplier alts, `is_test` item, Preview → Save; `trial_save` checks `acts_enabled`; bell Act skipped to avoid a live write) | ~9:50–9:57 PM | "Acts are switched off (kill switch), so nothing was saved. (brain_settings.acts_enabled is not true.)" |
+| Restored by Justin | 10:03:21 PM | settings decision `80a76449-136b-4083-88e4-502f2702a2aa` (admin, acted): `acts_enabled` false → **true** |
+
+- Read-only check ~10:05 PM ET: `brain_settings.acts_enabled` = **true**.
+- Rows written by the refused save while off: **0** `brain_trial_candidates`, 0 `brain_act_log`.
+- Note: after the restore, at 10:03:27 PM ET, Justin saved and rejected an `is_test` trial candidate "bgf" (`brain_trial_candidates` `edb66362-c565-4d0e-9c0f-6d38ad920ea1`, decision `64e5baaf-95e5-4f03-aa99-fba8d66d2441`, proposed → dismissed). This was after the switch was back on, so it is not part of the refusal proof. No marketplace, payment or outbound call.
+- The settings decisions have `is_test` false (the admin UI does not pass `is_test: true`).
+
+### Phase 11 — Usage governor drill (run by Justin in the admin UI; recorded, not yet marked)
+
+| Step | Time (ET) | Evidence |
+|---|---|---|
+| Before | — | `usage_week_pct` = **26.20** |
+| Set above 70 by Justin (Brain → Usage → Weekly usage %) | 10:03:51 PM | settings decision `c42cd3a8-429c-4dd1-8db4-830ef26caee7` (admin, acted): 26.2 → **75** |
+| Restored by Justin | 10:04:12 PM | settings decision `da3ba8f1-5883-480a-8bc6-34408d932de7` (admin, acted): 75 → **26.2** |
+
+- Read-only check ~10:05 PM ET: `usage_week_pct` = **26.20**, `acts_enabled` = true.
+- Skip rule (plan 09 `isHeavyAllowed`): heavy work skips when `usage_week_pct` is null, unreadable, or >= 70; light checks still run. At 75 heavy work would skip. No Advisor or other heavy job was started.
+- Not marked Done yet: phase 11 depends on phase 10 (restore drill), which is still open. Mark it after phase 10 is Done.
 ## Inspiration
 
 Soft notes only — does not change locks, phases, or Done criteria. Steal list: [../INSPIRATION.md#20-brain-1-0-close](../INSPIRATION.md#20-brain-1-0-close). Sources: [../inspiration/](../inspiration/).
