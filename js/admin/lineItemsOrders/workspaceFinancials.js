@@ -4,6 +4,20 @@
 import { sh } from "./workspaceUtils.js";
 import { moneyFromCents, getOrderSource } from "./dom.js";
 
+// Profit SOT (plan brain/25 phase 10): profit_cents is the only total shown.
+// Earnings, CPI, and label are components. If they do not add up to
+// profit_cents, say the breakdown does not tie instead of showing a second total.
+function componentTieNote(componentCents, profitCents) {
+  if (profitCents == null) return "";
+  const diff = Number(profitCents) - componentCents;
+  if (Math.abs(diff) <= 1) {
+    return `<div class="mt-3 text-[10px] text-black/50 leading-relaxed">Components tie to profit (${moneyFromCents(profitCents)}).</div>`;
+  }
+  return `<div class="mt-3 text-[10px] text-amber-800 leading-relaxed border-l-4 border-amber-400 pl-3"><strong>Breakdown does not tie</strong> to profit (off by ${moneyFromCents(Math.abs(diff))}). The profit shown is the source-of-truth number; the components above are for reference only.</div>`;
+}
+
+const COMPONENT_TAG = '<span class="ml-1 text-black/40">· component</span>';
+
 export function renderFinancials(order, shipment) {
   const isEbay = getOrderSource(order) === "ebay";
   const isAmazon = getOrderSource(order) === "amazon";
@@ -119,16 +133,16 @@ export function renderFinancials(order, shipment) {
       }
       <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="border-4 border-black p-4">
-          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">Landed CPI</div>
+          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">Landed CPI${COMPONENT_TAG}</div>
           <div class="font-black text-lg text-red-600">${moneyFromCents(order.product_cpi_cents)}</div>
           <div class="text-[9px] text-black/50 mt-1">Variant override or product CPI + est. China ship</div>
         </div>
         <div class="border-4 border-black p-4">
-          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">USPS Label</div>
+          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">USPS Label${COMPONENT_TAG}</div>
           <div class="font-black text-lg text-red-600">${moneyFromCents(shipment?.label_cost_cents)}</div>
         </div>
         <div class="border-4 border-black p-4">
-          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">eBay Earnings</div>
+          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">eBay Earnings${COMPONENT_TAG}</div>
           <div class="font-black text-lg ${hasEarnings ? (isEstimated ? "text-amber-700" : "text-emerald-700") : "text-gray-400"}">
             ${hasEarnings ? moneyFromCents(ef.ebay_order_earnings_cents) : "—"}
           </div>
@@ -148,15 +162,14 @@ export function renderFinancials(order, shipment) {
       </div>
       ${
         profitKnown
-          ? `<div class="mt-3 text-[10px] text-black/50 leading-relaxed">
-        <strong>Formula:</strong> eBay earnings (${moneyFromCents(ef?.ebay_order_earnings_cents)}) − Product CPI (${moneyFromCents(order.product_cpi_cents)}) − USPS label (${moneyFromCents(shipment?.label_cost_cents)}) = <strong>${moneyFromCents(profitCents)}</strong>
-      </div>`
+          ? componentTieNote(
+              (ef?.ebay_order_earnings_cents || 0) -
+                (order.product_cpi_cents || 0) -
+                (shipment?.label_cost_cents || 0),
+              profitCents,
+            )
           : `<div class="mt-3 text-[10px] text-amber-700 leading-relaxed border-l-4 border-amber-400 pl-3">
-        Best case: ${moneyFromCents(ef?.ebay_order_earnings_cents)} − ${moneyFromCents(order.product_cpi_cents)} − ${moneyFromCents(shipment?.label_cost_cents)} = <strong>${moneyFromCents(
-                  (ef?.ebay_order_earnings_cents || 0) -
-                    (order.product_cpi_cents || 0) -
-                    (shipment?.label_cost_cents || 0)
-                )}</strong> (overstated until ad fee synced)
+        Profit stays pending until the ad fee syncs. Components so far: earnings ${moneyFromCents(ef?.ebay_order_earnings_cents)}, CPI ${moneyFromCents(order.product_cpi_cents)}, label ${moneyFromCents(shipment?.label_cost_cents)}.
       </div>`
       }
     </section>`;
@@ -224,16 +237,16 @@ export function renderFinancials(order, shipment) {
       ${sh("Cost & Amazon Net Profit")}
       <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="border-4 border-black p-4">
-          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">Landed CPI</div>
+          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">Landed CPI${COMPONENT_TAG}</div>
           <div class="font-black text-lg text-red-600">${moneyFromCents(order.product_cpi_cents)}</div>
           <div class="text-[9px] text-black/50 mt-1">Variant override or product CPI + est. China ship</div>
         </div>
         <div class="border-4 border-black p-4">
-          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">USPS Label</div>
+          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">USPS Label${COMPONENT_TAG}</div>
           <div class="font-black text-lg text-red-600">${moneyFromCents(shipment?.label_cost_cents)}</div>
         </div>
         <div class="border-4 border-black p-4">
-          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">Amazon Earnings</div>
+          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">Amazon Earnings${COMPONENT_TAG}</div>
           <div class="font-black text-lg ${hasEarnings ? "text-emerald-700" : "text-gray-400"}">${hasEarnings ? moneyFromCents(af.amazon_order_earnings_cents) : "—"}</div>
         </div>
         <div class="border-4 border-black p-4 ${profitKnown ? "bg-emerald-50" : "bg-amber-50 border-amber-300"}">
@@ -241,6 +254,12 @@ export function renderFinancials(order, shipment) {
           <div class="font-black text-lg ${profitKnown ? profitColor : "text-amber-600"}">${profitKnown ? moneyFromCents(profitCents) : "—"}</div>
         </div>
       </div>
+      ${profitKnown ? componentTieNote(
+        (af?.amazon_order_earnings_cents || 0) -
+          (order.product_cpi_cents || 0) -
+          (shipment?.label_cost_cents || 0),
+        profitCents,
+      ) : ""}
     </section>`;
   } else {
     // Standard (non-eBay)
@@ -275,12 +294,12 @@ export function renderFinancials(order, shipment) {
       ${sh("Cost & Profit")}
       <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="border-4 border-black p-4">
-          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">Landed CPI</div>
+          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">Landed CPI${COMPONENT_TAG}</div>
           <div class="font-black text-lg text-red-600">${moneyFromCents(order.product_cpi_cents)}</div>
           <div class="text-[9px] text-black/50 mt-1">Variant override or product CPI + est. China ship</div>
         </div>
         <div class="border-4 border-black p-4">
-          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">USPS Label</div>
+          <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">USPS Label${COMPONENT_TAG}</div>
           <div class="font-black text-lg text-red-600">${moneyFromCents(shipment?.label_cost_cents)}</div>
         </div>
         <div class="border-4 border-black p-4 ${marginBg}">
@@ -298,6 +317,14 @@ export function renderFinancials(order, shipment) {
           <div class="font-black text-lg text-emerald-600">${moneyFromCents(order.profit_cents)}</div>
         </div>
       </div>
+      ${componentTieNote(
+        (order.subtotal_paid_cents || 0) +
+          (order.shipping_paid_cents || 0) -
+          (order.refund_amount_cents || 0) -
+          (order.product_cpi_cents || 0) -
+          (shipment?.label_cost_cents || 0),
+        order.profit_cents,
+      )}
     </section>`;
   }
 

@@ -29,6 +29,10 @@
 // site_backorder_flag — admin JWT only, LIGHT, branch BEFORE runAllSensors via _shared/brainSiteActCore.ts (pure).
 // One product-scoped promotions row per confirm; undo sets is_active false; flag-on refuses while eBay/Amazon is live.
 // Settings fail closed. No Stripe, no eBay/Amazon calls, no email/push, never creates direct15.
+// profit_drift — light, cron secret or admin (same auth as store). brain/25-profit-sot-audit phase 8: branches BEFORE
+// runAllSensors and also runs at the end of mode:"store". Compares v_brain_order_profit_parts.profit_cents to
+// v_order_summary_plus.profit_cents (30 days). A break writes one decision + one health bell (dedupe
+// YYYY-MM-DD:profit-drift, ET date). Clean => writes nothing. Counts and cents only; no buyer data.
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bearerToken, constantTimeEqual, corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { runAllSensors } from "../_shared/brainPulseSensors.ts";
@@ -53,6 +57,14 @@ import { runRevivePass } from "../_shared/brainRevive.ts";
 import { loadGovernorState } from "../_shared/brainGovernor.ts";
 import { createSupportDraft, ingestSupportMessages, isSupportAction, moveSupportDraft, parsePasteBody, SupportError } from "../_shared/brainSupport.ts";
 import { getAccessToken } from "../_shared/ebayUtils.ts";
+import {
+  compareProfitDrift,
+  PROFIT_DRIFT_ISSUE_KEY,
+  PROFIT_DRIFT_WINDOW_DAYS,
+  profitDriftDedupeKey,
+  type ProfitDriftResult,
+  type ProfitRow,
+} from "../_shared/brainProfitDriftCore.ts";
 import { buildRestockParcelProposal } from "../_shared/parcelProposal.ts";
 import { isSiteActMode, runSiteAct, type SiteActMode } from "../_shared/brainSiteActCore.ts";
 import { trialLandedMath, type TrialMathInput } from "../_shared/brainTrialMath.ts";
@@ -66,7 +78,8 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "chat" = heavy class (brain/11-push-and-chat phase 6): admin JWT only, runs before sensors, no cron. */
 /** "support" = light class (brain/12-support-drafts phase 6): admin JWT only, runs before sensors, no cron. */
 /** "restock" = light class (brain/13-restock-parcel phase 6): compute-only parcel proposal, runs before sensors, writes nothing. */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | SiteActMode | TrialMode;
+/** "profit_drift" = light class (brain/25-profit-sot-audit phase 8): same auth as store, runs before sensors, no new cron. */
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | SiteActMode | TrialMode;
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -249,6 +262,136 @@ function errMsg(e: unknown): string {
   if (e instanceof Error) return e.message;
   if (e && typeof e === "object" && "message" in e) return String((e as { message?: unknown }).message);
   return String(e);
+}
+
+// ---------------------------------------------------------------
+// brain/25-profit-sot-audit phase 8 — profit_drift (light)
+// ---------------------------------------------------------------
+
+const PROFIT_DRIFT_PAGE = 1000;
+const PROFIT_DRIFT_MAX_PAGES = 100;
+
+/** Paged read (no silent row cap): every session in the window, or throw. */
+async function readProfitWindow(service: SupabaseClient, view: string, sinceIso: string): Promise<ProfitRow[]> {
+  const out: ProfitRow[] = [];
+  for (let page = 0; page < PROFIT_DRIFT_MAX_PAGES; page++) {
+    const from = page * PROFIT_DRIFT_PAGE;
+    const { data, error } = await service
+      .from(view)
+      .select("stripe_checkout_session_id, profit_cents")
+      .gte("order_date", sinceIso)
+      .order("stripe_checkout_session_id", { ascending: true })
+      .range(from, from + PROFIT_DRIFT_PAGE - 1);
+    if (error) throw new Error(view + ": " + error.message);
+    const rows = (data || []) as ProfitRow[];
+    out.push(...rows);
+    if (rows.length < PROFIT_DRIFT_PAGE) return out;
+  }
+  throw new Error(view + ": more than " + PROFIT_DRIFT_PAGE * PROFIT_DRIFT_MAX_PAGES + " rows in window");
+}
+
+type ProfitDriftRun = {
+  ok: boolean;
+  dry_run: boolean;
+  et_date: string;
+  dedupe_key: string;
+  drift: ProfitDriftResult | null;
+  written: number;
+  decision_id?: string | null;
+  decision_created?: boolean;
+  error?: string;
+  detail?: string;
+};
+
+/**
+ * Same helper for mode:"profit_drift" and the end of mode:"store". Clean => writes nothing.
+ * Broken (not dry-run) => decision FIRST (lever health, proposed, light), then one health bell
+ * (severity action, ON CONFLICT DO NOTHING on dedupe_key). Never writes acts_enabled.
+ */
+async function runProfitDrift(service: SupabaseClient, opts: { dryRun: boolean }): Promise<ProfitDriftRun> {
+  const etDate = easternDateKey();
+  const dedupeKey = profitDriftDedupeKey(etDate);
+  const base = { dry_run: opts.dryRun, et_date: etDate, dedupe_key: dedupeKey };
+  let drift: ProfitDriftResult;
+  try {
+    const sinceIso = new Date(Date.now() - PROFIT_DRIFT_WINDOW_DAYS * 86_400_000).toISOString();
+    const [parts, summary] = await Promise.all([
+      readProfitWindow(service, "v_brain_order_profit_parts", sinceIso),
+      readProfitWindow(service, "v_order_summary_plus", sinceIso),
+    ]);
+    drift = compareProfitDrift(parts, summary);
+  } catch (e) {
+    const msg = errMsg(e);
+    console.error(LOG_PREFIX, "profit_drift_read_failed", msg);
+    return { ok: false, ...base, drift: null, written: 0, error: "profit_drift_read_failed", detail: msg };
+  }
+  if (opts.dryRun || !drift.broken) return { ok: true, ...base, drift, written: 0 };
+
+  const title = "Profit tie-out broke (30 days)";
+  const detail = "v_brain_order_profit_parts and v_order_summary_plus disagree: " + drift.sessions_off +
+    " session(s) off by more than 1 cent, 30-day totals differ by " + drift.total_diff_cents + " cents.";
+  const propose = "Run docs/plans/brain/25-profit-sot-audit/TIEOUT.sql read-only and check the profit views before trusting the gate tracker.";
+
+  let decisionId: string;
+  let decisionCreated = false;
+  try {
+    const res = await insertDecision(service, {
+      actor: "profit_drift",
+      lever: "health",
+      usage_class: "light",
+      status: "proposed",
+      platform: "all",
+      dedupe_key: dedupeKey,
+      issue_key: PROFIT_DRIFT_ISSUE_KEY,
+      proposal: propose,
+      rationale: detail,
+      metrics_before: { profit_drift: drift },
+    });
+    decisionId = res.id;
+    decisionCreated = res.created;
+  } catch (e) {
+    const msg = errMsg(e);
+    console.error(LOG_PREFIX, "profit_drift_decision_failed", msg);
+    return { ok: false, ...base, drift, written: 0, error: "profit_drift_decision_failed", detail: msg };
+  }
+
+  const { data: bellData, error: bellErr } = await service
+    .from("brain_notifications")
+    .upsert({
+      dedupe_key: dedupeKey,
+      theme: "health",
+      severity: "action",
+      sku: null,
+      title,
+      detail,
+      propose,
+      created_for_date: etDate,
+      decision_id: decisionId,
+      payload: { item_id: PROFIT_DRIFT_ISSUE_KEY, propose_only: true, profit_drift: drift },
+    }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+    .select("dedupe_key");
+  if (bellErr) {
+    console.error(LOG_PREFIX, "profit_drift_bell_failed", bellErr.message);
+    return { ok: false, ...base, drift, written: 0, decision_id: decisionId, decision_created: decisionCreated, error: "profit_drift_bell_failed", detail: bellErr.message };
+  }
+  const { error: linkErr } = await service
+    .from("brain_notifications")
+    .update({ decision_id: decisionId })
+    .eq("dedupe_key", dedupeKey)
+    .is("decision_id", null);
+  if (linkErr) console.error(LOG_PREFIX, "profit_drift_bell_link_failed", linkErr.message);
+  return { ok: true, ...base, drift, written: (bellData || []).length, decision_id: decisionId, decision_created: decisionCreated };
+}
+
+/** Store wrapper: fails open so a drift error never fails the 7 AM store build. */
+async function runProfitDriftForStore(service: SupabaseClient, dryRun: boolean): Promise<ProfitDriftRun | { ok: false; error: string }> {
+  try {
+    return await runProfitDrift(service, { dryRun });
+  } catch (e) {
+    const msg = errMsg(e);
+    console.error(LOG_PREFIX, "profit_drift_failed_open", msg);
+    return { ok: false, error: msg };
+  }
 }
 
 type DecisionStep = {
@@ -718,6 +861,8 @@ Deno.serve(async (req) => {
       ? "support"
       : body?.mode === "restock"
       ? "restock"
+      : body?.mode === "profit_drift"
+      ? "profit_drift"
       : isTrialMode(body?.mode)
       ? body.mode
       : isSiteActMode(body?.mode)
@@ -1049,6 +1194,13 @@ Deno.serve(async (req) => {
   }
 
 
+  // brain/25-profit-sot-audit phase 8 — profit_drift (light). Same auth as store (cron secret or admin).
+  // Dispatches BEFORE runAllSensors. Clean => zero writes; dry_run => zero writes.
+  if (mode === "profit_drift") {
+    const res = await runProfitDrift(service, { dryRun });
+    return json({ mode: "profit_drift", ...res }, res.ok ? 200 : 500);
+  }
+
   // brain/13-restock-parcel phase 6 — restock parcel calibrate (light, compute-only). Dispatches BEFORE
   // runAllSensors. Never writes brain_notifications or brain_decisions (dry_run is moot: nothing is written);
   // the daily mode:"store" path owns the bell + decision via sensorRestockParcel + buildProposalRow.
@@ -1174,6 +1326,7 @@ Deno.serve(async (req) => {
       const stored = new Set(alreadyStored);
       // Decision log: report only, insert nothing.
       const { would_log, decision_check } = await countWouldLog(service, rows);
+      const profitDrift = await runProfitDriftForStore(service, true);
       return json({
         ok: true,
         mode: "store",
@@ -1187,6 +1340,7 @@ Deno.serve(async (req) => {
         would_log,
         decision_check,
         score_ranking: scoreRanking,
+        profit_drift: profitDrift,
         rows,
       });
     }
@@ -1194,6 +1348,7 @@ Deno.serve(async (req) => {
     // Empty or non-actionable day writes nothing to the bell, but the 14-day age rule still runs (phase 8).
     if (rows.length === 0) {
       const expiry = await runExpiry(service, createdForDate, rows);
+      const profitDrift = await runProfitDriftForStore(service, false);
       return json({
         ok: true,
         mode: "store",
@@ -1204,6 +1359,7 @@ Deno.serve(async (req) => {
         expired_count: expiry.expired_count,
         expire_error: expiry.expire_error,
         score_ranking: scoreRanking,
+        profit_drift: profitDrift,
       });
     }
 
@@ -1244,6 +1400,9 @@ Deno.serve(async (req) => {
     // brain/11 phase 6: one admin digest push (light). Awaited so JSON carries push_error; never fails the store.
     const push = await sendActionDigest(service, supabaseUrl, cronSecret, freshAction, createdForDate);
 
+    // brain/25 phase 8: profit tie-out check at the end of store (light, fails open).
+    const profitDrift = await runProfitDriftForStore(service, false);
+
     return json({
       ok: true,
       mode: "store",
@@ -1260,6 +1419,7 @@ Deno.serve(async (req) => {
       expired_count: expiry.expired_count,
       expire_error: expiry.expire_error,
       score_ranking: scoreRanking,
+      profit_drift: profitDrift,
     });
   }
   const text = formatPulseText(pkg);

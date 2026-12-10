@@ -544,6 +544,23 @@ async function applyLineItemsDeepLink(urlParams) {
  * ✅ Server-side KPIs (totals across ALL matching rows)
  * Uses rpc_order_kpis() via fetchOrderKpis()
  */
+function renderKpiProfitNote(kpiEl, k) {
+  let note = document.getElementById("kpiProfitNote");
+  if (!note) {
+    note = document.createElement("div");
+    note.id = "kpiProfitNote";
+    note.className = "mt-1 text-[10px] sm:text-[11px] font-bold leading-snug text-gray-500 whitespace-normal break-words";
+    kpiEl.insertAdjacentElement("afterend", note);
+  }
+  const pending = Number(k?.profit_pending_count ?? 0);
+  const pendingText = pending > 0
+    ? `${pending} order${pending === 1 ? "" : "s"} pending (not in total)`
+    : "0 pending";
+  note.textContent = `Tools not in this number · ${pendingText}`;
+  note.classList.toggle("text-amber-700", pending > 0);
+  note.classList.toggle("text-gray-500", pending === 0);
+}
+
 async function updateKpisServer() {
   try {
     const filters = readFilters();
@@ -551,7 +568,11 @@ async function updateKpisServer() {
 
     if (els.kpiOrders) els.kpiOrders.textContent = String(k?.orders_count ?? 0);
     if (els.kpiRevenue) els.kpiRevenue.textContent = moneyFromCents(k?.revenue_cents ?? 0);
-    if (els.kpiProfit) els.kpiProfit.textContent = moneyFromCents(k?.profit_cents ?? 0);
+    if (els.kpiProfit) {
+      // Profit SOT (plan brain/25 phase 10): the big number is profit_cents only.
+      els.kpiProfit.textContent = moneyFromCents(k?.profit_cents ?? 0);
+      renderKpiProfitNote(els.kpiProfit, k);
+    }
     if (els.kpiUnfulfilled) {
       const unfulfilled = Number(k?.unfulfilled_count ?? 0);
       els.kpiUnfulfilled.textContent = String(unfulfilled);

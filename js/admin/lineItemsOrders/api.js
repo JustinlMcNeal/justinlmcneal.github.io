@@ -170,55 +170,19 @@ export async function fetchOrderDetails(stripe_checkout_session_id) {
     }
   }
 
-  // Cost & profit for the modal.
-  // Use JS-calculated CPI (sum of per-item costs) so section 5 matches the
-  // per-item CPI display. Fall back to view values for orders where products
-  // aren't in the table (unmatched legacy items).
+  // CPI shown in the modal (per-item JS sum, view fallback for unmatched legacy items).
+  // Display component only. It does not feed profit.
   const viewCpiCents = Number(orderData.product_cost_total_cents || 0)
     + Number(orderData.supplier_ship_total_cents || 0);
   const productCpiCents = calculatedCostCents > 0 ? calculatedCostCents : viewCpiCents;
-  const labelCostCents = shipment?.label_cost_cents || 0;
-  const refundCents = Number(refund?.refund_amount_cents || 0);
   const refundReason = refund?.refund_reason || orderData.refund_reason || null;
-  const totalPaid = Number(orderData.total_paid_cents || 0);
 
-  // Smart profit based on order type and refund reason.
-  // eBay: use Finance API earnings as revenue (ebay_order_earnings_cents already nets
-  //   out the SALE-embedded FVF AND any separately-billed per-order NON_SALE_CHARGE fees).
-  //   When finance_status is 'estimated' (ad fee not yet captured), the view returns NULL
-  //   for ebay_net_profit_cents to avoid overstating — we mirror that here.
-  // Standard: use total_paid_cents minus all costs.
-  let profitCents;
-  const ebayFinStatus = ebayFinancials?.finance_status;
-  const isEstimatedEbay = ebayFinStatus === "estimated"; // ad fee not yet captured
-  if (isEbayOrder && ebayFinancials?.ebay_order_earnings_cents != null && !isEstimatedEbay) {
-    const earnings = Number(ebayFinancials.ebay_order_earnings_cents);
-    if (orderData.refund_status === "full" && (!refundReason || refundReason === "cancelled_before_ship")) {
-      profitCents = 0;
-    } else {
-      // earnings excludes eBay fees (FVF + per-order ad fees) and eBay-collected tax
-      profitCents = earnings - productCpiCents - labelCostCents - refundCents;
-    }
-  } else if (isEbayOrder && isEstimatedEbay) {
-    // Ad fee not yet billed by eBay — profit unknown; set null so UI shows estimate badge
-    profitCents = null;
-  } else if (isAmazonOrder && amazonFinancials?.amazon_net_profit_cents != null) {
-    profitCents = Number(amazonFinancials.amazon_net_profit_cents);
-  } else if (orderData.refund_status === "full" && (!refundReason || refundReason === "cancelled_before_ship")) {
-    // Never shipped / cancelled → no costs incurred → $0 profit
-    profitCents = 0;
-  } else if (refundReason === "returned") {
-    // Customer returned → product cost is sunk, no label cost
-    profitCents = totalPaid - refundCents - productCpiCents;
-  } else {
-    // refunded_kept_item, partial, or no refund → standard calc
-    profitCents = totalPaid - productCpiCents - labelCostCents - refundCents;
-  }
-
+  // Profit SOT (plan brain/25 phase 9): v_order_summary_plus.profit_cents is the only
+  // profit figure. The modal no longer rebuilds it from earnings/total_paid minus costs.
+  // Null (e.g. eBay finance_status 'estimated') stays null and reads as pending.
   const orderWithCost = {
     ...orderData,
     product_cpi_cents: productCpiCents,
-    profit_cents: profitCents,
     refund: refund || null,
     refund_reason: refundReason,
     ebay_financials: ebayFinancials,
@@ -791,6 +755,84 @@ export async function finalizeKkOrderReservations({
   return data;
 }
 
+const KPI_PAGE_SIZE = 1000;
+const GATE_TRACKER = "v_brain_gate_tracker";
+const GATE_SLICE_BY_PLATFORM = { all: "all", ebay: "ebay", kk: "site" };
+
+/**
+ * Read every row of a filtered SUMMARY query in pages (no silent row cap).
+ * buildQuery must return a fresh filtered query each call.
+ */
+async function fetchAllSummaryRows(buildQuery) {
+  const rows = [];
+  let total = null;
+  for (let from = 0; ; from += KPI_PAGE_SIZE) {
+    const { data, error, count } = await buildQuery(from === 0)
+      .order("order_date", { ascending: false })
+      .order("stripe_checkout_session_id", { ascending: true })
+      .range(from, from + KPI_PAGE_SIZE - 1);
+    if (error) throw error;
+    if (from === 0 && typeof count === "number") total = count;
+    const page = data || [];
+    rows.push(...page);
+    if (page.length === 0) break;
+    if (total != null ? rows.length >= total : page.length < KPI_PAGE_SIZE) break;
+  }
+  return rows;
+}
+
+/** Sum profit_cents; null is pending, never coerced to 0. */
+function sumSotProfit(rows) {
+  let profitCents = 0;
+  let pricedCount = 0;
+  let pendingCount = 0;
+  for (const r of rows || []) {
+    if (r.profit_cents == null) {
+      pendingCount += 1;
+    } else {
+      profitCents += Number(r.profit_cents);
+      pricedCount += 1;
+    }
+  }
+  return { profit_cents: profitCents, profit_priced_count: pricedCount, profit_pending_count: pendingCount };
+}
+
+function isoDay(d) {
+  return d.toISOString().slice(0, 10);
+}
+
+/** True when the filter window is the trailing 30 days (dateFrom = today - 30, open or today end). */
+function isTrailing30Window(dateFrom, dateTo) {
+  const from = String(dateFrom || "").trim();
+  const to = String(dateTo || "").trim();
+  if (!from) return false;
+  const now = new Date();
+  const startOk = [29, 30, 31].some((n) => isoDay(new Date(now.getTime() - n * 86400000)) === from);
+  if (!startOk) return false;
+  if (!to) return true;
+  return to >= isoDay(new Date(now.getTime() - 86400000));
+}
+
+/** Trailing-30-day SOT totals from v_brain_gate_tracker (same profit_cents sums). */
+async function fetchGateTrackerProfit(slice) {
+  const { data, error } = await supabase
+    .from(GATE_TRACKER)
+    .select("slice, profit_cents, priced_count, pending_count, tools_reminder")
+    .eq("slice", slice)
+    .maybeSingle();
+  if (error || !data) {
+    if (error) console.warn("[fetchOrderKpis] gate tracker read failed:", error.message);
+    return null;
+  }
+  return {
+    profit_cents: Number(data.profit_cents ?? 0),
+    profit_priced_count: Number(data.priced_count ?? 0),
+    profit_pending_count: Number(data.pending_count ?? 0),
+    profit_source: GATE_TRACKER,
+    tools_reminder: data.tools_reminder || null,
+  };
+}
+
 export async function fetchOrderKpis({
   q = "",
   status = "",
@@ -801,6 +843,15 @@ export async function fetchOrderKpis({
 } = {}) {
   const platformVal = String(platform || "").trim().toLowerCase();
   const usePlatformScopedKpis = platformVal && platformVal !== "all";
+  const emptyProfit = { profit_cents: 0, profit_priced_count: 0, profit_pending_count: 0 };
+
+  // Trailing 30 days, no extra filters, platform all/eBay/KK: read the gate tracker.
+  const gateSlice = GATE_SLICE_BY_PLATFORM[platformVal || "all"];
+  const noExtraFilters = !String(q || "").trim() && !String(status || "").trim()
+    && !String(reviewStatus || "").trim();
+  const gateProfitPromise = gateSlice && noExtraFilters && isTrailing30Window(dateFrom, dateTo)
+    ? fetchGateTrackerProfit(gateSlice)
+    : Promise.resolve(null);
 
   if (!usePlatformScopedKpis) {
     const { data, error } = await supabase.rpc("rpc_order_kpis", {
@@ -822,32 +873,25 @@ export async function fetchOrderKpis({
       refunded_cents: 0,
     };
 
-    let profitQ = supabase
-      .from(SUMMARY)
-      .select("profit_cents")
-      .order("order_date", { ascending: false })
-      .limit(500);
-
     const ctx = await resolveListFilterContext({ q, status, dateFrom, dateTo, reviewStatus });
-    if (ctx.empty) return { ...baseKpis, profit_cents: 0 };
+    if (ctx.empty) return { ...baseKpis, ...emptyProfit };
 
-    profitQ = applyListFilters(
-      profitQ,
+    const gateProfit = await gateProfitPromise;
+    if (gateProfit) return { ...baseKpis, ...gateProfit };
+
+    // Sum SOT profit_cents over the whole filtered window (paged, no 500-row cap).
+    const profitRows = await fetchAllSummaryRows((withCount) => applyListFilters(
+      supabase
+        .from(SUMMARY)
+        .select("stripe_checkout_session_id, profit_cents", withCount ? { count: "exact" } : undefined),
       { dateFrom, dateTo, platform: "" },
       ctx,
-    );
-
-    const { data: profitRows, error: profitErr } = await profitQ;
-    if (profitErr) throw profitErr;
-
-    let totalProfit = 0;
-    for (const r of profitRows || []) {
-      totalProfit += Number(r.profit_cents || 0);
-    }
+    ));
 
     return {
       ...baseKpis,
-      profit_cents: totalProfit,
+      ...sumSotProfit(profitRows),
+      profit_source: SUMMARY,
     };
   }
 
@@ -856,43 +900,32 @@ export async function fetchOrderKpis({
     return {
       orders_count: 0,
       revenue_cents: 0,
-      profit_cents: 0,
       unfulfilled_count: 0,
       refunded_count: 0,
       refunded_cents: 0,
+      ...emptyProfit,
     };
   }
 
-  let kpiQ = supabase
-    .from(SUMMARY)
-    .select(
-      "total_paid_cents, refund_amount_cents, refund_status, profit_cents, label_status",
-    )
-    .order("order_date", { ascending: false })
-    .limit(10000);
-
-  kpiQ = applyListFilters(kpiQ, { dateFrom, dateTo, platform: platformVal }, ctx);
-
-  let countQ = supabase.from(SUMMARY).select("*", { count: "exact", head: true });
-  countQ = applyListFilters(countQ, { dateFrom, dateTo, platform: platformVal }, ctx);
-
-  const [{ data: kpiRows, error: kpiErr }, { count, error: countErr }] = await Promise.all([
-    kpiQ,
-    countQ,
-  ]);
-  if (kpiErr) throw kpiErr;
-  if (countErr) throw countErr;
+  const kpiRows = await fetchAllSummaryRows((withCount) => applyListFilters(
+    supabase
+      .from(SUMMARY)
+      .select(
+        "stripe_checkout_session_id, total_paid_cents, refund_amount_cents, refund_status, profit_cents, label_status",
+        withCount ? { count: "exact" } : undefined,
+      ),
+    { dateFrom, dateTo, platform: platformVal },
+    ctx,
+  ));
 
   let revenueCents = 0;
-  let profitCents = 0;
   let unfulfilledCount = 0;
   let refundedCount = 0;
   let refundedCents = 0;
 
-  for (const r of kpiRows || []) {
+  for (const r of kpiRows) {
     revenueCents +=
       Number(r.total_paid_cents || 0) - Number(r.refund_amount_cents || 0);
-    profitCents += Number(r.profit_cents || 0);
     if ((r.label_status || "pending") === "pending") unfulfilledCount += 1;
     if (r.refund_status) {
       refundedCount += 1;
@@ -900,13 +933,16 @@ export async function fetchOrderKpis({
     }
   }
 
+  const gateProfit = await gateProfitPromise;
+  const profit = gateProfit || { ...sumSotProfit(kpiRows), profit_source: SUMMARY };
+
   return {
-    orders_count: Number(count ?? (kpiRows || []).length),
+    orders_count: kpiRows.length,
     revenue_cents: revenueCents,
-    profit_cents: profitCents,
     unfulfilled_count: unfulfilledCount,
     refunded_count: refundedCount,
     refunded_cents: refundedCents,
+    ...profit,
   };
 }
 

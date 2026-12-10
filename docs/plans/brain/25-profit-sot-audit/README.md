@@ -4,9 +4,9 @@
 
 **Done when:** `v_order_summary_plus.profit_cents` is still the only profit figure; an eBay order whose finance status is `estimated` no longer falls through to a fee-blind fallback; the Orders KPI no longer treats a silent 500-row cap or a null coerced to 0 as a full total; `v_brain_order_profit_parts` and `v_brain_gate_tracker` exist with no anon grant; a light `profit_drift` check inside the existing 7 AM pulse raises one existing `health` bell when the 30-day tie-out breaks; a live sample of real orders is written up in `EVIDENCE.md`; the phone feed shows all / eBay / site distance to $100 / $150 / $200 and says tools are not in the number.
 
-**Status:** Active
+**Status:** Done (2026-12-09)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 12, 13, 14
 
@@ -14,7 +14,7 @@
 
 Gated phases apply SQL, deploy `brain-ebay-pulse`, read live orders, or insert one internal bell. They do not write a marketplace, spend, email or push a customer, or push to main. Smojo runs 12-14 under the standing go (2026-12-07) with the CLI in each PROMPTS block.
 
-**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/PROFIT-SOT.md`](../01-foundation/PROFIT-SOT.md) · [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · Orders KPI [`../../../js/admin/lineItemsOrders/api.js`](../../../js/admin/lineItemsOrders/api.js) · profit views [`../../../supabase/migrations/20260822_update_order_summary_landed_cpi.sql`](../../../supabase/migrations/20260822_update_order_summary_landed_cpi.sql) · finances sync [`../../../supabase/functions/ebay-sync-finances/index.ts`](../../../supabase/functions/ebay-sync-finances/index.ts)
+**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · runbook [`RUNBOOK.md`](RUNBOOK.md) · feed [`FEED.md`](FEED.md) · evidence [`EVIDENCE.md`](EVIDENCE.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/PROFIT-SOT.md`](../01-foundation/PROFIT-SOT.md) · [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · Orders KPI [`../../../js/admin/lineItemsOrders/api.js`](../../../js/admin/lineItemsOrders/api.js) · profit views [`../../../supabase/migrations/20260822_update_order_summary_landed_cpi.sql`](../../../supabase/migrations/20260822_update_order_summary_landed_cpi.sql) · finances sync [`../../../supabase/functions/ebay-sync-finances/index.ts`](../../../supabase/functions/ebay-sync-finances/index.ts)
 
 ## Why
 
@@ -31,6 +31,61 @@ Gates ($100 / $150 / $200) and every later score read this number. The view, the
 | Site slice was "not ebay and not amazon," which is not the Orders KK filter. Modal profit is a second formula. | eBay slice matches `applyPlatformFilter` (`ebay_%`, which covers live `ebay_api_` ids). Site slice is `cs_live_%` or `cs_test_%`. The displayed total stays `profit_cents`. |
 | Smojo slug was `complete plan brain/profit-sot-audit`. | `"complete plan 25-profit-sot-audit"`. |
 | Prefix `20270212` was only a reservation. | Free on 2026-12-08: no `supabase/migrations/20270212*` file and no other plan README reserves it. Neighbors: plan 23 `20270210`, plan 26 `20270213`. `20270211` is unused and is not this plan's prefix. |
+
+## Phase 1 findings
+
+Read-only pass on 2026-12-09 (repo files only; no SQL run, no API called). Plan 05 is `Done (2026-12-07 …)` and `supabase/functions/_shared/brainLog.ts` exists. Plans 26 and 27 are `Not started`, so nothing else has `brain-ebay-pulse` open.
+
+| Topic | Finding (file:line) |
+|---|---|
+| Filter column | `order_date`. `applyListFilters` uses `gte/lte("order_date", …)` (`api.js` 573-574); list and KPI queries order by `order_date` desc. |
+| 500-row cap | All-platform `fetchOrderKpis` takes base KPIs from `rpc_order_kpis`, then re-sums profit from `v_order_summary_plus` with `.limit(500)` (`api.js` ~830-834). No count check, so a wider window silently undercounts. The platform-scoped path uses `.limit(10000)`, which the PostgREST max-rows setting may still cap. Phase 1 did not check that setting. |
+| Null coerced to 0 | Both KPI paths add `Number(r.profit_cents \|\| 0)` (`api.js` ~844 and ~893), so pending or estimated rows count as $0 rather than as pending. |
+| Modal overwrite | `fetchOrderDetails` builds `profit_cents` from its own earnings-minus-CPI-minus-label-minus-refund formula and returns it as `profit_cents` (`api.js` 190-221). It does not use the view value. It does null `estimated` eBay, but its refund and returned branches differ from `v_order_financials`. |
+| Estimated fallthrough | `v_order_summary_plus` (`20260822` 339-350) is `COALESCE(CASE ep.finance_status IN ('complete','estimated_no_ad_fee') …, CASE ap … , f.profit_cents)`. For `estimated` (and also `partial` / `pending_finances` / `missing`), the eBay arm is null, so the row falls through to fee-blind `v_order_financials.profit_cents`. Confirmed. |
+| Grants on summary view | **The locked README assumption is stale.** `20260822` line 358 grants `anon, authenticated`. Later, `20261103_security_phase3_security_invoker_views.sql` sets `security_invoker = true` on all public views (86-112) and, for `v_order_summary_plus`, `v_order_financials`, `v_ebay_order_profit`, and `v_amazon_order_profit`, runs `REVOKE ALL … FROM anon` + `GRANT SELECT … TO authenticated, service_role` (120-212). Repo state: invoker on, no anon. Phase 4 should restore *that* state (invoker true, authenticated + service_role, no anon), not the 20260822 anon grant. Phase 12/13 should confirm the live catalog. |
+| Shipment duplication | `fulfillment_shipments` is upserted `onConflict: "stripe_checkout_session_id"` in `ebay-sync-orders` 340, `ebay-webhook` 241, `shippo-create-label` 336, and `amazonOrderSyncUtils` 571. PostgREST upsert requires a unique or PK constraint on that column, so one session maps to at most one shipment row. **No aggregation is needed in phase 4.** The table DDL is not in repo migrations; phase 13 can confirm the constraint live. |
+| Stripe fee | No fee or `balance_transaction` read in `stripe-webhook/index.ts`, and no `stripe_fee` column in any migration. Site profit is gross of Stripe fees. Recorded as a gap only. |
+| SALE amount vs fees | `ebay-sync-finances` stores `amount_cents = abs(txn.amount)` and `total_fee_cents = abs(txn.totalFeeAmount)` (329-330). eBay's SALE `amount` is already net of the sale-embedded fees. `v_ebay_order_profit` subtracts only `NON_SALE_CHARGE` ad fees (`ebay_order_earnings_cents`) and never subtracts `sale_fee_cents` again, which is consistent. **No fee-math change.** One SALE row per order is assumed (upsert key `transaction_id`, not session). |
+| Theme `health` | Already on the `PulseItem["theme"]` union (`brainPulseUtils.ts` 7-17), and `THEME_LEVERS.health = "health"` (`brainLogCore.ts` 81). No theme to add. |
+| Pulse modes | `type Mode = "preview" \| "send" \| "store" \| "score" \| "evaluate" \| "heartbeat" \| "chat" \| "support" \| "restock" \| SiteActMode \| TrialMode` (`brain-ebay-pulse/index.ts` 69). The body mode parse is at ~695-725, and the pre-sensor branches follow it. |
+| Function count | 101 function dirs with `index.ts` (excluding `_shared`). `supabase/config.toml` has 18 `[functions.*]` blocks. |
+| Prefix `20270212` | No `supabase/migrations/2027021*` file exists. Only this plan reserves `20270212`; plan 26 names it only as a neighbor and owns `20270213`. `20270211` is unused. |
+
+## Phase 3 decision (function cap)
+
+Decided 2026-12-09 (docs only; nothing deployed or scheduled). The repo is at the function cap, so this plan extends `brain-ebay-pulse` and adds nothing new.
+
+| Topic | Decision |
+|---|---|
+| Mode | `profit_drift` is a new member of the `Mode` union on `brain-ebay-pulse` (`index.ts` line 69). It returns before `runAllSensors`. |
+| Trigger | The same helper runs at the end of the existing `mode === "store"` branch (`index.ts` ~1155). No new trigger. |
+| Job | Cron job `brain-notifications-build-7am-et` (`scripts/supabase/brain-notifications-cron.sql`, `0 11,12 * * *` UTC, body `{"mode":"store"}`). Its schedule and body stay unchanged. |
+| Usage class | `light`. One read-only compare, at most one bell and one `proposed` decision per ET day. No marketplace call. |
+| No new cron | No `cron.schedule` is added or changed. |
+| No new function | No new function dir and no new `[functions.*]` block in `supabase/config.toml`. |
+| `verify_jwt` | Stays `false` on `[functions.brain-ebay-pulse]` (`config.toml` 419-421). The deploy keeps `--no-verify-jwt`. |
+| Theme | The bell theme stays `health`, already on `PulseItem["theme"]`. `THEME_LEVERS` is not edited (`THEME_LEVERS.health = "health"`). No theme is added. |
+
+## Phase 8 drift mode
+
+Code only on 2026-12-09 (not deployed). `brain-ebay-pulse` mode `profit_drift` (light, same auth as `store`) branches before `runAllSensors`, and the same helper runs at the end of `mode store` (fails open). Pure compare is `supabase/functions/_shared/brainProfitDriftCore.ts`. It pages both views (no 500 cap) for 30 days on `order_date`. A break is a session off by more than 1 cent, a session in only one view, or totals off by more than 100 cents. A break writes one decision (lever `health`, `proposed`, `light`) then one bell (theme `health`, severity `action`). **Dedupe key:** `YYYY-MM-DD:profit-drift` (America/New_York date). A clean or `dry_run` result writes nothing. Payload is counts and cents only. Self-test: `node scripts/brain/25-profit-sot-audit-p8-selftest.mjs`.
+
+## Phase 12 apply (live)
+
+Applied and deployed 2026-12-09 (ET) under the standing go. No new function: still 101 function dirs and 18 `[functions.*]` blocks in `config.toml`. No TIEOUT run, no eBay or Stripe call, no push to main.
+
+| Step | Result |
+|---|---|
+| `20270212_v_order_summary_estimated_null.sql` | APPLIED via `brain-exec-sql.mjs --file` |
+| `20270212b_v_brain_order_profit_parts.sql` | APPLIED |
+| `20270212c_v_brain_gate_tracker.sql` | APPLIED |
+| `supabase functions deploy brain-ebay-pulse --no-verify-jwt` | Deployed (CLI v2.72.4) |
+| `invoke-brain-pulse.mjs --unauth-check` | PASS: unauthenticated POST -> **401** |
+| Grants on `v_brain_order_profit_parts` | anon: none. authenticated: SELECT (plus default table privileges). service_role: SELECT (plus default). postgres: owner. |
+| Grants on `v_brain_gate_tracker` | anon: none. authenticated: SELECT (plus default). service_role: SELECT (plus default). postgres: owner. |
+
+Note: Supabase default privileges also give authenticated and service_role INSERT/UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER on the new views. Both views aggregate or join, so they are not auto-updatable. Left as is (not in phase 12 scope).
 
 ## Not this plan
 
