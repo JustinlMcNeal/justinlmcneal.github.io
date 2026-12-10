@@ -4,47 +4,65 @@
 
 **Done when:** Justin's sign-off sentence is in this README, the 30-day window shows zero unaudited marketplace writes, drills were restored to their prior settings, and the plan README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and the roadmap row say Done with Brain 1.0 accepted.
 
-**Status:** Not started
+**Status:** Active
 
-**Auto-chain:** off
+**Auto-chain:** on
+
 **Gated phases:** 9, 10, 11, 12
+
 **Auto-run-gated:** off
 
-Phase 12 is the owner's acceptance sentence after the 30-day window. Drills must restore the prior value.
+Phases 9–11 change live `brain_settings` and restore them in the same visit. Phase 12 is Justin's acceptance sentence after the 30-day window. Standing go does not cover those steps. **Auto-run-gated** stays off.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · vision [`../01-foundation/VISION.md`](../01-foundation/VISION.md) · autonomy [`../01-foundation/AUTONOMY.md`](../01-foundation/AUTONOMY.md) · usage [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md)
 
 ## Why
 
-ENDGAME defines Brain 1.0 as plans 05–20: senses, memory, safe acts, learning, operations, reaching Justin, and self-government, proven on live data. This folder is the audit and the signature. It does not add a channel.
+ENDGAME defines Brain 1.0 as plans 05–20: senses, memory, safe acts, learning, operations, reaching Justin, and self-government, proven on live data. This folder is the audit and the signature. It does not add a channel, a table, a theme, or an edge function.
+
+## What the 2026-12-08 audit fixed
+
+| Gap | Fix |
+|---|---|
+| Promote could proceed on a partial read. Phase 7 treated `docs/ops/brain-advisor.md` as optional. | Hard-stop unless plans **05–19** are `Done`, or this README already names a written waiver for that plan. Silence does not waive. A missing Advisor digest or a missing plan 18 README is a gap. |
+| Execution locks told workers to add themes on `brainPulseUtils.ts` and listed pulse, safe-act, sensors, `amazonAuthUtils.ts`, and `adminNav.js` as solo edits. Shared files said this plan edits none of those. | No new theme. Do not edit `PulseItem` or `brainLogCore` `THEME_LEVERS`. This plan edits status docs and four ops files, and calls plan 09's existing drill commands. |
+| Gated prompts said "Run by Auto" and pasted Pulse, Cron, Deploy, and RLS CLI this close never uses. Close used `-Chain`. | Owner-go CLI for the settings check, the plan 09 kill-switch restore, the backup drill, the usage restore, and a SELECT-only window query. Close marks Done without `-Chain`. |
+| Smojo slug was `complete plan brain/brain-1-0-close`. | `"complete plan 20-brain-1-0-close"`. |
+| A failed evidence query, or `loadEbayDoNotListProductIds` returning an empty set on lookup error, could be read as clear. | Fail closed. An error is not zero unaudited writes. Empty-on-error is not a do-not-list clearance. |
+| Boilerplate required a self-test module and a "confirm the prefix before writing SQL" line. | No module, no self-test, no migration. Do not claim `20270207` or `20270208`. Plan 18 owns `20270205`, plan 19 owns `20270206`, plan 22 owns `20270209`. |
 
 ## Not this plan
 
 - Amazon, social creative, or TikTok (plans 21–23, behind fiscal gates).
-- New marketplace behavior, new tables, or new edge functions.
-- A second profit figure. Gates and evidence use Orders-page profit (PROFIT-SOT).
+- New marketplace behavior, new tables, new themes, or new edge functions.
+- A second profit figure. Gates and evidence use Orders-page profit (PROFIT-SOT), settled `finance_status` `complete` and `estimated_no_ad_fee` only.
 - Printing secret values. The orphan sweep lists secret names only.
+- A reserved migration prefix. This plan writes no SQL file.
 
-## Decisions / Locked
+## Decisions / locked
 
 | Topic | Decision |
 |---|---|
-| Dependency | Plans 05 through 19 are Done before this plan promotes. A written owner override in this README can waive a named plan; silence does not. |
-| 100% table | Senses, Remembers, Acts safely, Learns, Operates, Reaches Justin, Governs itself (ENDGAME). One live proof each, written into `docs/ops/brain-1-0-audit.md`. |
+| Dependency | Plans 05 through 19 are `Done` before this plan promotes. A written owner waiver already in this README can name a plan to skip. Silence does not. Phase 1 does not write the waiver. |
+| 100% table | Senses, Remembers, Acts safely, Learns, Operates, Reaches Justin, Governs itself (ENDGAME). One live proof each, written into `docs/ops/brain-1-0-audit.md`. A query error is a gap. |
 | Always human | End listing, supplier payment, spend, gate raises, do-not-list acts, backorder SKUs on marketplaces. |
-| Window | 30 calendar days after the start date phase 4 writes. Every marketplace write in that window has a decision row and an act-log row. |
-| Advisor schedule | If plan 18 recorded "weekly Smojo dispatch, no cron", that documented task plus one published digest counts as the Advisor proof. A missing pg_cron row is not a fail in that case. |
-| Plan 02 | Confirm plan 11's resolution. If 02 is still Parked, the audit says so in one sentence. Do not reopen email delivery here. |
-| Drills | Kill switch, restore (plan 09 drill), usage governor. Each drill restores the previous value in the same visit. |
+| Window | 30 calendar days after the start date phase 4 writes. Every marketplace write in that window has a decision row and an act-log row. A failed query is not a zero. |
+| Advisor schedule | Plan 18's README is the proof. When that README says weekly Smojo dispatch and no cron, that sentence plus one published digest counts. A missing pg_cron row is not a fail in that case. A missing digest, or a missing plan 18 README, is a gap. Do not invent a cron. |
+| Plan 02 | Plan 11's README is the resolution. The audit sentence says 02 is Done, or still Parked, with the pointer plan 11 left. Do not reopen email delivery. |
+| Drills | Kill switch, restore (plan 09 drill), usage governor. Each drill restores the previous value in the same visit. Settings changes go through existing `settings_update` (`is_test: true`), not a raw table write. |
 | Sign-off | Close cannot run until the README contains the sentence `Brain 1.0 accepted` from Justin. |
 | Usage | Evidence queries are light. Do not start Advisor, sourcing research, or image generation to produce the audit. |
+| Levers | This plan adds no experiment. A proof that cites a lever uses plan 07 `canonicalLever` and `windowFor` only. Do not hardcode day counts. |
+| Migration | No file. Leave `20270207` and `20270208` unclaimed. |
 
 ## Constraints
 
-- Workers never call eBay, Amazon, TikTok, or social APIs. Read-only SQL is allowed in phases 3 and 5. Live setting changes are phases 9–11 (Auto, owner go).
+- Workers never call eBay, Amazon, TikTok, or social APIs. Read-only SQL is allowed in phases 3 and 5. Live setting changes are phases 9–11 (owner go in that chat).
 - Phase 12 is gated so auto-chain does not dispatch it on day 1 and then block the plan. Its Exit carries the 30-day rule.
 - Function-cap history: 100 deployed functions, with retirements recorded in plan 02 and plan 04 evidence. The sweep compares repo folders, `supabase/config.toml`, and a read-only functions list. It deletes nothing.
 - Time-gated Exit (phase 12): the calendar date is at least 30 days after the ISO date stored under "Window start" in this README.
+- Do-not-list evidence reads `products.ebay_do_not_list` directly. Proceed only when the value is exactly `false`. `loadEbayDoNotListProductIds` returns an empty set on lookup error (`ebayDoNotList.ts`). That empty set is not clearance.
+- Profit evidence sums `v_order_summary_plus.profit_cents` for `finance_status` in (`complete`, `estimated_no_ad_fee`) only. Tools stay outside the number.
 
 ## Open owner questions
 
@@ -55,38 +73,43 @@ ENDGAME defines Brain 1.0 as plans 05–20: senses, memory, safe acts, learning,
 
 ## Shared files
 
-Close edits this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. Drills write `brain_settings` only long enough to prove the switch, then restore it. New docs: `docs/ops/brain-1-0-audit.md`, `docs/ops/brain-1-0-sweep.md`, `docs/ops/brain-1-0-runbook.md`, `docs/ops/brain-1-0-handoff.md`. No pulse, nav, or marketplace function edits.
+Close edits this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. Drills write `brain_settings` only through the existing plan 09 `settings_update` path, then restore the prior value. The restore drill runs `scripts/brain/brain-backup-restore-drill.mjs` (transaction rolled back). New docs: `docs/ops/brain-1-0-audit.md`, `docs/ops/brain-1-0-sweep.md`, `docs/ops/brain-1-0-runbook.md`, `docs/ops/brain-1-0-handoff.md`, and `docs/ops/brain-1-0-window.sql` (SELECT only).
+
+Does not edit `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `brainPulseUtils.ts`, `brainLogCore.ts`, `amazonAuthUtils.ts`, `js/shared/adminNav.js`, or `pages/admin/brain.html`. No `PulseItem` theme. No `THEME_LEVERS` key. No `BELL_THEME_PAGES` key.
 
 ## Parallel chats
 
 ```text
-OK:   phases 5 and 6 together after phase 1 (orphan sweep, plan 02 check)
-NOT:  drills beside each other. They share brain_settings. solo and gated stay alone.
+OK:   after phase 1, phase 2 (audit skeleton) beside phase 5 (sweep file)
+NOT:  phase 6 beside phase 3 (same audit file). Phase 6 waits on 3.
+NOT:  drills 9-11 beside each other. They share brain_settings.
+NOT:  solo or gated beside anything
 ```
 
 ## Execution locks
 
-- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
-- Proof is Node 24: `node scripts/brain/20-brain-1-0-close-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
-- SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
-- Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
-- `insertDecision` only with status `proposed` or `approved`. Later statuses use the plan 05 transition helper: `approved` to `acted`, `approved` to `inconclusive`, `acted` to `reverted`. No self-transition. Experiment outcome `keep` leaves an acted decision acted. `revert` transitions only when undo runs. `inconclusive` transitions a decision only from `approved` when the act never applied. Do not DELETE `brain_decisions`.
-- Every new `brain_notifications` row stamps `decision_id` and an idempotent `dedupe_key`. No bell with a null `decision_id`. New themes are added to `PulseItem["theme"]` and `THEME_LEVERS` in `brainPulseUtils.ts`. If this plan does not edit `js/shared/adminNav.js`, do not edit `BELL_THEME_PAGES` (plan 10 owns it).
-- Smoke rows set `payload.is_test` true. Score, profit, and cover queries skip them.
-- Fail closed unless `ebay_do_not_list === false`. Never auto-end a listing.
-- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `amazonAuthUtils.ts`, and `js/shared/adminNav.js`. Do not edit one of those beside another plan that touches it. Serialize pulse edits and pulse deploys with any neighbor that touches pulse. Keep modes `preview`, `send`, and `store`. Branch a special mode before `runAllSensors` when that mode must not scan.
-- A scan, dry run, or preview that finds nothing writes zero rows.
-- The kill-switch drill turns `acts_enabled` off, proves a write path refuses before any marketplace call, then restores the prior value. Do not leave it off.
-- The usage drill restores the prior `usage_week_pct`. The restore drill does not replace `orders` or `products`.
-- Phase 12 Exit is true only when the window start plus 30 days has passed, the unaudited-write query is in the README, and Justin's sentence is present. Do not sign for him.
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** off. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- This plan adds no module and no `scripts/brain/20-brain-1-0-close-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Do not add a `node:` import under `supabase/functions/`.
+- No migration file and no `supabase db push`. Read-only checks use `node scripts/supabase/brain-exec-sql.mjs --file ...`. A query error is a gap, not a zero.
+- No deploy and no `supabase functions download`.
+- Do not `insertDecision` from this plan. Plan 09 `settings_update` already logs the drill. Do not DELETE `brain_decisions`.
+- No new `brain_notifications` row. Do not edit `PulseItem["theme"]` or `THEME_LEVERS`.
+- Drills pass `is_test: true` on `settings_update`. Score, profit, and cover queries skip `is_test` rows.
+- Fail closed unless `ebay_do_not_list === false`. Never treat `loadEbayDoNotListProductIds` empty-on-error as clearance. Never auto-end a listing.
+- Files this plan may edit: this README, the three indexes, the four `docs/ops/brain-1-0-*.md` files, and `docs/ops/brain-1-0-window.sql` (SELECT only). Do not edit `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `brainPulseUtils.ts`, `brainLogCore.ts`, `amazonAuthUtils.ts`, or `js/shared/adminNav.js`.
+- The kill-switch drill turns `acts_enabled` off, proves `preview` refuses `kill_switch_off` before any marketplace call, then restores the prior value. Do not leave it off.
+- The usage drill restores the prior `usage_week_pct`, including null. The restore drill does not replace `orders` or `products`.
+- Phase 12 Exit is true only when the window start plus 30 days has passed, the unaudited-write query succeeded and is in the README, and Justin's sentence is present. Do not sign for him.
+- No reserved migration prefix. Do not take `20270205` (plan 18), `20270206` (plan 19), `20270207`, `20270208`, or `20270209` (plan 22).
+- Settled profit evidence is `finance_status` `complete` or `estimated_no_ad_fee` only. Lever citations use `canonicalLever` and `windowFor` only.
 
 ## How to execute
 
-1. Leave **Auto-chain:** off until promote. Promote (phase 1, once Depends are Done) sets Status Active and **Auto-chain:** on, and leaves **Auto-run-gated** as written here.
-2. After promote, one command: tell Smojo `complete plan brain/brain-1-0-close`. Smojo runs each eligible phase as its own job until the plan is Done or a phase is Blocked.
-3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
-4. **Auto-run-gated:** off. Smojo stops at each gated phase and waits for owner go in that chat. Standing go does not cover it. After the go, run the local CLI in the PROMPTS block. Do not invent `supabase db push`.
-5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.
+1. Wait until plans **05–19** are `Done`, or this README already names a written waiver. Leave **Auto-chain:** off until promote.
+2. **One-command start (`Smojo`):** tell Smojo `"complete plan 20-brain-1-0-close"`. Smojo verifies 05–19 are `Done` or waived in writing here, sets `**Status:** Active` and `**Auto-chain:** on` (leaves `**Auto-run-gated:** off`), updates indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
+3. Chat slug: `Do KK brain/brain-1-0-close phase N` (one phase per chat).
+4. **Auto-run-gated:** off. Smojo stops at gated phases 9–12 for Justin's go in that chat (standing go does not cover a live settings change or the acceptance sentence). After go, run the local CLI in the PROMPTS block. Do not invent `supabase db push`, a pulse invoke, or a cron.
+5. Close sets Status Done (YYYY-MM-DD) and `**Auto-chain:** off` here, plus Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It marks phase 13 Done without `-Chain`.
 
 ## Inspiration
 

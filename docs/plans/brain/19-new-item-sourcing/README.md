@@ -4,9 +4,9 @@
 
 **Done when:** The slot helper refuses a shortlist over $50 or over 4 SKUs; the ban-risk policy is in `docs/ops/brain-research-ban-risk.md`; `docs/ops/brain-trial-sourcing.md` is linked; one dry-run candidate is saved and then rejected with a `brain_decisions` row whose lever is `supplier`; Baestao MCP stays off. Every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-09)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 9, 10, 11
 
@@ -14,7 +14,7 @@
 
 Gated work is internal only: apply the trial table, redeploy `brain-ebay-pulse` (no new function), then one fictional `is_test` preview → save → reject. Trial modes do no outbound HTTP. No marketplace write, no spend, no customer email or push, no push to `main`. Smojo runs phases 9–11 under owner standing go (2026-12-07) via the local CLI in each PROMPTS block.
 
-**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · endgame [`../ENDGAME.md`](../ENDGAME.md) · future [`../01-foundation/FUTURE.md`](../01-foundation/FUTURE.md) · channels [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · do-not-list [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md) · fiscal [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · decisions [`../05-decision-log/`](../05-decision-log/) · settings [`../09-trust-and-seatbelts/`](../09-trust-and-seatbelts/) · parcel [`../13-restock-parcel/`](../13-restock-parcel/) · site [`../17-site-pod/`](../17-site-pod/) · parcel math [`../../../../js/admin/parcelImports/utils/parcelPlanMath.js`](../../../../js/admin/parcelImports/utils/parcelPlanMath.js)
+**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · endgame [`../ENDGAME.md`](../ENDGAME.md) · future [`../01-foundation/FUTURE.md`](../01-foundation/FUTURE.md) · channels [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · do-not-list [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md) · fiscal [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · decisions [`../05-decision-log/`](../05-decision-log/) · settings [`../09-trust-and-seatbelts/`](../09-trust-and-seatbelts/) · parcel [`../13-restock-parcel/`](../13-restock-parcel/) · site [`../17-site-pod/`](../17-site-pod/) · parcel math [`../../../../js/admin/parcelImports/utils/parcelPlanMath.js`](../../../../js/admin/parcelImports/utils/parcelPlanMath.js) · runbook [`brain-trial-sourcing.md`](../../../ops/brain-trial-sourcing.md)
 
 ## Why
 

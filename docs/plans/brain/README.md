@@ -27,8 +27,8 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`16-pricing-ads-acts/`](16-pricing-ads-acts/) | Done (2026-12-09) | Ads, Best Offer, price inside floors (trust milestone) |
 | [`17-site-pod/`](17-site-pod/) | Done (2026-12-09) | KK site sensors, fire sale, backorder, CTA rotation |
 | [`18-advisor/`](18-advisor/) | Done (2026-12-09) | Weekly Advisor digest |
-| [`19-new-item-sourcing/`](19-new-item-sourcing/) | Active | Trial-SKU sourcing pipeline, Baestao decision |
-| [`20-brain-1-0-close/`](20-brain-1-0-close/) | Not started | **Brain 1.0** acceptance (eBay + site) |
+| [`19-new-item-sourcing/`](19-new-item-sourcing/) | Done (2026-12-09) | Trial-SKU sourcing pipeline, Baestao decision |
+| [`20-brain-1-0-close/`](20-brain-1-0-close/) | Active | **Brain 1.0** acceptance (eBay + site) |
 | [`21-amazon-pod/`](21-amazon-pod/) | Not started | Amazon on the Brain — gated at ~$150/mo profit |
 | [`22-social-creative-pod/`](22-social-creative-pod/) | Not started | Creative + social to site — gated at ~$200/mo profit |
 | [`23-tiktok-shop/`](23-tiktok-shop/) | Not started | TikTok Shop after Amazon is stable |

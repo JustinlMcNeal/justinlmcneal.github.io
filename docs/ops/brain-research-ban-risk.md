@@ -1,6 +1,6 @@
 # Brain research: ban-risk policy
 
-Plan: [`docs/plans/brain/19-new-item-sourcing`](../plans/brain/19-new-item-sourcing/README.md) · channels: [`CHANNELS.md`](../plans/brain/01-foundation/CHANNELS.md) · do-not-list: [`DO-NOT-LIST.md`](../plans/brain/01-foundation/DO-NOT-LIST.md) · trial sourcing: `brain-trial-sourcing.md` (added by a later phase of plan 19)
+Plan: [`docs/plans/brain/19-new-item-sourcing`](../plans/brain/19-new-item-sourcing/README.md) · channels: [`CHANNELS.md`](../plans/brain/01-foundation/CHANNELS.md) · do-not-list: [`DO-NOT-LIST.md`](../plans/brain/01-foundation/DO-NOT-LIST.md) · trial sourcing: [`brain-trial-sourcing.md`](brain-trial-sourcing.md)
 
 ## Summary
 

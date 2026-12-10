@@ -24,8 +24,8 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 17 | brain | [`16-pricing-ads-acts`](brain/16-pricing-ads-acts/) | Done (2026-12-09) | Ads, Best Offer, price inside floors |
 | 18 | brain | [`17-site-pod`](brain/17-site-pod/) | Done (2026-12-09) | KK site sensors, fire sale, backorder, CTA rotation |
 | 19 | brain | [`18-advisor`](brain/18-advisor/) | Done (2026-12-09) | Weekly Advisor |
-| 20 | brain | [`19-new-item-sourcing`](brain/19-new-item-sourcing/) | Active | Trial-SKU sourcing pipeline |
-| 21 | brain | [`20-brain-1-0-close`](brain/20-brain-1-0-close/) | Not started | **Brain 1.0** acceptance (eBay + site) |
+| 20 | brain | [`19-new-item-sourcing`](brain/19-new-item-sourcing/) | Done (2026-12-09) | Trial-SKU sourcing pipeline |
+| 21 | brain | [`20-brain-1-0-close`](brain/20-brain-1-0-close/) | Active | **Brain 1.0** acceptance (eBay + site) |
 | 22 | brain | [`21-amazon-pod`](brain/21-amazon-pod/) | Not started | Amazon pod, gated ~$150/mo profit |
 | 23 | brain | [`22-social-creative-pod`](brain/22-social-creative-pod/) | Not started | Creative + social, gated ~$200/mo profit |
 | 24 | brain | [`23-tiktok-shop`](brain/23-tiktok-shop/) | Not started | TikTok Shop after Amazon is stable |
