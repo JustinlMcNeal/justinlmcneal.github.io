@@ -27,7 +27,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/16-pricing-ads-acts/`](brain/16-pricing-ads-acts/) | Done (2026-12-09) | Ads, Best Offer, price inside floors |
 | [`brain/17-site-pod/`](brain/17-site-pod/) | Done (2026-12-09) | KK site sensors, fire sale, backorder, CTA rotation |
 | [`brain/18-advisor/`](brain/18-advisor/) | Done (2026-12-09) | Weekly Advisor digest |
-| [`brain/19-new-item-sourcing/`](brain/19-new-item-sourcing/) | Not started | Trial-SKU sourcing pipeline |
+| [`brain/19-new-item-sourcing/`](brain/19-new-item-sourcing/) | Active | Trial-SKU sourcing pipeline |
 | [`brain/20-brain-1-0-close/`](brain/20-brain-1-0-close/) | Not started | Brain 1.0 acceptance (eBay + site) |
 | [`brain/21-amazon-pod/`](brain/21-amazon-pod/) | Not started | Amazon pod, gated ~$150/mo profit |
 | [`brain/22-social-creative-pod/`](brain/22-social-creative-pod/) | Not started | Creative + social, gated ~$200/mo profit |
