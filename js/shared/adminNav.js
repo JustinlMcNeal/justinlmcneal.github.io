@@ -263,6 +263,7 @@ function priceActMessage(res) {
 }
 
 function safeActMessage(res) {
+  if (!res && lastSafeActQueued) return 'Could not reach Brain. Saved; it retries when you are back online. Check Recent acts.';
   if (!res) return 'Safe acts are unavailable right now.';
   const plain = SAFE_ACT_ERRORS[res.error] || '';
   const reason = typeof res.reason === 'string' ? res.reason : '';
@@ -270,8 +271,8 @@ function safeActMessage(res) {
   return plain || reason || 'Safe acts are unavailable right now.';
 }
 
-/** POST to brain-safe-act; returns the JSON body (refusals included) or null if unreachable. */
-async function callSafeAct(body) {
+/** POST to brain-safe-act once; returns the JSON body (refusals included) or null if unreachable. */
+async function callSafeActOnce(body) {
   try {
     const sb = getSupabaseClient();
     if (!sb?.functions) return null;
@@ -291,6 +292,69 @@ async function callSafeAct(body) {
     console.debug('[adminNav] safe act unavailable:', err);
     return null;
   }
+}
+
+// Offline retry (brain/38-crew-bots-and-mobile phase 10). A confirm that got no reply at all from
+// brain-safe-act (offline, network drop) is saved by notification id in localStorage 'kk-brain-retry'
+// and sent to brain-safe-act again on 'online'. A refusal is a reply, so it is never retried.
+// Nothing counts as done without brain-safe-act's own answer. A bundle create (no undo) is never queued.
+const RETRY_KEY = 'kk-brain-retry';
+const RETRY_MODES = new Set(['confirm', 'listing_confirm', 'price_confirm', 'bundle_confirm_discount']);
+let lastSafeActQueued = false;
+let retryRunning = false;
+
+function readRetryQueue() {
+  try {
+    const v = JSON.parse(localStorage.getItem(RETRY_KEY) || '[]');
+    return Array.isArray(v) ? v.filter((x) => x && x.notification_id && RETRY_MODES.has(x.mode)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRetryQueue(q) {
+  try {
+    if (q.length) localStorage.setItem(RETRY_KEY, JSON.stringify(q.slice(-20)));
+    else localStorage.removeItem(RETRY_KEY);
+  } catch { /* storage blocked: retry just does not persist */ }
+}
+
+function queueSafeActRetry(body) {
+  const q = readRetryQueue().filter((x) => String(x.notification_id) !== String(body.notification_id));
+  q.push({ ...body, queued_at: new Date().toISOString() });
+  writeRetryQueue(q);
+}
+
+/** POST to brain-safe-act; on no reply, a confirm is queued for the online retry. */
+async function callSafeAct(body, opts = {}) {
+  lastSafeActQueued = false;
+  const res = await callSafeActOnce(body);
+  if (!res && !opts.noQueue && body && body.notification_id && RETRY_MODES.has(body.mode)) {
+    queueSafeActRetry(body);
+    lastSafeActQueued = true;
+  }
+  return res;
+}
+
+/** Send queued confirms to brain-safe-act again. Returns how many got a reply (done or refused). */
+async function retryQueuedSafeActs() {
+  if (retryRunning || (typeof navigator !== 'undefined' && navigator.onLine === false)) return 0;
+  const queued = readRetryQueue();
+  if (!queued.length) return 0;
+  retryRunning = true;
+  const settled = new Set();
+  try {
+    for (const item of queued) {
+      const { queued_at, ...body } = item;
+      const res = await callSafeActOnce(body);
+      if (res) settled.add(String(item.notification_id));
+    }
+  } finally {
+    // Keep anything still unanswered plus anything queued while this ran.
+    writeRetryQueue(readRetryQueue().filter((x) => !settled.has(String(x.notification_id))));
+    retryRunning = false;
+  }
+  return settled.size;
 }
 
 function formatQtyLines(lines, onlyActs = false) {
@@ -385,11 +449,11 @@ async function wireBell() {
     }
     let btn = '';
     if (st?.phase === 'preview' && st.preview?.notification_id) {
-      btn = '<button type="button" data-bell-confirm class="text-[11px] font-bold px-2 py-0.5 bg-red-600 text-white rounded hover:bg-red-700">Confirm change</button>';
+      btn = '<button type="button" data-bell-confirm class="text-xs font-bold px-3 py-2 min-h-[44px] touch-manipulation bg-red-600 text-white rounded hover:bg-red-700">Confirm change</button>';
     } else if (st?.phase === 'done' && st.done?.act_log_id) {
-      btn = '<button type="button" data-bell-listing-undo class="text-[11px] px-2 py-0.5 border border-black/30 rounded hover:border-black">Undo</button>';
+      btn = '<button type="button" data-bell-listing-undo class="text-xs px-3 py-2 min-h-[44px] touch-manipulation border border-black/30 rounded hover:border-black">Undo</button>';
     } else if (st?.phase !== 'done' && st?.phase !== 'undone') {
-      btn = '<button type="button" data-bell-preview class="text-[11px] font-bold px-2 py-0.5 border border-black rounded hover:bg-black hover:text-white"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking\u2026' : 'Review change') + '</button>';
+      btn = '<button type="button" data-bell-preview class="text-xs font-bold px-3 py-2 min-h-[44px] touch-manipulation border border-black rounded hover:bg-black hover:text-white"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking\u2026' : 'Review change') + '</button>';
     }
     return { body, btn };
   };
@@ -430,11 +494,11 @@ async function wireBell() {
     if (st?.phase === 'done') {
       // Undo only for a discount whose previous percent was stored (phase 6). A create never gets Undo or End.
       if (kind === 'discount' && st.done?.act_log_id && st.done?.previous_percent !== null && st.done?.previous_percent !== undefined) {
-        btn = '<button type="button" data-bell-bundle-undo class="text-[11px] px-2 py-0.5 border border-black/30 rounded hover:border-black">Undo</button>';
+        btn = '<button type="button" data-bell-bundle-undo class="text-xs px-3 py-2 min-h-[44px] touch-manipulation border border-black/30 rounded hover:border-black">Undo</button>';
       }
     } else if (st?.phase !== 'undone') {
       const label = busy ? 'Working\u2026' : kind === 'create' ? 'Confirm create (no undo)' : 'Confirm change';
-      btn = '<button type="button" data-bell-confirm class="text-[11px] font-bold px-2 py-0.5 bg-red-600 text-white rounded hover:bg-red-700"' + (busy ? ' disabled' : '') + '>' + escapeBellText(label) + '</button>';
+      btn = '<button type="button" data-bell-confirm class="text-xs font-bold px-3 py-2 min-h-[44px] touch-manipulation bg-red-600 text-white rounded hover:bg-red-700"' + (busy ? ' disabled' : '') + '>' + escapeBellText(label) + '</button>';
     }
     return { body, btn };
   };
@@ -468,11 +532,11 @@ async function wireBell() {
     let btn = '';
     if (!known) return { body, btn };
     if (st?.phase === 'preview' && st.preview?.notification_id) {
-      btn = '<button type="button" data-bell-confirm class="text-[11px] font-bold px-2 py-0.5 bg-red-600 text-white rounded hover:bg-red-700">Confirm change</button>';
+      btn = '<button type="button" data-bell-confirm class="text-xs font-bold px-3 py-2 min-h-[44px] touch-manipulation bg-red-600 text-white rounded hover:bg-red-700">Confirm change</button>';
     } else if (st?.phase === 'done' && st.done?.act_log_id) {
-      btn = '<button type="button" data-bell-price-undo class="text-[11px] px-2 py-0.5 border border-black/30 rounded hover:border-black">Undo</button>';
+      btn = '<button type="button" data-bell-price-undo class="text-xs px-3 py-2 min-h-[44px] touch-manipulation border border-black/30 rounded hover:border-black">Undo</button>';
     } else if (st?.phase !== 'done' && st?.phase !== 'undone') {
-      btn = '<button type="button" data-bell-preview class="text-[11px] font-bold px-2 py-0.5 border border-black rounded hover:bg-black hover:text-white"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking\u2026' : 'Review change') + '</button>';
+      btn = '<button type="button" data-bell-preview class="text-xs font-bold px-3 py-2 min-h-[44px] touch-manipulation border border-black rounded hover:bg-black hover:text-white"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking\u2026' : 'Review change') + '</button>';
     }
     return { body, btn };
   };
@@ -503,9 +567,9 @@ async function wireBell() {
     }
     let btn = '';
     if (st?.phase === 'preview' && st.preview?.can_confirm) {
-      btn = '<button type="button" data-bell-confirm class="text-[11px] font-bold px-2 py-0.5 bg-red-600 text-white rounded hover:bg-red-700">Confirm change</button>';
+      btn = '<button type="button" data-bell-confirm class="text-xs font-bold px-3 py-2 min-h-[44px] touch-manipulation bg-red-600 text-white rounded hover:bg-red-700">Confirm change</button>';
     } else if (st?.phase !== 'done') {
-      btn = '<button type="button" data-bell-preview class="text-[11px] font-bold px-2 py-0.5 border border-black rounded hover:bg-black hover:text-white"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking\u2026' : 'Confirm') + '</button>';
+      btn = '<button type="button" data-bell-preview class="text-xs font-bold px-3 py-2 min-h-[44px] touch-manipulation border border-black rounded hover:bg-black hover:text-white"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking\u2026' : 'Confirm') + '</button>';
     }
     return { body, btn };
   };
@@ -562,7 +626,7 @@ async function wireBell() {
         + '<span class="text-black/70">' + escapeBellText(qty) + '</span> '
         + '<span class="text-black/50">' + escapeBellText(a.undo_of ? 'undo' : a.status) + ' \u00b7 ' + escapeBellText(formatActTime(a.created_at)) + '</span>'
         + '</div>'
-        + (canUndo ? '<button type="button" data-act-undo class="text-[11px] px-2 py-0.5 border border-black/30 rounded hover:border-black">Undo</button>' : '')
+        + (canUndo ? '<button type="button" data-act-undo class="text-xs px-3 py-2 min-h-[44px] touch-manipulation border border-black/30 rounded hover:border-black">Undo</button>' : '')
         + '</li>';
     }).join('');
     recentBox.innerHTML = '<p class="text-[11px] font-bold uppercase tracking-wide text-black/60">Recent acts</p>'
@@ -616,8 +680,8 @@ async function wireBell() {
         + (sa ? sa.body : '')
         + '<div class="mt-1 flex flex-wrap gap-2">'
         + (sa ? sa.btn : '')
-        + (r.theme === LISTING_THEME ? '' : '<button type="button" data-bell-act class="text-[11px] font-bold px-2 py-0.5 bg-black text-white rounded hover:bg-black/80">Act</button>')
-        + '<button type="button" data-bell-dismiss class="text-[11px] px-2 py-0.5 border border-black/20 rounded hover:border-black/50">Dismiss</button>'
+        + (r.theme === LISTING_THEME ? '' : '<button type="button" data-bell-act class="text-xs font-bold px-3 py-2 min-h-[44px] touch-manipulation bg-black text-white rounded hover:bg-black/80">Act</button>')
+        + '<button type="button" data-bell-dismiss class="text-xs px-3 py-2 min-h-[44px] touch-manipulation border border-black/20 rounded hover:border-black/50">Dismiss</button>'
         + '</div>'
         + '</div>'
         + '</div>'
@@ -891,6 +955,15 @@ async function wireBell() {
     if (isAct) window.location.href = bellItemHref(row);
   });
 
+  // Offline retry: send saved confirms again when the phone comes back online.
+  const flushRetries = async () => {
+    const n = await retryQueuedSafeActs();
+    if (!n) return;
+    recentMsg = n + ' saved change' + (n === 1 ? '' : 's') + ' sent to Brain again. See Recent acts.';
+    await loadRecentActs();
+  };
+  window.addEventListener('online', () => { flushRetries(); });
+
   recentBox.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-act-undo]');
     if (!btn) return;
@@ -956,6 +1029,7 @@ async function wireBell() {
     }
     rows = Array.isArray(data) ? data : [];
     render();
+    flushRetries();
   } catch (err) {
     console.debug('[adminNav] bell unavailable:', err);
     hideBell();

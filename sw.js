@@ -128,7 +128,10 @@ self.addEventListener('push', (event) => {
     badge: '/imgs/icons/icon-96x96.png',
     image: data.image || undefined,
     vibrate: [100, 50, 100],
-    data: { url: data.url || '/' },
+    data: {
+      url: data.url || '/',
+      notification_id: data.notification_id ?? data.notificationId ?? null,
+    },
     actions: data.actions || [
       { action: 'open', title: 'Open' },
       { action: 'dismiss', title: 'Dismiss' }
@@ -148,7 +151,15 @@ self.addEventListener('notificationclick', (event) => {
 
   if (event.action === 'dismiss') return;
 
-  const targetUrl = event.notification.data?.url || '/';
+  // Approve / Undo only open the Brain confirm screen. The worker never calls an act endpoint.
+  let targetUrl = event.notification.data?.url || '/';
+  if (event.action === 'approve' || event.action === 'undo') {
+    const brainUrl = new URL('/pages/admin/brain.html', self.location.origin);
+    brainUrl.searchParams.set('action', event.action);
+    const nid = event.notification.data?.notification_id;
+    if (nid != null && nid !== '') brainUrl.searchParams.set('notification_id', String(nid));
+    targetUrl = brainUrl.href;
+  }
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true })
