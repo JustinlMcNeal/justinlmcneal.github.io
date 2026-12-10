@@ -34,10 +34,21 @@ await check("module token line matches INGEST.md", () =>
 await check("TOKEN_HELPER path exists", () => !lines[0].startsWith("TOKEN_HELPER:") || existsSync(join(ROOT, lines[0].trim().slice(14).trim())));
 await check("NO_TOKEN_HELPER status constant is ingest_not_configured", () => P.POLICY_INGEST_NOT_CONFIGURED === "ingest_not_configured");
 
-// ---- only the two documented GETs
-await check("exactly two endpoints, both GET, the documented paths", () =>
-  P.POLICY_INGEST_GETS.length === 2 && P.POLICY_INGEST_GETS.every((g) => g.method === "GET") &&
-  P.POLICY_INGEST_GETS.map((g) => g.path).join(",") === "/sell/compliance/v1/listing_violation_summary,/sell/analytics/v1/seller_standards_profile");
+// ---- only the seller standards GET (Sell Compliance API decommissioned 2026-03-30)
+await check("only seller_standards_profile is called, GET, no compliance path", () =>
+  P.POLICY_INGEST_GETS.length === 1 && P.POLICY_INGEST_GETS.every((g) => g.method === "GET") &&
+  P.POLICY_INGEST_GETS[0].path === "/sell/analytics/v1/seller_standards_profile");
+await check("decommissioned compliance read is recorded as skipped, not a failure", () => {
+  const c = P.complianceDecommissionedRead();
+  const onlySkipped = P.buildPolicyIngestRows([c, rd("seller_standards_profile", true, { profiles: [], below_standard: false })], DATE);
+  return c.skipped === true && c.error === "decommissioned_2026_03_30" && c.http === null &&
+    onlySkipped.bell.severity === "info" && !/: read failed/.test(onlySkipped.bell.title) &&
+    onlySkipped.decision.policy_flags.failed_reads.length === 0 &&
+    onlySkipped.decision.policy_flags.compliance_api === "decommissioned_2026_03_30" &&
+    /Seller Hub > Performance/.test(onlySkipped.bell.detail);
+});
+await check("pulse records the skipped compliance read and fetches only POLICY_INGEST_GETS", () =>
+  /reads\.push\(complianceDecommissionedRead\(\)\);/.test(PULSE) && !/fetch\([^)]*compliance/.test(PULSE));
 await check("endpoint list is frozen", () => Object.isFrozen(P.POLICY_INGEST_GETS));
 
 // ---- pure summaries (counts only)

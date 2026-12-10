@@ -554,11 +554,17 @@ export interface PolicyIngestGet {
   path: string;
 }
 
-/** The ONLY eBay endpoints policy_ingest may call. Both are GET. */
+/**
+ * The ONLY eBay endpoint policy_ingest may call (GET). The Sell Compliance API
+ * (listing_violation_summary) was decommissioned by eBay on 2026-03-30; it is never called and is
+ * recorded as skipped (POLICY_COMPLIANCE_DECOMMISSIONED). Justin checks compliance by hand in
+ * Seller Hub > Performance (owner 2026-12-10).
+ */
 export const POLICY_INGEST_GETS: readonly PolicyIngestGet[] = Object.freeze([
-  { key: "listing_violation_summary", method: "GET", path: "/sell/compliance/v1/listing_violation_summary" },
   { key: "seller_standards_profile", method: "GET", path: "/sell/analytics/v1/seller_standards_profile" },
 ] as PolicyIngestGet[]);
+
+export const POLICY_COMPLIANCE_DECOMMISSIONED = "decommissioned_2026_03_30";
 
 export interface PolicyIngestRead {
   key: string;
@@ -568,6 +574,21 @@ export interface PolicyIngestRead {
   /** Short error label (eBay error message / scope error), never a token or listing body. */
   error: string | null;
   summary: Record<string, unknown>;
+  /** true when the read was deliberately not made (not a failure, never bells). */
+  skipped?: boolean;
+}
+
+/** Recorded entry for the decommissioned Sell Compliance read. No call, not a failure. */
+export function complianceDecommissionedRead(): PolicyIngestRead {
+  return {
+    key: "listing_violation_summary",
+    path: "/sell/compliance/v1/listing_violation_summary",
+    http: null,
+    ok: false,
+    error: POLICY_COMPLIANCE_DECOMMISSIONED,
+    summary: {},
+    skipped: true,
+  };
 }
 
 function num(v: unknown): number {
@@ -623,11 +644,12 @@ export function buildPolicyIngestRows(reads: PolicyIngestRead[], etDate: string)
   const std = rs.find((r) => r.key === "seller_standards_profile");
   const violTotal = viol && viol.ok ? num((viol.summary as Record<string, unknown>).total_listings) : 0;
   const below = Boolean(std && std.ok && (std.summary as Record<string, unknown>).below_standard);
-  const failed = rs.filter((r) => !r.ok);
+  const failed = rs.filter((r) => !r.ok && !r.skipped);
+  const violSkipped = Boolean(viol && viol.skipped);
   const needsLook = violTotal > 0 || below || failed.length > 0;
   const key = etDate + ":policy-ingest";
   const parts: string[] = [];
-  if (viol) parts.push(viol.ok ? violTotal + " listing(s) with compliance violations" : "violation summary not read (" + (viol.error ?? "error") + ")");
+  if (viol) parts.push(violSkipped ? "compliance not checked by API (decommissioned 2026-03-30; check Seller Hub > Performance by hand)" : viol.ok ? violTotal + " listing(s) with compliance violations" : "violation summary not read (" + (viol.error ?? "error") + ")");
   if (std) parts.push(std.ok ? (below ? "seller standards BELOW_STANDARD" : "seller standards ok") : "seller standards not read (" + (std.error ?? "error") + ")");
   const detail = "eBay compliance read: " + parts.join("; ") + ". Read only; nothing was frozen or changed.";
   let propose = violTotal > 0
@@ -640,6 +662,7 @@ export function buildPolicyIngestRows(reads: PolicyIngestRead[], etDate: string)
   if (propose.length > 1000) propose = propose.slice(0, 997) + "...";
   const flags = {
     source: PULSE_POLICY_SOURCE,
+    compliance_api: violSkipped ? POLICY_COMPLIANCE_DECOMMISSIONED : viol ? "read" : "absent",
     mode: POLICY_INGEST_MODE,
     token_line: POLICY_INGEST_TOKEN_LINE,
     reads: rs.map((r) => ({ key: r.key, path: r.path, http: r.http, ok: r.ok, error: r.error, summary: r.summary })),

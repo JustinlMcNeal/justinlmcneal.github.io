@@ -30,3 +30,12 @@ Ran once: `node scripts/supabase/invoke-brain-pulse.mjs --mode policy_ingest` (T
 - Ingest wrote one decision `2f08f8aa-4699-4680-80db-ca94bbde3131` (lever `policy`, proposed, is_test false) and one bell `6d6b8eae-47ca-47a1-a05b-9c664da15b9e` (theme `policy_warning`, severity action, title "eBay compliance read: read failed", dedupe_key `2026-12-10:policy-ingest`, created 2026-12-10T06:28:57Z = 1:28 AM ET).
 - acts_enabled: true before and after.
 - Outcome: Blocked. Neither official read returned data.
+## Phase 13 accepted (Justin, 1:30 AM ET 2026-12-10)
+
+Justin said "accept 13": the failed official reads above are phase 13's recorded result. He agreed the brain should stop calling the decommissioned eBay Compliance API.
+
+- `policy_ingest` no longer calls `listing_violation_summary`. It records it as skipped (`decommissioned_2026_03_30`), which is not counted as a failure and never makes a "read failed" bell by itself.
+- `seller_standards_profile` is unchanged. Its 403 scope result stays the recorded result (INGEST.md).
+- No cron calls `policy_ingest` (checked `cron.job`), so the bell does not recur on a schedule.
+- Self-tests: p7 18/18, p10 28/28, p14 21/21. `brain-ebay-pulse` redeployed; PASS: unauthenticated POST brain-ebay-pulse -> 401.
+- eBay was not called again for this fix.

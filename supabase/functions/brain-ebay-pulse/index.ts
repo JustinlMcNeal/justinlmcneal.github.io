@@ -71,6 +71,7 @@ import { buildRestockParcelProposal } from "../_shared/parcelProposal.ts";
 import {
   type BrainPolicyResult,
   buildPolicyIngestRows,
+  complianceDecommissionedRead,
   checkBrainPolicy,
   ingestErrorLabel,
   POLICY_INGEST_GETS,
@@ -967,6 +968,8 @@ async function runPolicyIngest(service: SupabaseClient, opts: { dryRun: boolean 
       reads.push({ key: g.key, path: g.path, http: null, ok: false, error: "fetch_error: " + errMsg(e).slice(0, 160), summary: {} });
     }
   }
+  // Sell Compliance API decommissioned 2026-03-30: recorded as skipped, never called, never a failure.
+  reads.push(complianceDecommissionedRead());
   const rows = buildPolicyIngestRows(reads, etDate);
   const base = { mode: POLICY_INGEST_MODE, et_date: etDate, dry_run: opts.dryRun, dedupe_key: rows.bell.dedupe_key, reads: reads.map((r) => ({ key: r.key, http: r.http, ok: r.ok, error: r.error, summary: r.summary })) };
   if (opts.dryRun) return { ok: true, http: 200, body: { ok: true, ...base, would_write: 2, written: 0 } };
