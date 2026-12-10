@@ -77,3 +77,20 @@ When a webhook wakes you with JSON containing `task` (and optional `context`, `s
 2. Do the task in this repo.
 3. Report result in this chat (what changed, what’s next, blockers).
 4. If the task is a KK plan phase, follow that phase’s `PROMPTS.md` block (and `context`) exactly.
+
+## Usage-saving rules (2026-12-09)
+
+- **Lean reads:** each job reads DO-NOT-LIST.md, the target plan's README and PHASES, and only its own PROMPTS block. Read 01-foundation/ORG/USAGE/CHANNELS only when the phase touches that topic.
+- **.cursor/rules only when relevant:**
+  - js-file-structure.mdc for JS edits
+  - website-theme.mdc for UI/CSS
+  - md-structure.mdc and md-templates.mdc for new or restructured docs
+  - plans.mdc for plan files
+  - img-prompt-*.mdc for image prompts only
+- **Quiet chain:** a phase that passes and auto-chains sends no chat message. Justin hears about it only when something needs him, a phase is blocked or fails, a live marketplace write happens, or the plan's last phase is Done.
+
+## Standing infra permission (2026-12-09)
+
+Since 2026-12-09, Justin gave standing permission for Karry Kraze internal infra without asking him: DB/SQL changes, migrations, brain_settings, Supabase function deploys, and scoped pushes of plan code to main (plan files plus that plan's status lines in the indexes only; no force push).
+
+Still needs Justin's go: live eBay/Amazon writes, live site promos/flags, customer email or push, and spending.

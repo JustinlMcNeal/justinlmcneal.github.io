@@ -4,9 +4,9 @@
 
 **Done when:** Site themes show in the daily Pulse build; one approved fire sale creates a site `promotions` row and undo deactivates it; a `site_only_backorder` flag blocks marketplace relist and qty raises; CTA rotation stays a proposal; storefront backorder copy reads 4–6 weeks; `docs/ops/brain-site-pod.md` is linked. Every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-09)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 9, 10
 
@@ -14,7 +14,7 @@
 
 Phase 9 applies SQL, redeploys pulse/qty paths, and (with owner go) pushes storefront copy to main. Phase 10 creates a live site promotion. Standing go does not cover those writes.
 
-**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · [`../01-foundation/MARKETING-CONTEXT.md`](../01-foundation/MARKETING-CONTEXT.md) · [`../01-foundation/PROFIT-SOT.md`](../01-foundation/PROFIT-SOT.md) · [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · [`../06-sku-score/`](../06-sku-score/) · [`../09-trust-and-seatbelts/`](../09-trust-and-seatbelts/) · [`../10-brain-page/`](../10-brain-page/) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
+**Links:** [`PHASES.md`](PHASES.md) · runbook [`brain-site-pod.md`](../../../ops/brain-site-pod.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · [`../01-foundation/MARKETING-CONTEXT.md`](../01-foundation/MARKETING-CONTEXT.md) · [`../01-foundation/PROFIT-SOT.md`](../01-foundation/PROFIT-SOT.md) · [`../01-foundation/FISCAL.md`](../01-foundation/FISCAL.md) · [`../06-sku-score/`](../06-sku-score/) · [`../09-trust-and-seatbelts/`](../09-trust-and-seatbelts/) · [`../10-brain-page/`](../10-brain-page/) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
 
 ## Why
 
@@ -33,7 +33,7 @@ The site is the highest-margin channel and the place backorder is allowed. eBay 
 
 ## Phase 1 findings (2026-12-09)
 
-- **Deps:** 06-sku-score Done (2026-12-07), 09-trust-and-seatbelts Done (2026-12-07), 10-brain-page Done (2026-12-08). `_shared/brainLog.ts`, `brain_settings` (`20261222_brain_settings.sql`), and `pages/admin/brain.html` exist. Plan is Active with **Auto-chain:** on in the README, both indexes, and the roadmap; **Auto-run-gated:** stays off.
+- **Deps:** 06-sku-score Done (2026-12-07), 09-trust-and-seatbelts Done (2026-12-07), 10-brain-page Done (2026-12-08). `_shared/brainLog.ts`, `brain_settings` (`20261222_brain_settings.sql`), and `pages/admin/brain.html` exist. Plan is Active with **Auto-chain:** off in the README, both indexes, and the roadmap; **Auto-run-gated:** stays off.
 - **Profit filter:** site slice = `v_order_summary_plus.profit_cents` where `stripe_checkout_session_id` does not start with `ebay_api_` or `amazon_` (`js/admin/lineItemsOrders/api.js` lines 144-145, 443, 484, 582). View is defined in `20260822_update_order_summary_landed_cpi.sql` (built on `v_order_financials`).
 - **Cost column:** `products.unit_cost` (USD numeric) with variant override `product_variants.unit_cost_override_cents`; per-unit landed CPI via `order_supplier_ship_per_unit_usd(weight_g)`. View exposes `product_cost_total_cents` and `label_cost_cents`.
 - **products.id type:** UUID (FKs `REFERENCES public.products(id)` are UUID). Matches `promotions.scope_data UUID[]`. `reviews.product_id` is TEXT = `products.code`.
@@ -72,6 +72,13 @@ The site is the highest-margin channel and the place backorder is allowed. eBay 
 - Deployed function count 98 before / 98 after; `[functions.*]` blocks in config.toml 18 -> 18.
 - Unauthenticated POST `brain-ebay-pulse` `{"mode":"preview"}` -> 401; `{"mode":"site_fire_sale_preview"}` -> 401.
 - Pushed plan 17 code + docs to main (storefront 4-6 week copy in `js/shared/kkAvailableStock.js` + `js/pages/shipping/state/constants.js`); unrelated dirty files left unstaged. No fire sale, no flags set, no marketplace writes.
+
+## Phase 10 notes (2026-12-09)
+
+- Owner go: Justin "GO YOU PICK" (2026-12-09 18:57 ET). Full log: [`EVIDENCE.md`](EVIDENCE.md).
+- Fire sale KK-0099 20%/14d: promotion `42a4f67c-b8fd-49d7-8ff9-f1aec727370f` (`FIRE-KK0099-20261210-OB9N`) created is_active true, then undone -> is_active false; decision `cca49490-51cd-42bc-b4eb-c5af90ba7ab7` reverted.
+- Flag KK-1013: site_only_backorder true (decision `d71ee8d0-d44d-49ad-b488-92f704bfbf67`) then false (decision `242d75af-2df5-453b-b52e-6b89dddc7dc2`). All is_test.
+- No marketplace qty change on either SKU (neither listed on eBay/Amazon).
 
 ## Not this plan
 
@@ -130,7 +137,7 @@ NOT:  phases 3, 6, 7, 9, 10 beside anything; this plan beside another Active pul
 
 ## Execution locks
 
-- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** off. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Promote sets Status Active and **Auto-chain:** off. It leaves **Auto-run-gated** off. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
 - Proof is Node 24: `node scripts/brain/17-site-pod-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
 - SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
 - Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
@@ -149,7 +156,7 @@ NOT:  phases 3, 6, 7, 9, 10 beside anything; this plan beside another Active pul
 ## How to execute
 
 1. Wait until plans **06**, **09**, and **10** are `Done`. Leave **Auto-chain:** off until promote.
-2. **One-command start (`Smojo`):** tell Smojo `"complete plan 17-site-pod"`. Smojo verifies 06+09+10 are `Done` and no conflicting pulse/`adminNav` plan is `Active`, sets `**Status:** Active` and `**Auto-chain:** on` (leaves `**Auto-run-gated:** off`), updates indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
+2. **One-command start (`Smojo`):** tell Smojo `"complete plan 17-site-pod"`. Smojo verifies 06+09+10 are `Done` and no conflicting pulse/`adminNav` plan is `Active`, sets `**Status:** Done (2026-12-09)` and `**Auto-chain:** off` (leaves `**Auto-run-gated:** off`), updates indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
 3. Chat slug: `Do KK brain/site-pod phase N` (one phase per chat; parallel prep chats update `PHASES.md` via `mark-phase.ps1`).
 4. **Auto-run-gated:** off. Smojo stops at gated phases 9–10 for Justin's go in that chat (standing go does not cover deploy/push or a live promotion). After go, run the local CLI in the PROMPTS block — never `supabase db push`.
 5. Close sets Status Done (YYYY-MM-DD) and `**Auto-chain:** off` here, plus Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`.

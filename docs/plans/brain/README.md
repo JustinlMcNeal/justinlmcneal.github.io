@@ -25,8 +25,8 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`14-listing-acts/`](14-listing-acts/) | Done (2026-12-08) | Approved title / description / image changes |
 | [`15-bundles-engine/`](15-bundles-engine/) | Done (2026-12-09) | Bundle detection + approved push |
 | [`16-pricing-ads-acts/`](16-pricing-ads-acts/) | Done (2026-12-09) | Ads, Best Offer, price inside floors (trust milestone) |
-| [`17-site-pod/`](17-site-pod/) | Active | KK site sensors, fire sale, backorder, CTA rotation |
-| [`18-advisor/`](18-advisor/) | Not started | Weekly Advisor digest |
+| [`17-site-pod/`](17-site-pod/) | Done (2026-12-09) | KK site sensors, fire sale, backorder, CTA rotation |
+| [`18-advisor/`](18-advisor/) | Active | Weekly Advisor digest |
 | [`19-new-item-sourcing/`](19-new-item-sourcing/) | Not started | Trial-SKU sourcing pipeline, Baestao decision |
 | [`20-brain-1-0-close/`](20-brain-1-0-close/) | Not started | **Brain 1.0** acceptance (eBay + site) |
 | [`21-amazon-pod/`](21-amazon-pod/) | Not started | Amazon on the Brain — gated at ~$150/mo profit |
