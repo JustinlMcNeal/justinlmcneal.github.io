@@ -46,7 +46,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/35-reviews-and-ugc/`](brain/35-reviews-and-ugc/) | Not started | Review timing, sentiment into scores, quality pings |
 | [`brain/36-books-and-tax/`](brain/36-books-and-tax/) | Not started | Mileage prompts, tax export, true P&L (read-only) |
 | [`brain/37-cashflow-forecast/`](brain/37-cashflow-forecast/) | Not started | Cash runway and "can we afford it" answers |
-| [`brain/38-crew-bots-and-mobile/`](brain/38-crew-bots-and-mobile/) | Not started | Real KK Crew departments, phone-first approvals, away mode |
+| [`brain/38-crew-bots-and-mobile/`](brain/38-crew-bots-and-mobile/) | Active | Real KK Crew departments, phone-first approvals, away mode |
 | [`brain/39-brain-evals/`](brain/39-brain-evals/) | Not started | Golden cases, decision-quality score, pre-flight for new acts |
 | [`brain/40-brain-end-game/`](brain/40-brain-end-game/) | Not started | Brain complete: the whole end game accepted |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |

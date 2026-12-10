@@ -46,7 +46,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`35-reviews-and-ugc/`](35-reviews-and-ugc/) | Not started | Review timing, sentiment into scores, quality pings |
 | [`36-books-and-tax/`](36-books-and-tax/) | Not started | Mileage prompts, tax export, true P&L (read-only) |
 | [`37-cashflow-forecast/`](37-cashflow-forecast/) | Not started | Cash runway and "can we afford it" answers |
-| [`38-crew-bots-and-mobile/`](38-crew-bots-and-mobile/) | Not started | Real KK Crew departments, phone-first approvals, away mode |
+| [`38-crew-bots-and-mobile/`](38-crew-bots-and-mobile/) | Active | Real KK Crew departments, phone-first approvals, away mode |
 | [`39-brain-evals/`](39-brain-evals/) | Not started | Golden cases, decision-quality score, pre-flight for new acts |
 | [`40-brain-end-game/`](40-brain-end-game/) | Not started | **Brain complete**: the whole end game accepted |
 

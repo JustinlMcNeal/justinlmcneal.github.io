@@ -2,7 +2,7 @@
 
 **Every** PHASES row has a block. Chat slug: `Do KK brain/crew-bots-and-mobile phase N`.
 
-Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Prove behavior with `node scripts/brain/38-crew-bots-and-mobile-pN-selftest.mjs`.
+Hard rules for every block: no marketplace write, no spend, no customer email or push, no secrets (`.env`, `bots.json`, tokens, passwords), no `supabase db push`, no `supabase functions download` in the repo root, no push to main from a worker, and no Deno requirement (it is not installed). Workers do not apply SQL, deploy, or schedule cron. A gated block may, and only with the local CLI in that block, after Justin's go in that chat. Standing go does not cover phases 12-13 (phase 12 pushes `main`; neither phase sends a customer push). This plan adds no theme. Do not edit `PulseItem` or `THEME_LEVERS`. Pure modules: zero Deno imports, zero `https://` imports, zero `node:` imports. Never put a `node:` import under `supabase/functions/`. Phase 11 proves the away gate with `node scripts/brain/38-crew-bots-and-mobile-p11-selftest.mjs`. UI files use `node --check`. Do not add a self-test for a doc-only phase.
 
 ---
 
@@ -13,7 +13,7 @@ Do KK brain/crew-bots-and-mobile phase 1. SOLO.
 
 Read: this plan README + PHASES phase 1; docs/plans/brain/ENDGAME.md (plan 38); docs/plans/brain/01-foundation/ORG.md; docs/plans/brain/01b-dispatch-bridge/SMOJO-STANDING.md; scripts/kk-crew-dispatch/README.md; sw.js (notificationclick); supabase/functions/send-push-notification/index.ts (actions); pages/admin/brain.html; supabase/functions/brain-safe-act/index.ts.
 
-Do: If plan 10, 11, or 18 is not Done, stop and leave this plan Not started. Otherwise mark this plan and the three indexes plus the roadmap row Active. Under Phase 1 findings, list where work runs (pulse, safe-act, dispatch scripts, Smojo standing rules). Name the chat UI file if it exists. Say whether brainGovernor.ts and brain_decisions exist. Record the function count and that this plan adds no function and no bot.
+Do: If plan 10, 11, or 18 Status does not start with Done, or pages/admin/brain.html, scripts/kk-crew-dispatch/next.ps1, or brainGovernor.ts is missing, stop and leave this plan Not started. Do not create the governor. Otherwise mark this plan and the three indexes plus the roadmap row Active. Set Auto-chain on and leave Auto-run-gated off. Under Phase 1 findings, list where work runs (safe-act, dispatch scripts, Smojo standing rules). Name the chat UI file if it exists. Record the function count, that this plan adds no function and no bot, that no supabase/migrations/20270225* file exists (neighbors plan 37 20270224 and plan 39 20270226), and that this plan adds no PulseItem theme.
 
 Exit when: findings are in the README; indexes are Active; phase 1 is Done.
 Do not: create a bot; deploy; call a marketplace; do another phase.
@@ -21,7 +21,7 @@ Do not: create a bot; deploy; call a marketplace; do another phase.
 Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 1 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
 
-On promote set **Auto-chain:** on and leave **Auto-run-gated** unchanged. If the README lists a reserved migration prefix, confirm it is unused before writing SQL.
+On promote set **Auto-chain:** on and leave **Auto-run-gated:** off. Confirm prefix 20270225 is unused before writing SQL. Do not edit PulseItem or THEME_LEVERS.
 ```
 
 ## Phase 2 - Template decision
@@ -79,7 +79,7 @@ Do KK brain/crew-bots-and-mobile phase 5.
 
 Read: ROUTING.md lever names; PHASES phase 5; supabase/migrations/20261117_brain_act_log.sql.
 
-Do: Add one migration creating security invoker view v_brain_dept_scoreboard. Group brain_decisions by the lever-to-department map. Counts: proposed, approved, acted, reverted, inconclusive, dismissed, failed, expired. Exclude is_test rows. Revoke anon and public. Grant authenticated SELECT only. Do not invent bot actor names.
+Do: Add supabase/migrations/20270225_v_brain_dept_scoreboard.sql creating security invoker view v_brain_dept_scoreboard. Group brain_decisions by the lever-to-department map. Counts: proposed, approved, acted, reverted, inconclusive, dismissed, failed, expired. Exclude is_test rows. Revoke anon and public. Grant authenticated SELECT only. Do not invent bot actor names.
 
 Exit when: the file matches that; phase 5 is Done.
 Do not: apply it; do another phase.
@@ -95,7 +95,7 @@ Do KK brain/crew-bots-and-mobile phase 6.
 
 Read: README Phase 1 findings; PHASES phase 6.
 
-Do: If brain_settings is missing, mark Blocked on plan 09 and do not create the table. Otherwise add a migration: away_mode boolean not null default false on brain_settings. No authenticated UPDATE grant.
+Do: If brain_settings is missing, mark Blocked on plan 09 and do not create the table. Otherwise add supabase/migrations/20270225b_brain_settings_away_mode.sql: away_mode boolean not null default false on brain_settings. No authenticated UPDATE grant.
 
 Exit when: the file matches that, or the README records Blocked; phase 6 is Done only when the file exists.
 Do not: apply it; default the flag on; do another phase.
@@ -178,7 +178,7 @@ Read: brain-safe-act/index.ts; brainGovernor.ts; PHASES phase 11.
 Do: If brainGovernor.ts is missing, mark Blocked on plan 09 and stop. Export away_mode from the governor (missing row fails closed). In brain-safe-act, when away_mode is true, refuse price and ads acts with a named reason. Allow ebay_qty_lower only when that flag is already on. The settings toggle writes a decision or does not update. Do not edit brain-ebay-pulse. List the refusal codes in the README. Heavy dispatch pause is the runbook's job for Smojo, not a new cron.
 
 Exit when: `node scripts/brain/38-crew-bots-and-mobile-p11-selftest.mjs` exits 0; refusal codes are in the README; phase 11 is Done.
-Do not: deploy; turn away_mode on in the database; call eBay; add a function; do another phase.
+Do not: deploy; turn away_mode on in the database; call eBay; add a function; edit PulseItem or THEME_LEVERS; edit brain-ebay-pulse; do another phase.
 
 Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 11 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
 Then stop.
@@ -189,64 +189,53 @@ Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not 
 ## Phase 12 - Deploy and admin push (GATED: owner go)
 
 ```text
-Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
-
 Do KK brain/crew-bots-and-mobile phase 12. SOLO.
-Auto runs this with Justin's go. This push to main publishes admin JS.
+**Auto-run-gated:** off — wait for Justin's go in this chat before any command. Standing go does not cover this phase (it pushes main). No customer push.
 
-Read: phase 5 and 6 SQL; PHASES phase 12.
+Read: PHASES phase 12; supabase/migrations/20270225_v_brain_dept_scoreboard.sql; supabase/migrations/20270225b_brain_settings_away_mode.sql; supabase/config.toml.
 
-Do: Apply the SQL, deploy brain-safe-act, and push the admin JS and sw.js to main. Re-check the function count. No new function. No new Grok bot.
+Do:
+1. Confirm supabase/config.toml gained no new function block and no new folder under supabase/functions/.
+2. node scripts/supabase/brain-exec-sql.mjs --file supabase/migrations/20270225_v_brain_dept_scoreboard.sql
+3. node scripts/supabase/brain-exec-sql.mjs --file supabase/migrations/20270225b_brain_settings_away_mode.sql
+4. node scripts/supabase/brain-exec-sql.mjs --audit-rls brain_settings
+   Require the output to contain RLS_AUDIT_PASSED.
+5. node scripts/supabase/brain-exec-sql.mjs --query "select grantee, privilege_type from information_schema.role_table_grants where table_schema = 'public' and table_name = 'v_brain_dept_scoreboard' order by 1"
+   Require anon absent. Require authenticated SELECT.
+6. supabase functions deploy brain-safe-act --project-ref yxdzvzscufkvewecvagq --no-verify-jwt
+7. node scripts/supabase/invoke-brain-pulse.mjs --fn brain-safe-act --unauth-check
+   Expect 401. Do not deploy brain-ebay-pulse. Never supabase functions download in the repo root. Never supabase db push.
+8. After the same owner go, commit and push only pages/admin/brain.html, js/admin/brain/crewMobile.js, js/shared/adminNav.js, and sw.js. Do not bundle unrelated dirty files. Do not call send-push-notification.
+Record the 401, the grant rows, and the push in the README.
 
-Exit when: SQL is live, the function is deployed, and the push is recorded; phase 12 is Done.
-Do not: send a customer push; call eBay; print bots.json.
-Stop.
+Exit when: both SQL files are applied; brain-safe-act is deployed; the 401 is recorded; those four paths are on main; phase 12 is Done.
+Do not: send a customer push; create a Grok bot; call eBay; print bots.json.
+On hard failure: `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 12 -Status "Blocked (<reason>)"` with no -Chain, then stop.
 
-Local CLI, exact commands:
-- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
-- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
-- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
-- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
-- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
-- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
-- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
-
-On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 12 -Status "Blocked (<reason>)"` with no -Chain, then stop.
-
-Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
-
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 12 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%).
 Then stop.
 ```
 
 ## Phase 13 - Phone evidence (GATED: owner go)
 
 ```text
-Auto-run-gated: off. Owner go for this phase in this chat before any command. Standing go does not cover this phase. SOLO.
-
 Do KK brain/crew-bots-and-mobile phase 13. SOLO.
-Auto runs this with Justin's go.
+**Auto-run-gated:** off — wait for Justin's go in this chat before any command. Standing go does not cover this pass. No customer push and no marketplace write.
 
-Read: RUNBOOK is not required yet; read PHASES phase 13 and the phone notes in the README.
+Read: PHASES phase 13; the phone note in the README; plan 09 settings_update contract (decision before write, is_test).
 
-Do: On a phone-width session, open needs-me, open a bell row, show a push approve URL landing on the confirm screen without an act, turn away_mode on and show a money act refuses, then turn it off. Write EVIDENCE.md.
+Do: On a phone-width session (about 390px, Microsoft Edge):
+1. Open the Crew tab. "What needs me" is the first block. Open one bell row. The control is usable without hover.
+2. Open the admin brain URL a push Approve action would open (query action and notification id). It lands on confirm and does not call brain-safe-act by itself. Do not call send-push-notification.
+3. Read away_mode. Set it true with settings_update `{ mode: "settings_update", away_mode: true, is_test: true }`. A price or ads preview must refuse, with zero marketplace calls. ebay_qty_lower is unchanged.
+4. Restore the prior away_mode (false unless step 3 read true) with settings_update and is_test true in the same visit.
+Write EVIDENCE.md with the four checks and the restored value. Do not DELETE brain_decisions.
 
-Exit when: evidence shows those four checks and away_mode is off; phase 13 is Done.
-Do not: leave away mode on; lower an eBay qty; print secrets.
-Stop.
+Exit when: evidence shows those four checks and away_mode is back to its prior value; phase 13 is Done.
+Do not: leave away mode on; lower an eBay qty; send a customer push; deploy; push to main; print secrets.
+On hard failure: restore away_mode if you changed it, then `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 13 -Status "Blocked (<reason>)"` with no -Chain, then stop.
 
-Local CLI, exact commands:
-- Apply SQL: `node scripts/supabase/brain-exec-sql.mjs --file <migration>`. Never `supabase db push`.
-- RLS: `node scripts/supabase/brain-exec-sql.mjs --audit-rls <table>` and require the output to contain RLS_AUDIT_PASSED.
-- Rollback proof: `node scripts/supabase/brain-exec-sql.mjs --file <sql> --expect-error <exception_token>`.
-- Deploy: `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
-- Pulse: `node scripts/supabase/invoke-brain-pulse.mjs --mode <mode>`. Live modes today are preview, send, and store. Keep them. Branch a new mode before runAllSensors when it must not scan. Dry and preview write zero rows when that is the contract.
-- Cron: the scheduler `--print` redacts secrets. The job body includes `timeout_milliseconds := 60000`.
-- Smoke rows: payload.is_test true and a dedupe_key prefix `test:`. Do not DELETE brain_decisions.
-
-On hard failure: run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 13 -Status "Blocked (<reason>)"` with no -Chain, then stop.
-
-Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 13 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
-
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 13 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%).
 Then stop.
 ```
 
@@ -273,14 +262,11 @@ Do KK brain/crew-bots-and-mobile phase 15. SOLO.
 
 Read: README + PHASES + EVIDENCE.md + docs/plans/README.md + docs/plans/brain/README.md + docs/plans/roadmap.md.
 
-Do: Confirm phases 1-14 are Done, including gated 12 and 13. Set Status Done (date) on this README, docs/plans/README.md, docs/plans/brain/README.md, and the roadmap row.
+Do: Confirm phases 1-14 are Done, including gated 12 and 13, and away_mode is off. Set Status Done (date) on this README, docs/plans/README.md, docs/plans/brain/README.md, and the roadmap row. Set Auto-chain off. Leave Auto-run-gated off.
 
 Exit when: those four statuses say Done (date); phase 15 is Done.
-Do not: mark Done with phase 13 open; create a bot; start another plan's code.
-Stop.
+Do not: mark Done with phase 13 open; create a bot; start another plan's code; push to main.
 
-Also set **Auto-chain:** off on this plan README. Leave Auto-run-gated unchanged.
-
-Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 15 -Status Done -Chain` from the repo root and report its output (skip and say so if weekly usage is over ~70%). That marks this phase and starts the next phase as a NEW job.
+Chain: once Exit is true, run `powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/38-crew-bots-and-mobile -Phase 15 -Status Done` from the repo root (no `-Chain`) and report its output.
 Then stop.
 ```
