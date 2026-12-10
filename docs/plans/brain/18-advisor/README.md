@@ -4,9 +4,9 @@
 
 **Done when:** Theme `advisor` is on `PulseItem` and on `THEME_LEVERS` in `brainLogCore.ts`; `docs/ops/brain-advisor.md` states the weekly `send.ps1` task; either one published `brain_advisor_digests` row plus a matching `brain_notifications` row (theme `advisor`, `decision_id` set, `payload.is_test` true) exists, or the README records a usage or quiet-week skip with zero new rows; no new edge function was deployed. Every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-09)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 6, 7
 
@@ -30,6 +30,53 @@ ORG puts Advisor across the crew: suggestions only, low cadence, so the weekly S
 | Gated phases 6–8 pasted deploy, Pulse, and cron CLI this plan never runs, and said "Run by Auto". Phase 8's default is a README sentence. Close used `-Chain`. | Gated set is 6–7 (SQL apply, then one `is_test` publish or a zero-row skip) with exact `brain-exec-sql` commands. Close marks Done without `-Chain`. |
 | Smojo slug was `complete plan brain/advisor`. | `"complete plan 18-advisor"`. |
 | A shrug could still install pg_cron. | Weekly trigger stays the `send.ps1` task. This plan does not schedule cron. |
+
+## Phase 1 findings (2026-12-09)
+
+**Deps:** Plans 05, 06, 07, 09, 10 all Status `Done`. `_shared/brainLog.ts`, `brainLogCore.ts`, `brainPulseUtils.ts`, `brainExperimentCore.ts`, `pages/admin/brain.html` exist; migrations for `brain_settings` (20261222) and `brain_notifications` (20261116) exist. No other Active plan edits `brainPulseUtils.ts` / `brainLogCore.ts` (13-17 Done).
+
+| Input | Table | Columns later phases use |
+|---|---|---|
+| Decisions (05) | `public.brain_decisions` | `id, ts, actor, sku, platform, lever, proposal, rationale, status, status_note, metrics_before, metrics_after, policy_flags, usage_class, notification_id, dedupe_key, issue_key, is_test, decided_at, updated_at`. Status check: proposed/approved/acted/reverted/inconclusive/dismissed/failed/expired. usage_class light/heavy. Writes via `insertDecision` in `brainLog.ts`. |
+| Bells | `public.brain_notifications` | `id, dedupe_key (unique), theme, severity, sku, title, detail, propose, payload, created_for_date, created_at, dismissed_at, acted_at, decision_id` (decision_id added in 20261208_brain_decisions.sql). |
+| SKU scores (06) | `public.brain_sku_scores` | `sku, product_id, platform, state, score, confidence, delta_prev, delta_7d, subscores, why, coefficients_version, computed_at`; unique (sku, platform). |
+| Experiments (07) | `public.brain_experiments` | `id, sku, platform, lever, hypothesis, status, outcome, status_note, closed_reason, decision_id, started_at, window_days, window_ends_at, closed_at, harm, harm_reason, is_test, created_at, updated_at`. Outcome keep/revert/inconclusive. |
+| Usage governor (09) | `public.brain_settings` (singleton id = 1) | `usage_week_pct numeric(5,2) NULL`, `usage_entered_at`. Heavy work skips when null or `>= 70`; missing/unreadable row = skip (fail closed). |
+
+**Profit filter (PROFIT-SOT / Orders page):** eBay profit counts only when `ebay_finance.finance_status` is `complete` or `estimated_no_ad_fee`, using `ebay_net_profit_cents` (`js/admin/lineItemsOrders/renderTable.js` `resolveEbayProfit`). `estimated` (ad fee pending) is null, never guessed. Skip `is_test` rows. No second profit figure.
+
+**Dispatch:** `01b-dispatch-bridge/SETUP.md` defines the `from-agents dispatch` routine as webhook-only (no schedule).
+
+**Function cap:** `supabase functions list` (read-only, 2026-12-09) shows 98 ACTIVE deployed functions against the 100 cap; 101 local function folders. Evidence for "no new function" only.
+
+**Migration prefix:** no file in `supabase/migrations/` uses `20270205`; it is free for phase 2.
+
+**Lever:** `canonicalLever("advisor")` is null (no `advisor` key in `LEVER_ALIASES` in `brainExperimentCore.ts`). This plan opens no experiment. `THEME_LEVERS` has no `advisor` yet (phase 5 adds it).
+
+**Schedule decision:** weekly `powershell -NoProfile -File scripts/kk-crew-dispatch/send.ps1 -Task "..."` task (text in `docs/ops/brain-advisor.md`, phase 4). No new function. No pg_cron.
+
+
+## Phase 7 publish (2026-12-09)
+
+Usage 26.2% (< 70) and the packet was not a quiet week, so one `is_test` digest was published: decision `b12cdd00-3f96-4e8e-9270-493e00ab029b`, digest `c1a833de-23ae-4b13-965c-d8e21614f40e`, advisor bell `28195b26-2c0d-4c98-b40b-c1d01a52ef6b`. Proof in [`EVIDENCE.md`](EVIDENCE.md).
+
+## Weekly trigger (phase 8, 2026-12-09)
+
+The only weekly trigger is this `send.ps1` task from [`docs/ops/brain-advisor.md`](../../../ops/brain-advisor.md), run from the repo root (Windows Task Scheduler, weekly, or by hand):
+
+```powershell
+powershell -NoProfile -File scripts/kk-crew-dispatch/send.ps1 -Task "Do KK brain/advisor weekly digest. Follow docs/ops/brain-advisor.md exactly. Heavy, suggestions only. First read brain_settings.usage_week_pct: if null or >= 70, skip and write zero rows. Then load the advisor packet (brainAdvisorInputs.ts loadAdvisorInputs): if it throws, stop and report Blocked; if quiet_week is true, skip and write zero rows. Otherwise write one digest (process, tools, gate raises as sentences, usage and cost, what worked and what failed) plus one advisor bell with its decision_id. No setting or gate changes, no marketplace writes, no spend, no email or push, no deploy, no cron."
+```
+
+- No pg_cron row was added: `cron.job` has 0 rows matching `advisor` (read-only query, 2026-12-09).
+- Deployed function count is unchanged: `supabase functions list` shows 98 ACTIVE, same as phase 1. No new function.
+- Phase 8 did not run `send.ps1`; arming the weekly task is the owner's call.
+### Scheduled (2026-12-09)
+
+- Windows Scheduled Task **"KK Advisor Weekly"** (current user, Justin's PC) runs the `send.ps1 -Task` string above every **Sunday 1:30 AM ET**, after the weekly usage reset (about 12:56 AM ET Sunday).
+- Action: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\scripts\kk-crew-dispatch\send.ps1" -Task "<task string above>"`, working dir = repo root. No `-ContextFile` (it hangs), no secrets in the command.
+- Settings: `StartWhenAvailable` (a missed run happens when the PC wakes), do not start a new instance if already running, 30-minute execution limit.
+- Disable: `Disable-ScheduledTask -TaskName "KK Advisor Weekly"` (re-enable: `Enable-ScheduledTask -TaskName "KK Advisor Weekly"`).
 
 ## Not this plan
 

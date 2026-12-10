@@ -87,6 +87,7 @@ export const THEME_LEVERS: Readonly<Record<string, string>> = Object.freeze({
   site_coupon: "promo", // brain/17 phase 3: site coupon usage / direct15 note
   site_review: "support", // brain/17 phase 3: site review backlog / low ratings
   site_cta: "promo", // brain/17 phase 3: 15% CTA scan copy notes (rotation stays propose-only)
+  advisor: "advisor", // brain/18 phase 5: weekly Advisor digest bell (not a plan 07 canonical lever; no experiment)
 });
 
 /** Pulse theme -> decision lever. Anything unknown (or missing) -> "other". */

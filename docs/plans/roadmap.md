@@ -23,7 +23,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 16 | brain | [`15-bundles-engine`](brain/15-bundles-engine/) | Done (2026-12-09) | Bundle detection + approved push |
 | 17 | brain | [`16-pricing-ads-acts`](brain/16-pricing-ads-acts/) | Done (2026-12-09) | Ads, Best Offer, price inside floors |
 | 18 | brain | [`17-site-pod`](brain/17-site-pod/) | Done (2026-12-09) | KK site sensors, fire sale, backorder, CTA rotation |
-| 19 | brain | [`18-advisor`](brain/18-advisor/) | Active | Weekly Advisor |
+| 19 | brain | [`18-advisor`](brain/18-advisor/) | Done (2026-12-09) | Weekly Advisor |
 | 20 | brain | [`19-new-item-sourcing`](brain/19-new-item-sourcing/) | Not started | Trial-SKU sourcing pipeline |
 | 21 | brain | [`20-brain-1-0-close`](brain/20-brain-1-0-close/) | Not started | **Brain 1.0** acceptance (eBay + site) |
 | 22 | brain | [`21-amazon-pod`](brain/21-amazon-pod/) | Not started | Amazon pod, gated ~$150/mo profit |
