@@ -56,7 +56,7 @@ export async function fetchOrderDetails(stripe_checkout_session_id) {
     const { data: products, error: pErr } = await supabase
       .from("products")
       .select(`
-        id, code, slug, name, unit_cost, weight_g, primary_image_url, catalog_image_url,
+        id, code, slug, name, unit_cost, weight_g, ebay_category_id, primary_image_url, catalog_image_url,
         product_variants (id, option_value, sku, preview_image_url, unit_cost_override_cents)
       `)
       .in("code", productCodes);
@@ -110,6 +110,8 @@ export async function fetchOrderDetails(stripe_checkout_session_id) {
       ...li,
       variant: displayVariant,
       product_slug: product?.slug || null,
+      product_weight_g: product?.weight_g != null ? Number(product.weight_g) : null,
+      ebay_category_id: product?.ebay_category_id || null,
       product_image_url: imageUrl,
       product_variant_id: variant?.id || li.variant_id || null,
       unit_cost_cents: cost.unitCostCents,

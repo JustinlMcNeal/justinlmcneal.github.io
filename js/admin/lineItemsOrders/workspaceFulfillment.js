@@ -6,8 +6,9 @@
 import { sh, fmtDate } from "./workspaceUtils.js";
 import { esc, moneyFromCents, getOrderSource } from "./dom.js";
 import { getCtaEligibility } from "./ctaPrintFlow.js";
+import { renderEbayEnvelopeSection } from "./ebayEnvelopeLabel.js";
 
-export function renderFulfillment(order, shipment) {
+export function renderFulfillment(order, shipment, lineItems = []) {
   const labelStatus = shipment?.label_status || "pending";
   const tracking = shipment?.tracking_number || "—";
   const carrier = shipment?.carrier || "—";
@@ -127,6 +128,9 @@ export function renderFulfillment(order, shipment) {
         ? `<div class="mt-3 text-xs text-gray-500">Label cost: <strong>$${(shipment.label_cost_cents / 100).toFixed(2)}</strong> · ${esc(shipment.service || "")} · ${esc(shipment.carrier || "")}</div>`
         : ""
     }
+  </section>
+  <div class="border-t-4 border-gray-100"></div>
+  ${renderEbayEnvelopeSection(order, lineItems, shipment)}
     ${
       getOrderSource(order) === "amazon" &&
       shipment?.tracking_number &&
@@ -147,8 +151,7 @@ export function renderFulfillment(order, shipment) {
       </div>`
         : ""
     }
-  </section>
-  <div class="border-t-4 border-gray-100"></div>`;
+`;
 
   html += buildCtaLabelSection(order);
 

@@ -43,6 +43,7 @@ import { renderIds } from "./workspaceIds.js";
 import { printCtaForOrder } from "./ctaPrintFlow.js";
 import { printPackingLabel } from "./packingLabelPrint.js";
 import { printAllLabels } from "./printAllLabels.js";
+import { wireEbayEnvelopeLabel } from "./ebayEnvelopeLabel.js";
 function cleanStr(v) {
   const s = String(v ?? "").trim();
   return s.length ? s : null;
@@ -363,7 +364,7 @@ function _renderTabBody(tab) {
 
   if (tab === "overview") wsBody.innerHTML = renderOverview(order, lineItems, { focusLineItemId: _focusLineItemId });
   else if (tab === "financials") wsBody.innerHTML = renderFinancials(order, shipment);
-  else if (tab === "fulfillment") wsBody.innerHTML = renderFulfillment(order, shipment);
+  else if (tab === "fulfillment") wsBody.innerHTML = renderFulfillment(order, shipment, lineItems);
   else if (tab === "labels") wsBody.innerHTML = renderLabels(order, ctaLabelHistory);
   else if (tab === "ids") wsBody.innerHTML = renderIds(order);
 
@@ -380,6 +381,7 @@ function _renderTabBody(tab) {
     _wireCtaPrintButton(wsBody, order);
     _wirePackingLabelButton(wsBody);
     _wirePrintAllLabelsButton(wsBody, order, shipment);
+    wireEbayEnvelopeLabel(wsBody);
     _trackDirty(wsBody);
   } else if (tab === "labels") {
     _wireCopyButtons(wsBody);
