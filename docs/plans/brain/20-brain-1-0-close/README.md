@@ -12,6 +12,8 @@
 
 **Auto-run-gated:** off
 
+**Window start:** 2026-12-09
+
 Phases 9–11 change live `brain_settings` and restore them in the same visit. Phase 12 is Justin's acceptance sentence after the 30-day window. Standing go does not cover those steps. **Auto-run-gated** stays off.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · vision [`../01-foundation/VISION.md`](../01-foundation/VISION.md) · autonomy [`../01-foundation/AUTONOMY.md`](../01-foundation/AUTONOMY.md) · usage [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md)
@@ -70,6 +72,26 @@ ENDGAME defines Brain 1.0 as plans 05–20: senses, memory, safe acts, learning,
 |---|---|
 | Does a documented weekly Smojo dispatch satisfy Advisor when plan 18 installed no cron? | Yes, when one digest row was published and the task text is in the runbook. |
 | What sentence counts as acceptance? | `Brain 1.0 accepted`, copied into this README during phase 12. |
+
+## Phase 1 findings (2026-12-09)
+
+**Gate:** passed. Plans 05–19 all start `**Status:** Done` (05–09 on 2026-12-07, 10–14 on 2026-12-08, 15–19 on 2026-12-09). No waiver needed or written. `ENDGAME.md` and `supabase/functions/_shared/brainLog.ts` exist. Live `brain_settings` exists (1 row, read-only check via `brain-exec-sql.mjs`).
+
+**Promote:** Status Active, **Auto-chain:** on, **Auto-run-gated:** off on this README; `docs/plans/README.md`, `docs/plans/brain/README.md`, and the roadmap row already read Active.
+
+| Capability | Plan(s) that prove it |
+|---|---|
+| Senses | 02 Pulse sensors + 03 bell; Orders-page profit SOT (`v_order_summary_plus`); 17 site pod for the KK site |
+| Remembers | 05 decision log; 06 SKU score |
+| Acts safely | 04 safe acts; 09 trust and seatbelts (caps, kill switch); 14 listing acts; 15 bundles; 16 pricing/ads acts |
+| Learns | 07 learning loop (`canonicalLever` / `windowFor`); 08 revive workflow |
+| Operates | 13 restock + parcel; 19 new-item sourcing; 12 support drafts; 18 weekly Advisor |
+| Reaches Justin | 10 Brain page; 11 push + chat; 03 bell |
+| Governs itself | 09 seatbelts (kill switch); USAGE governor (`usage_week_pct`); restore drill script; this plan's drills 9–11 |
+
+- **Plan 02 (from plan 11):** still **Parked**. Plan 11 phase 12 moved delivery to admin Web Push (smoke sent = 1), set `email_fallback` false; plan 02's email Done-when is not met as written.
+- **Plan 18 trigger:** weekly `scripts/kk-crew-dispatch/send.ps1` task (text in `docs/ops/brain-advisor.md`). No pg_cron, no new function.
+- **Migrations:** this plan writes no SQL migration file and claims no prefix (`20270205` plan 18, `20270206` plan 19, `20270209` plan 22; `20270207` and `20270208` left free).
 
 ## Shared files
 
