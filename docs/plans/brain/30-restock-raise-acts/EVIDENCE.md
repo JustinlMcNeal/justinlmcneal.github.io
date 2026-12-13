@@ -36,3 +36,16 @@ Listing: Heart Embossed Mini Tote, variant KK-0002-WHITE (internal KK-0002-f9416
 | Old lower confirm | still `raise_not_allowed` above cache on both routes (source lock in `brain-safe-act`, p11 selftest check 5); no live stock_sync bell for this SKU existed, so no live lower call was made |
 
 The flag was turned on a second short time only to run the two DB-only refusal previews, then off again (final read-back: raise false, relist false). Daily raise cap used: 2 of 10 (raise + undo). No second listing raised, no listing ended, no experiment opened. `EBAY_ENABLE_LIVE_QUANTITY_PATCH` not printed.
+
+## Phase 14 - Mismatch bell evidence (2026-12-13, owner go "go 30 phase 14")
+
+Query: `parcel_imports` where `status = 'approved'` and `inventory_received_at` is null. Result: 2 rows, query ok.
+- `925fb04d-44ff-4715-979c-eefda1c2fde0` (parcel 288333), approved 2026-06-09, about 187 days ago
+- `dd916846-913f-4503-b76f-d9218302f813` (parcel 286377), approved 2026-06-09
+`PARCEL_RECEIVE_GAP_DAYS` = 2, so both are older than the gap. Neither is invented; nothing received, no carrier call, no order.
+
+Inserted ONE `parcel_not_received` bell (propose-only, can_confirm false, payload from the scan row builder), for the oldest parcel 288333:
+- bell id **63857321-d779-48ca-9701-291c95e85b34**, theme `parcel_not_received`, dedupe_key `parcel_not_received:925fb04d-44ff-4715-979c-eefda1c2fde0:2026-12-13` (idempotent, unique)
+- decision id **530506bb-b22e-44db-aa46-5bfc410b5fbf** (status proposed)
+The second parcel (286377) was not belled because the phase asks for one bell.
+Flags read back: `ebay_qty_raise` false, `ebay_relist` false. No eBay write, no spend, no customer contact. No SQL migration applied, no deploy, no cron.
