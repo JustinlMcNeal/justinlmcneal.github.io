@@ -4,9 +4,9 @@
 
 **Done when:** `v_brain_image_gaps` and `brain_image_jobs` exist with admin-only read; originals are append-only; `ebay_image_set` stays off in `brain_settings` unless the one-SKU smoke passed and Justin then turns it on; that smoke applied one URL set through `ebay-manage-listing` `update_item` and the undo restored the prior set; `EVIDENCE.md` records both act ids; no generator was called unless `IMAGE-TOOLS.md` names a tool and a max cents.
 
-**Status:** Active
+**Status:** Done (2026-12-13)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 13, 14
 
@@ -14,7 +14,7 @@
 
 Phase 13 applies SQL, deploys, and pushes admin files to main. Phase 14 writes `imageUrls` on one live listing. Standing go does not cover those writes, so Auto-run-gated stays off.
 
-**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../14-listing-acts/`](../14-listing-acts/) · [`../07-learning-loop/`](../07-learning-loop/) · [`../09-trust-and-seatbelts/`](../09-trust-and-seatbelts/) · [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md) · [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
+**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`EVIDENCE.md`](EVIDENCE.md) · [`RUNBOOK.md`](RUNBOOK.md) · [`IMAGE-TOOLS.md`](IMAGE-TOOLS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../14-listing-acts/`](../14-listing-acts/) · [`../07-learning-loop/`](../07-learning-loop/) · [`../09-trust-and-seatbelts/`](../09-trust-and-seatbelts/) · [`../01-foundation/USAGE.md`](../01-foundation/USAGE.md) · [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
 
 ## Why
 
