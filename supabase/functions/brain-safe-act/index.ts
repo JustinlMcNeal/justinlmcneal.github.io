@@ -100,6 +100,8 @@
 // Admin-only { mode: "policy_paste", text, channel?, sku?, source_url?, is_test? } writes one proposed decision
 // (lever policy) + one policy_warning bell. Admin JWT only (no cron secret). Ignores away mode; never flips the kill switch.
 // Every refusal returns { ok:false, error, reason }. Lookup errors fail closed.
+// brain/29-image-pipeline phase 11: modes image_decide / image_preview / image_confirm / image_undo (act type
+// ebay_image_set, lever image; rules in _shared/brainImageAct.ts). See the section above handle().
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { createServiceClient, EBAY_API, getAccessToken } from "../_shared/ebayUtils.ts";
@@ -237,6 +239,32 @@ import {
   type PolicyDecisionRow,
 } from "../_shared/brainPolicy.ts";
 import {
+  buildImageActRow,
+  buildImageExperimentInput,
+  buildImageUpdateBody,
+  buildOriginalsRows,
+  checkDecideRequest,
+  checkImageEbayAction,
+  decideDecisionInsert,
+  evaluateImageConfirm,
+  evaluateImageUndo,
+  IMAGE_ACT_TYPE,
+  IMAGE_LEVER,
+  IMAGE_PROFIT_SOURCE,
+  IMAGE_REFUSAL_REASONS,
+  imageRefusal,
+  type ImageJobRow,
+  type ImageRefusal,
+  planDecide,
+  planImagePreview,
+  type PreviewProductRow,
+  readLiveImages,
+  resolveBeforeUrls,
+  sameUrlSet,
+  undoDecisionInsert,
+} from "../_shared/brainImageAct.ts";
+import { planImageExperimentForSku } from "../_shared/brainImageExperiment.ts";
+import {
   loadEbayVariationChildCandidate,
   validateVariationChildCandidateForQty,
 } from "../_shared/ebayVariationChildCandidateLoaders.ts";
@@ -251,7 +279,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -3968,6 +3996,541 @@ async function handlePolicyPaste(
   });
 }
 
+// ---------------------------------------------------------------------------
+// brain/29-image-pipeline phase 11: image_decide / image_preview / image_confirm / image_undo
+// (rules in _shared/brainImageAct.ts + brainImageRules.ts + brainImageExperiment.ts).
+// Act type ebay_image_set, lever image. Confirm refuses unless brain_settings is readable, acts_enabled and
+// act_type_enabled.ebay_image_set are true, the truth rules pass, ebay_do_not_list === false (lookup error
+// refuses), no ebay_item_group_key, and no other open image experiment. checkBrainPolicy runs before preview and
+// confirm. Confirm: get_item first (abort unless it works) -> copy originals (insert-only) -> decision log write
+// (a failed write never applies) -> ONE update_item with { imageUrls, quantity from that GET }. Never title,
+// price, ads, update_item_group, or ending a listing. Undo sends before_urls the same way; no away gate and no
+// flag gate (image_undo is never refused for those). Days only from windowFor('image'). Keep or revert is judged
+// on v_order_summary_plus.profit_cents (judgeImageOutcome), never revenue.
+// ---------------------------------------------------------------------------
+
+const IMAGE_JOB_COLUMNS = "id, product_id, sku, role, status, before_urls, after_urls, tool, cost_cents, note, decision_id, act_log_id";
+
+function refuseImage(
+  r: ImageRefusal,
+  base: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+  status = 200,
+): Response {
+  return refuse(r.code, r.reason, { ...base, ...(r.detail ? { detail: r.detail } : {}), ...extra }, status);
+}
+
+/** The ONLY route from an image mode to ebay-manage-listing: get_item / update_item (checkImageEbayAction). */
+async function callImageListing(
+  ctx: ListingCtx,
+  body: Record<string, unknown>,
+  // deno-lint-ignore no-explicit-any
+): Promise<{ httpStatus: number; data: any; threw: string | null }> {
+  return await callManageListing(ctx, body, checkImageEbayAction);
+}
+
+// deno-lint-ignore no-explicit-any
+async function loadImageJob(service: any, jobId: string): Promise<{ job: ImageJobRow | null; error: unknown }> {
+  const { data, error } = await service.from("brain_image_jobs").select(IMAGE_JOB_COLUMNS).eq("id", jobId).maybeSingle();
+  return { job: (data ?? null) as ImageJobRow | null, error: error ?? null };
+}
+
+/** image_decide: store approved or rejected on a proposed job. Decision log first; a failed log write changes nothing. */
+async function handleImageDecide(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "image_decide" };
+  const req = checkDecideRequest(body);
+  if (!req.ok) return refuseImage(req, base, {}, 400);
+  base.job_id = req.jobId;
+  base.decision = req.decision;
+  const { job, error: jobError } = await loadImageJob(service, req.jobId);
+  let decisionRow: { status?: unknown } | null = null;
+  let decisionError: unknown = null;
+  if (job && UUID_RE.test(String(job.decision_id ?? ""))) {
+    const r = await service.from("brain_decisions").select("id, status").eq("id", job.decision_id).maybeSingle();
+    decisionRow = r.data ?? null;
+    decisionError = r.error ?? null;
+  }
+  const plan = planDecide({ jobId: req.jobId, decision: req.decision, job, jobError, decisionRow, decisionError });
+  if (!plan.ok) return refuseImage(plan, base);
+
+  let decisionId = plan.existingDecisionId;
+  try {
+    if (!decisionId) {
+      decisionId = (await insertDecision(service, decideDecisionInsert({ jobId: req.jobId, sku: plan.sku, isTest: body?.is_test === true }))).id;
+    }
+    const { data: dNow, error: dErr } = await service.from("brain_decisions").select("status").eq("id", decisionId).maybeSingle();
+    if (dErr) throw new Error("decision_read_failed: " + dErr.message);
+    if (dNow?.status !== plan.decisionStatus) {
+      await transitionDecision(service, decisionId as string, plan.decisionStatus, "image_decide: " + req.decision + " on job " + req.jobId);
+    }
+  } catch (e) {
+    return refuse("decision_log_failed", IMAGE_REFUSAL_REASONS.decision_log_failed, { ...base, detail: errMsg(e) });
+  }
+
+  const { data: upd, error: updErr } = await service
+    .from("brain_image_jobs")
+    .update({ status: req.decision, decision_id: decisionId, updated_at: new Date().toISOString() })
+    .eq("id", req.jobId)
+    .eq("status", "proposed")
+    .select("id");
+  if (updErr || !Array.isArray(upd) || upd.length === 0) {
+    return refuse("job_update_failed", IMAGE_REFUSAL_REASONS.job_update_failed, {
+      ...base,
+      decision_id: decisionId,
+      detail: updErr?.message ?? "job is no longer proposed",
+    }, updErr ? 500 : 200);
+  }
+  console.log(LOG_PREFIX, "image_decide", req.jobId, req.decision);
+  return json({ ok: true, ...base, decision_id: decisionId, decision_status: plan.decisionStatus, job_status: req.decision });
+}
+
+/** image_preview: DB-only. Stores before_urls (catalog, primary, hover, active gallery). Never calls eBay. */
+async function handleImagePreview(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "image_preview" };
+  const jobId = typeof body?.job_id === "string" ? body.job_id.trim() : "";
+  if (!UUID_RE.test(jobId)) return refuseImage(imageRefusal("invalid_job_id"), base, {}, 400);
+  base.job_id = jobId;
+  const isTest = body?.is_test === true;
+  const { job, error: jobError } = await loadImageJob(service, jobId);
+  const productId = typeof job?.product_id === "string" ? job.product_id : "";
+  const guardLookup = productId ? await loadListingGuardRow(service, productId) : { row: null, error: job ? "product_id_missing" : null };
+  // Policy guard before the do-not-list check and before any write. A block refuses this SKU only.
+  if (productId) {
+    const policy = await policyGuard(service, {
+      mode: "image_preview",
+      actType: IMAGE_ACT_TYPE,
+      productIds: [productId],
+      sku: job?.sku ?? null,
+      text: job?.note ?? null,
+      isTest,
+    }, base);
+    if (policy.refusal) return policy.refusal;
+  }
+  let product: PreviewProductRow | null = null;
+  let productError: unknown = null;
+  let gallery: Array<{ url?: unknown; is_active?: unknown; position?: unknown }> | null = null;
+  let galleryError: unknown = null;
+  if (productId) {
+    const p = await service
+      .from("products")
+      .select("id, code, ebay_sku, catalog_image_url, primary_image_url, catalog_hover_url")
+      .eq("id", productId)
+      .maybeSingle();
+    product = p.data ?? null;
+    productError = p.error ?? null;
+    const g = await service.from("product_gallery_images").select("url, position, is_active").eq("product_id", productId);
+    gallery = Array.isArray(g.data) ? g.data : null;
+    galleryError = g.error ?? null;
+  }
+  const plan = planImagePreview({ jobId, job, jobError, guardLookup, product, productError, gallery, galleryError });
+  if (!plan.ok) return refuseImage(plan, base);
+  const { data: upd, error: updErr } = await service
+    .from("brain_image_jobs")
+    .update({ before_urls: plan.beforeUrls, sku: plan.sku, updated_at: new Date().toISOString() })
+    .eq("id", jobId)
+    .in("status", ["proposed", "approved"])
+    .select("id");
+  if (updErr || !Array.isArray(upd) || upd.length === 0) {
+    return refuse("job_update_failed", IMAGE_REFUSAL_REASONS.job_update_failed, { ...base, detail: updErr?.message ?? "job status changed" }, updErr ? 500 : 200);
+  }
+  return json({
+    ok: true,
+    ...base,
+    sku: plan.sku,
+    product_id: plan.productId,
+    before_urls: plan.beforeUrls,
+    after_urls: plan.afterUrls,
+    before_count: plan.beforeUrls.length,
+    after_count: plan.afterUrls.length,
+    rule_refusals: plan.refusals,
+    ebay_call: false,
+    is_test: isTest,
+  });
+}
+
+/** image_confirm: every check fails closed, then get_item, copy originals, decision write, ONE update_item. */
+async function handleImageConfirm(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "image_confirm" };
+  const jobId = typeof body?.job_id === "string" ? body.job_id.trim() : "";
+  if (!UUID_RE.test(jobId)) return refuseImage(imageRefusal("invalid_job_id"), base, {}, 400);
+  base.job_id = jobId;
+  const { job, error: jobError } = await loadImageJob(service, jobId);
+  const productId = typeof job?.product_id === "string" ? job.product_id : "";
+  // Fail closed: read ebay_do_not_list straight from products (never loadEbayDoNotListProductIds).
+  const guardLookup = productId ? await loadListingGuardRow(service, productId) : { row: null, error: job ? "product_id_missing" : null };
+  // Policy guard re-runs on confirm, before the do-not-list check. A block refuses this SKU only.
+  if (productId) {
+    const policy = await policyGuard(service, {
+      mode: "image_confirm",
+      actType: IMAGE_ACT_TYPE,
+      productIds: [productId],
+      sku: job?.sku ?? null,
+      text: job?.note ?? null,
+    }, base);
+    if (policy.refusal) return policy.refusal;
+  }
+
+  // Flags read directly (missing / unreadable fails closed) plus the seatbelt gate (cap, kill switch).
+  const { data: settingsRow, error: settingsError } = await service
+    .from("brain_settings")
+    .select("acts_enabled, act_type_enabled")
+    .eq("id", 1)
+    .maybeSingle();
+  const gate = await loadActGate(service, IMAGE_ACT_TYPE);
+  const cap = gate.ok ? gate.cap : null;
+
+  let productSku: string | null = null;
+  let originalUrls: string[] = [];
+  if (productId) {
+    const p = await service.from("products").select("id, ebay_sku").eq("id", productId).maybeSingle();
+    if (p.error) return refuse("product_lookup_failed", IMAGE_REFUSAL_REASONS.product_lookup_failed, { ...base, detail: p.error.message }, 500);
+    productSku = typeof p.data?.ebay_sku === "string" ? p.data.ebay_sku.trim() : null;
+    const o = await service.from("brain_image_originals").select("url").eq("product_id", productId);
+    if (o.error) return refuse("originals_copy_failed", IMAGE_REFUSAL_REASONS.originals_copy_failed, { ...base, detail: o.error.message }, 500);
+    originalUrls = (Array.isArray(o.data) ? o.data : []).map((r: { url?: unknown }) => String(r?.url ?? "")).filter((u: string) => !!u);
+  }
+
+  // One open image experiment per SKU; days only from windowFor('image'). Missing table / lookup error refuses.
+  const experiment = productSku ? await planImageExperimentForSku(service, productSku) : null;
+
+  let decision: { status?: unknown } | null = null;
+  let decisionError: unknown = null;
+  if (job && UUID_RE.test(String(job.decision_id ?? ""))) {
+    const r = await service.from("brain_decisions").select("id, status").eq("id", job.decision_id).maybeSingle();
+    decision = r.data ?? null;
+    decisionError = r.error ?? null;
+  }
+
+  const plan = evaluateImageConfirm({
+    jobId,
+    job,
+    jobError,
+    settings: settingsRow ?? null,
+    settingsError,
+    gate: gate.ok ? { ok: true } : { ok: false, code: gate.code, reason: gate.reason },
+    guardLookup,
+    productSku,
+    originalUrls,
+    experiment,
+    decision,
+    decisionError,
+    isTest: body?.is_test === true,
+  });
+  if (!plan.ok) return refuseImage(plan, base, { cap });
+  const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: IMAGE_LEVER };
+
+  // get_item first: abort unless it works (a failed internal GET could PUT imageUrls [] and quantity 0).
+  const got = await callImageListing(ctx, { action: "get_item", sku: plan.sku });
+  const live = readLiveImages(got.threw ? { success: false, error: got.threw } : got.data);
+  if (!live.ok) return refuseImage(live, base, { ...ids, cap });
+  const beforeUrls = resolveBeforeUrls(live.imageUrls, plan.storedBeforeUrls);
+  if (sameUrlSet(beforeUrls, plan.afterUrls)) return refuseImage(imageRefusal("no_change"), base, { ...ids, cap });
+
+  // Copy originals first (insert-only; duplicates ignored). A failed copy never applies.
+  const originals = buildOriginalsRows(plan.productId, plan.sku, [...beforeUrls, ...plan.storedBeforeUrls]);
+  if (originals.length) {
+    const { error: origErr } = await service
+      .from("brain_image_originals")
+      .upsert(originals, { onConflict: "product_id,url", ignoreDuplicates: true });
+    if (origErr) return refuse("originals_copy_failed", IMAGE_REFUSAL_REASONS.originals_copy_failed, { ...base, ...ids, detail: origErr.message, cap }, 500);
+  }
+  // Undo restores exactly what was live before this write.
+  const { data: jobUpd, error: jobUpdErr } = await service
+    .from("brain_image_jobs")
+    .update({ before_urls: beforeUrls, updated_at: new Date().toISOString() })
+    .eq("id", jobId)
+    .eq("status", "approved")
+    .select("id");
+  if (jobUpdErr || !Array.isArray(jobUpd) || jobUpd.length === 0) {
+    return refuse("job_update_failed", IMAGE_REFUSAL_REASONS.job_update_failed, { ...base, ...ids, detail: jobUpdErr?.message ?? "job is no longer approved", cap }, jobUpdErr ? 500 : 200);
+  }
+  // Decision log write before the live write: a failed write does not apply.
+  try {
+    await recordSnapshot(service, plan.decisionId, "act_before", {
+      image_urls: beforeUrls,
+      image_count: beforeUrls.length,
+      ebay_qty: live.quantity,
+      profit_source: IMAGE_PROFIT_SOURCE,
+    }, "live_read", { sku: plan.sku, platform: "ebay" });
+  } catch (e) {
+    return refuse("decision_log_failed", IMAGE_REFUSAL_REASONS.decision_log_failed, { ...base, ...ids, detail: errMsg(e), cap });
+  }
+
+  const built = buildImageUpdateBody({ sku: plan.sku, imageUrls: plan.afterUrls, quantity: live.quantity });
+  if (!built.ok) return refuseImage(built, base, { ...ids, cap });
+
+  // The one live write: imageUrls + the GET's quantity. Nothing else.
+  const put = await callImageListing(ctx, built.body);
+  const wrote = !put.threw && put.httpStatus >= 200 && put.httpStatus < 300 && put.data?.success === true;
+  if (!wrote) {
+    const error = ("update_failed: " + (put.threw ?? ("HTTP " + put.httpStatus + " " + String(put.data?.error ?? "")).trim())).slice(0, 500);
+    const { error: logErr } = await service
+      .from("brain_act_log")
+      .insert(buildImageActRow({ status: "failed", productId: plan.productId, sku: plan.sku, decisionId: plan.decisionId, createdBy: userId, error }));
+    if (logErr) console.error(LOG_PREFIX, "image_failed_row_insert_failed", logErr.message);
+    const killSwitchTripped = await tripAfterWriteFailures(service, "image_confirm", isLoggedRealWriteFailure(!logErr, error));
+    let decisionTransitionError: string | null = null;
+    try {
+      await transitionDecision(service, plan.decisionId, "failed", error);
+    } catch (e) {
+      decisionTransitionError = errMsg(e);
+    }
+    return refuse("update_failed", IMAGE_REFUSAL_REASONS.update_failed, {
+      ...base,
+      ...ids,
+      detail: error,
+      act_logged: !logErr,
+      kill_switch_tripped: killSwitchTripped,
+      cap,
+      ...(decisionTransitionError ? { decision_transition_error: decisionTransitionError } : {}),
+    });
+  }
+
+  // Written. Bookkeeping is best-effort and reported (the new set is already live).
+  const bookkeepingErrors: string[] = [];
+  const { data: applied, error: appliedErr } = await service
+    .from("brain_act_log")
+    .insert(buildImageActRow({ status: "applied", productId: plan.productId, sku: plan.sku, decisionId: plan.decisionId, createdBy: userId }))
+    .select("id")
+    .maybeSingle();
+  if (appliedErr) bookkeepingErrors.push("act_log_insert_failed: " + appliedErr.message);
+  const actLogId: string | null = applied?.id ?? null;
+
+  const { error: jobDoneErr } = await service
+    .from("brain_image_jobs")
+    .update({ status: "applied", act_log_id: actLogId, updated_at: new Date().toISOString() })
+    .eq("id", jobId);
+  if (jobDoneErr) bookkeepingErrors.push("job_applied_failed: " + jobDoneErr.message);
+
+  let decisionStatus = "approved";
+  try {
+    await transitionDecision(service, plan.decisionId, "acted", "image_confirm: image set on " + plan.sku, {
+      metrics_after: {
+        lever: IMAGE_LEVER,
+        act_log_id: actLogId,
+        write: "update_item",
+        before_count: beforeUrls.length,
+        after_count: plan.afterUrls.length,
+        outcome_metric: IMAGE_PROFIT_SOURCE,
+      },
+    });
+    decisionStatus = "acted";
+  } catch (e) {
+    bookkeepingErrors.push("decision_transition_failed: " + errMsg(e));
+  }
+
+  let experimentId: string | null = null;
+  const ep = buildImageExperimentInput({ sku: plan.sku, beforeUrls, afterUrls: plan.afterUrls, decisionId: plan.decisionId, jobId, isTest: plan.isTest });
+  try {
+    const pr = await proposeExperiment(service, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
+    if (pr.ok) {
+      experimentId = pr.experiment_id;
+      await activateExperiment(service, {
+        experiment_id: pr.experiment_id,
+        act_log_id: actLogId,
+        before_patch: { imageUrls: beforeUrls },
+        after_patch: { imageUrls: plan.afterUrls },
+        window_days: plan.windowDays,
+      });
+    } else {
+      bookkeepingErrors.push("experiment_refused: " + pr.refused + (pr.detail ? " (" + pr.detail + ")" : ""));
+    }
+  } catch (e) {
+    bookkeepingErrors.push("experiment_failed: " + errMsg(e));
+  }
+
+  if (bookkeepingErrors.length) console.error(LOG_PREFIX, "image_confirm_bookkeeping", jobId, bookkeepingErrors.join("; "));
+  console.log(LOG_PREFIX, "image_confirm", plan.sku, beforeUrls.length, "->", plan.afterUrls.length);
+  return json({
+    ok: true,
+    ...base,
+    ...ids,
+    before_count: beforeUrls.length,
+    after_count: plan.afterUrls.length,
+    act_log_id: actLogId,
+    decision_status: decisionStatus,
+    experiment_id: experimentId,
+    window_days: plan.windowDays,
+    cap: cap ? { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) } : null,
+    ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+
+/**
+ * image_undo: restore brain_image_jobs.before_urls on one applied ebay_image_set act. Never refused for away
+ * mode, acts_enabled, or the ebay_image_set flag. Decision write first (failure = no apply), then get_item
+ * (abort unless it works), then ONE update_item with before_urls + the GET's quantity.
+ */
+async function handleImageUndo(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "image_undo" };
+  const actLogId = typeof body?.act_log_id === "string" ? body.act_log_id.trim() : "";
+  if (!UUID_RE.test(actLogId)) return refuseImage(imageRefusal("invalid_act_log_id"), base, {}, 400);
+  base.act_log_id = actLogId;
+
+  const { data: actRow, error: actRowError } = await service
+    .from("brain_act_log")
+    .select("id, act_type, status, sku, product_id, undo_of, decision_id")
+    .eq("id", actLogId)
+    .maybeSingle();
+  let priorUndos: { rows: unknown[] | null; error?: unknown } | null = null;
+  let job: ImageJobRow | null = null;
+  let jobError: unknown = null;
+  if (actRow && !actRowError) {
+    const r = await service.from("brain_act_log").select("id").eq("undo_of", actLogId).eq("status", "applied").limit(1);
+    priorUndos = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+    const j = await service
+      .from("brain_image_jobs")
+      .select(IMAGE_JOB_COLUMNS)
+      .eq("act_log_id", actLogId)
+      .order("created_at", { ascending: false })
+      .limit(1);
+    jobError = j.error ?? null;
+    job = Array.isArray(j.data) && j.data.length ? j.data[0] : null;
+  }
+  const productId = typeof actRow?.product_id === "string" ? actRow.product_id : "";
+  const guardLookup = productId ? await loadListingGuardRow(service, productId) : null;
+
+  const plan = evaluateImageUndo({ actLogId, actRow, actRowError, priorUndos, job, jobError, guardLookup });
+  if (!plan.ok) return refuseImage(plan, base);
+  const ids = { decision_id: plan.decisionId, sku: plan.sku, lever: IMAGE_LEVER };
+
+  // Decision log write first: a failed write does not apply.
+  let undoDecisionId: string;
+  try {
+    undoDecisionId = (await insertDecision(service, undoDecisionInsert({ actLogId, sku: plan.sku, isTest: body?.is_test === true }))).id;
+  } catch (e) {
+    return refuse("decision_log_failed", IMAGE_REFUSAL_REASONS.decision_log_failed, { ...base, ...ids, detail: errMsg(e) });
+  }
+
+  const got = await callImageListing(ctx, { action: "get_item", sku: plan.sku });
+  const live = readLiveImages(got.threw ? { success: false, error: got.threw } : got.data);
+  if (!live.ok) {
+    try {
+      await transitionDecision(service, undoDecisionId, "failed", "image_undo: get_item failed");
+    } catch (_e) { /* reported by the refusal */ }
+    return refuseImage(live, base, { ...ids, undo_decision_id: undoDecisionId });
+  }
+  const built = buildImageUpdateBody({ sku: plan.sku, imageUrls: plan.restoreUrls, quantity: live.quantity });
+  if (!built.ok) return refuseImage(built, base, { ...ids, undo_decision_id: undoDecisionId });
+
+  const put = await callImageListing(ctx, built.body);
+  const wrote = !put.threw && put.httpStatus >= 200 && put.httpStatus < 300 && put.data?.success === true;
+  if (!wrote) {
+    const error = ("undo_failed: " + (put.threw ?? ("HTTP " + put.httpStatus + " " + String(put.data?.error ?? "")).trim())).slice(0, 500);
+    const { data: failedRow, error: logErr } = await service
+      .from("brain_act_log")
+      .insert(buildImageActRow({ status: "failed", productId: plan.productId, sku: plan.sku, decisionId: undoDecisionId, createdBy: userId, error, undoOf: actLogId }))
+      .select("id")
+      .maybeSingle();
+    if (logErr) console.error(LOG_PREFIX, "image_undo_failed_row_insert_failed", logErr.message);
+    const killSwitchTripped = await tripAfterWriteFailures(service, "image_undo", isLoggedRealWriteFailure(!logErr, error));
+    try {
+      await transitionDecision(service, undoDecisionId, "failed", error);
+    } catch (_e) { /* best effort */ }
+    return refuse("undo_failed", IMAGE_REFUSAL_REASONS.undo_failed, {
+      ...base,
+      ...ids,
+      detail: error,
+      undo_log_id: failedRow?.id ?? null,
+      act_logged: !logErr,
+      kill_switch_tripped: killSwitchTripped,
+    });
+  }
+
+  const bookkeepingErrors: string[] = [];
+  const { data: undoRow, error: undoLogErr } = await service
+    .from("brain_act_log")
+    .insert(buildImageActRow({ status: "applied", productId: plan.productId, sku: plan.sku, decisionId: undoDecisionId, createdBy: userId, undoOf: actLogId }))
+    .select("id")
+    .maybeSingle();
+  if (undoLogErr) bookkeepingErrors.push("undo_log_insert_failed: " + undoLogErr.message);
+  const { data: marked, error: markErr } = await service
+    .from("brain_act_log")
+    .update({ status: "undone" })
+    .eq("id", actLogId)
+    .eq("status", "applied")
+    .select("id");
+  if (markErr) bookkeepingErrors.push("undo_mark_failed: " + markErr.message);
+  const originalMarked = !markErr && Array.isArray(marked) && marked.length > 0;
+  const { error: jobRevErr } = await service
+    .from("brain_image_jobs")
+    .update({ status: "reverted", updated_at: new Date().toISOString() })
+    .eq("id", plan.jobId);
+  if (jobRevErr) bookkeepingErrors.push("job_reverted_failed: " + jobRevErr.message);
+
+  // Plan 07: revert transitions only when undo runs.
+  let experimentsReverted = 0;
+  const { data: closedExp, error: expErr } = await service
+    .from("brain_experiments")
+    .update({ status: "reverted", outcome: "revert", closed_reason: "image_undo", status_note: "image_undo of act " + actLogId })
+    .eq("act_log_id", actLogId)
+    .eq("status", "active")
+    .select("id");
+  if (expErr) bookkeepingErrors.push("experiment_close_failed: " + expErr.message);
+  else experimentsReverted = Array.isArray(closedExp) ? closedExp.length : 0;
+
+  let decisionStatus: string | null = null;
+  if (plan.decisionId && originalMarked) {
+    try {
+      const { data: dRow, error: dErr } = await service.from("brain_decisions").select("id, status").eq("id", plan.decisionId).maybeSingle();
+      if (dErr) throw new Error("decision_read_failed: " + dErr.message);
+      const current = String(dRow?.status || "");
+      if (current === "acted" && canMove(current, "reverted")) {
+        await transitionDecision(service, plan.decisionId, "reverted", "image_undo: restored before_urls on " + plan.sku + " (act " + actLogId + ")");
+        decisionStatus = "reverted";
+      } else {
+        decisionStatus = current || null;
+      }
+    } catch (e) {
+      bookkeepingErrors.push("decision_transition_failed: " + errMsg(e));
+    }
+  }
+  try {
+    await transitionDecision(service, undoDecisionId, "acted", "image_undo: restored " + plan.restoreUrls.length + " URLs on " + plan.sku);
+  } catch (e) {
+    bookkeepingErrors.push("undo_decision_transition_failed: " + errMsg(e));
+  }
+
+  if (bookkeepingErrors.length) console.error(LOG_PREFIX, "image_undo_bookkeeping", actLogId, bookkeepingErrors.join("; "));
+  console.log(LOG_PREFIX, "image_undo", plan.sku, actLogId);
+  return json({
+    ok: true,
+    ...base,
+    ...ids,
+    restored_count: plan.restoreUrls.length,
+    undo_log_id: undoRow?.id ?? null,
+    undo_decision_id: undoDecisionId,
+    original_marked_undone: originalMarked,
+    decision_status: decisionStatus,
+    experiments_reverted: experimentsReverted,
+    ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+
 async function handle(req: Request): Promise<Response> {  if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: corsHeadersJson });
   }
@@ -4036,8 +4599,16 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "price_auto"
     : body?.mode === "policy_paste"
     ? "policy_paste"
+    : body?.mode === "image_decide"
+    ? "image_decide"
+    : body?.mode === "image_preview"
+    ? "image_preview"
+    : body?.mode === "image_confirm"
+    ? "image_confirm"
+    : body?.mode === "image_undo"
+    ? "image_undo"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste".', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo").', {}, 400);
   if (mode === "settings_update") {
     // Not gated by the kill switch: this is how acts_enabled gets turned back on.
     return await handleSettingsUpdate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
@@ -4080,6 +4651,14 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
       const awayUndoRefusal = await awayGate(undoService, "price_undo", body?.lever);
       if (awayUndoRefusal) return awayUndoRefusal;
       return await handlePriceUndo(undoService, body, admin.userId, {
+        supabaseUrl,
+        supabaseAnonKey,
+        authHeader,
+      });
+    }
+    // brain/29 phase 11: an ebay_image_set act goes to image_undo (restores before_urls; never refused for away mode or flags).
+    if (!undoTypeErr && undoTypeRow?.act_type === IMAGE_ACT_TYPE) {
+      return await handleImageUndo(undoService, body, admin.userId, {
         supabaseUrl,
         supabaseAnonKey,
         authHeader,
@@ -4142,6 +4721,29 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
   }
   if (mode === "bundle_confirm_create") {
     return await handleBundleConfirmCreate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
+  }
+  // brain/29 phase 11: image modes. No away gate (listing-class like plan 14); image_undo is never refused for it.
+  if (mode === "image_decide") {
+    // DB-only: no eBay context is passed.
+    return await handleImageDecide(createClient(supabaseUrl, supabaseServiceKey), body);
+  }
+  if (mode === "image_preview") {
+    // DB-only: no eBay context is passed, so this mode cannot reach ebay-manage-listing.
+    return await handleImagePreview(createClient(supabaseUrl, supabaseServiceKey), body);
+  }
+  if (mode === "image_confirm") {
+    return await handleImageConfirm(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
+  }
+  if (mode === "image_undo") {
+    return await handleImageUndo(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
       supabaseUrl,
       supabaseAnonKey,
       authHeader,

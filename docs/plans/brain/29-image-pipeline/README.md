@@ -142,7 +142,91 @@ Up to 3 chats. Do not run beside another plan that is editing those files.
 
 ## Phase 1 findings
 
-Filled by phase 1. Empty until then.
+Recorded 2026-12-10 (phase 1). Read-only: no code, SQL apply, eBay, or image API call.
+
+| Check | Finding |
+|---|---|
+| Depends | 14 Done (2026-12-08), 07 Done (2026-12-07), 09 Done (2026-12-07), 27 Done (2026-12-10). `_shared/brainLog.ts` exists. `brain_experiments` (20261220) and `brain_settings` (20261222) exist. `_shared/brainPolicy.ts` exports `checkBrainPolicy`. |
+| Indexes | Active on this README, `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. Auto-chain on, Auto-run-gated off. Only other Active plan is 20, which edits none of this plan's solo files. |
+| Product image columns (live DB) | `products.catalog_image_url`, `primary_image_url`, `catalog_hover_url`, plus `ebay_do_not_list`, `ebay_status`, `ebay_item_group_key`. |
+| Gallery columns | `product_gallery_images`: `id, product_id, variant_id, url, position, is_active, created_at, updated_at`. |
+| Variant preview | `product_variants.preview_image_url` (also `sku`, `is_active`). |
+| Shot-role column | None. No role/shot column on products, variants, or gallery. Roles stay job labels on `brain_image_jobs`. |
+| 24 cap | `buildImageUrlsFromProduct` adds catalog, primary, hover, then active gallery `url` (dedupe), then `slice(0, 24)`. |
+| `get_item` | GET `inventory_item/{sku}`; on failure returns `success:false` with status and `transient`. |
+| `update_item` GET-fail wipe | `update_item` does its own GET and on failure silently uses `{}`. Then `imageUrls` falls back to `[]` and quantity to `product.quantity ?? 0`. Confirm must call `get_item` first, abort on failure, and send both `imageUrls` and that GET's quantity. |
+| `update_item_group` | Builds a full body (`title`, `description`, `imageUrls` default `""`/`[]`). A partial body wipes fields. Out of v1; refuse `ebay_item_group_key`. |
+| Do-not-list helper | `loadEbayDoNotListProductIds` logs and returns an empty Set on lookup error; `isEbayDoNotListProductCode` returns false on error. Neither is clearance. Read `ebay_do_not_list` directly and require `=== false`. |
+| Buckets | 20261104 policies: `banners`, `looks`, `products`, `social-media` (admin listing). Live `storage.buckets`: those four public, plus `labels` private. No `product-image-staging` yet. |
+| `brain_act_log` | Qty, text, price, and ad-pct before/after columns plus `decision_id`, `lever`, `undo_of`. No URL columns, so URL lists live on `brain_image_jobs`. |
+| Theme wiring | `PulseItem["theme"]` union in `brainPulseUtils.ts` (line ~7) and `THEME_LEVERS` in `brainLogCore.ts` have no `image_draft` yet. |
+| Sell-through columns | Plan 06 score is `v_brain_sku_scores_heat.ebay_score` / `overall_score` (from `brain_sku_scores.score`). 30-day units is `v_ebay_listing_workspace.sold_qty_30d`. |
+| Existing files | `_shared/brainImageGap.ts` exists (plan 14; phase 6 extends). `pages/admin/brain.html` exists (do not edit). |
+| Functions | `[functions.*]` blocks in `supabase/config.toml`: 18. Function folders under `supabase/functions` (excluding `_shared`): 101. No new function. |
+| Migration prefix | No `supabase/migrations/20270216*` file. Latest are `20270214*`. Plan 28 owns `20270215`; plan 30 owns `20270217`. |
+
+## Image act refusal codes
+
+Added 2026-12-10 (phase 11). Modes `image_decide`, `image_preview`, `image_confirm`, and `image_undo` on `brain-safe-act` (rules in `_shared/brainImageAct.ts`). Every refusal returns `{ ok:false, error, reason }` and writes nothing to eBay. `policy_blocked` comes from `checkBrainPolicy` (run before preview and confirm). `image_undo` has no away gate and no flag gate; it restores `before_urls` (the set `get_item` read just before the apply). `brain_settings.daily_caps.ebay_image_set` must exist for the seatbelt gate (`gate_refused` otherwise).
+
+| Code | Meaning |
+|---|---|
+| `invalid_mode` | mode must be image_decide, image_preview, image_confirm, or image_undo. |
+| `invalid_job_id` | job_id must be a brain_image_jobs uuid. |
+| `invalid_act_log_id` | act_log_id must be a brain_act_log uuid. |
+| `invalid_decision` | decision must be approved or rejected. |
+| `job_lookup_failed` | Could not read the image job, so nothing changed. |
+| `job_not_found` | That image job does not exist. |
+| `job_not_proposed` | Only a proposed job can be approved or rejected. |
+| `job_not_previewable` | Only a proposed or approved job can be previewed. |
+| `job_not_approved` | Only an approved job can be applied. |
+| `job_update_failed` | Could not save the image job, so nothing was sent to eBay. |
+| `product_lookup_failed` | Could not read the product, so nothing changed. |
+| `product_not_found` | No product for this job. |
+| `no_ebay_sku` | This product has no eBay SKU, so there is no listing to change. |
+| `sku_mismatch` | The job SKU does not match the product eBay SKU. |
+| `variation_group_not_supported` | Grouped (variation) listings are out of v1; update_item_group is never called. |
+| `do_not_list_true` | This SKU is flagged ebay_do_not_list; no eBay image acts. |
+| `do_not_list_unknown` | ebay_do_not_list is not exactly false; refusing (fail closed). |
+| `do_not_list_lookup_error` | Could not read ebay_do_not_list; refusing (fail closed). |
+| `policy_blocked` | Policy guard (checkBrainPolicy) refused this SKU. |
+| `settings_unreadable` | brain_settings could not be read; refusing (fail closed). |
+| `acts_disabled` | acts_enabled is not true in brain_settings. |
+| `image_set_disabled` | act_type_enabled.ebay_image_set is not true (missing flag fails closed). |
+| `gate_refused` | The seatbelt gate (daily cap / kill switch) refused this act. |
+| `after_urls_empty` | The new image set is empty. |
+| `after_urls_invalid` | Every new image URL must be a non-blank string. |
+| `after_urls_over_24` | The new image set has more than 24 URLs. |
+| `before_urls_missing_original` | before_urls must keep every original URL (preview stores it). |
+| `note_recolor_or_resize` | The job note asks to change color or size; truth rules refuse it. |
+| `note_brand_or_logo` | The job note mentions a brand, logo, trademark, or watermark. |
+| `blocked_no_experiments` | brain_experiments is missing; refusing (the table is never created here). |
+| `open_image_experiment_exists` | Another image experiment is open for this SKU. |
+| `open_lookup_failed` | Could not check for an open image experiment; refusing. |
+| `window_unavailable` | windowFor('image') returned no window; refusing. |
+| `lever_not_image` | Experiment lever is not image. |
+| `sku_missing` | No SKU for the experiment check. |
+| `decision_missing` | The job has no decision; approve it first (image_decide). |
+| `decision_lookup_failed` | Could not read the decision, so nothing changed. |
+| `decision_not_approved` | The decision is not approved. |
+| `decision_log_failed` | The decision log write failed, so nothing was applied. |
+| `get_item_failed` | get_item failed, so update_item was not sent (a blind PUT could wipe images and quantity). |
+| `live_item_unreadable` | get_item returned no product, so nothing was written. |
+| `quantity_unreadable` | Could not read the live eBay quantity, so nothing was written. |
+| `no_change` | The live image set already equals the new set. |
+| `unsafe_update_body` | The update_item body was not exactly imageUrls plus quantity, so it was not sent. |
+| `ebay_action_forbidden` | That eBay action is never allowed from an image mode. |
+| `originals_copy_failed` | Could not copy the original URLs, so nothing was sent to eBay. |
+| `update_failed` | eBay did not accept the image change; the old set should still be live. |
+| `act_lookup_failed` | Could not read the act row, so nothing changed. |
+| `act_not_found` | That act row does not exist. |
+| `act_not_image` | That act row is not an ebay_image_set act. |
+| `act_not_applied` | Only an applied image act can be undone. |
+| `act_is_undo` | That row is itself an undo. |
+| `already_undone` | That image act was already undone. |
+| `undo_lookup_failed` | Could not check for an earlier undo, so nothing changed. |
+| `before_urls_empty` | The job has no before_urls to restore. |
+| `undo_failed` | eBay did not accept the undo; the Brain image set should still be live. |
 
 ## Inspiration
 

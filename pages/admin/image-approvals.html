@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f58f86" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/imgs/icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/imgs/icons/favicon-32x32.png" />
+  <title>Admin · Image approvals</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            kkpink: '#f58f86',
+            kkpeach: '#f6dcc6',
+          },
+          borderWidth: {
+            '4': '4px',
+          },
+        },
+      },
+    };
+  </script>
+
+  <link rel="stylesheet" href="/css/theme/base.css">
+  <link rel="stylesheet" href="/css/theme/components.css">
+
+  <style>
+    /* brain/29-image-pipeline phase 9: before/after stack on phones, side by side at 720px+. */
+    .img-pair { display: grid; grid-template-columns: 1fr; gap: .75rem; }
+    @media (min-width: 720px) {
+      .img-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .img-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
+    .img-strip img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border: 2px solid #000; background: #fff; }
+    .img-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+    .img-actions button { min-height: 56px; }
+  </style>
+</head>
+
+<body class="kk-page kk-admin bg-gray-50 min-h-screen">
+  <div id="kkAdminNavMount"></div>
+
+  <main class="max-w-7xl mx-auto px-3 sm:px-6 py-3">
+    <header class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6 mb-4 sm:mb-6">
+      <div class="inline-block bg-black text-white px-2 py-1 text-[10px] font-black uppercase tracking-[.25em] mb-2">Brain · Images</div>
+      <h1 class="text-2xl sm:text-4xl font-black tracking-tight">Image approvals</h1>
+      <p id="imgStatus" class="text-xs sm:text-sm text-gray-500 mt-1 max-w-xl">Checking admin access…</p>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <label for="imgFilter" class="sr-only">Show</label>
+        <select id="imgFilter" class="border-4 border-black px-3 py-2.5 text-sm bg-white min-h-[44px] font-black uppercase tracking-[.12em] focus-visible:outline focus-visible:outline-4 focus-visible:outline-kkpink focus-visible:outline-offset-2">
+          <option value="proposed">Waiting</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="all">All</option>
+        </select>
+        <button type="button" id="imgRefresh" class="border-4 border-black bg-white text-black px-4 font-black uppercase tracking-[.12em] text-[10px] sm:text-xs min-h-[44px] hover:bg-gray-50">Refresh</button>
+      </div>
+      <p class="text-[10px] font-black uppercase tracking-[.14em] text-gray-500 mt-3">Approve or reject only records your call. Nothing goes to eBay from this page.</p>
+    </header>
+
+    <section id="imgJobs" class="flex flex-col gap-4" aria-live="polite"></section>
+  </main>
+
+  <template id="imgJobTemplate">
+    <article class="bg-white border-4 border-black p-3 sm:p-4" data-job>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <div class="text-[10px] font-black uppercase tracking-[.14em] text-gray-500" data-field="meta"></div>
+          <h2 class="font-black text-lg sm:text-2xl uppercase tracking-tighter" data-field="sku"></h2>
+        </div>
+        <span class="border-2 border-black px-2 py-1 text-[10px] font-black uppercase tracking-[.14em]" data-field="status"></span>
+      </div>
+      <p class="text-xs sm:text-sm text-gray-500 mb-3" data-field="note"></p>
+      <div class="img-pair mb-3">
+        <div>
+          <div class="text-[10px] font-black uppercase tracking-[.14em] text-gray-500 mb-1" data-field="beforeLabel">Before</div>
+          <div class="img-strip" data-field="before"></div>
+        </div>
+        <div>
+          <div class="text-[10px] font-black uppercase tracking-[.14em] text-gray-500 mb-1" data-field="afterLabel">After</div>
+          <div class="img-strip" data-field="after"></div>
+        </div>
+      </div>
+      <div class="img-actions">
+        <button type="button" data-action="approve" class="border-4 border-black bg-black text-white font-black uppercase tracking-[.12em] text-sm hover:bg-gray-900 disabled:opacity-40">Approve</button>
+        <button type="button" data-action="reject" class="border-4 border-red-600 text-red-600 bg-white font-black uppercase tracking-[.12em] text-sm hover:bg-red-600 hover:text-white disabled:opacity-40">Reject</button>
+      </div>
+      <p class="text-xs font-bold mt-2" data-field="result"></p>
+    </article>
+  </template>
+
+  <script type="module" src="/js/admin/brainImageApprovals.js"></script>
+  <script type="module" src="/js/shared/pwa.js"></script>
+</body>
+</html>

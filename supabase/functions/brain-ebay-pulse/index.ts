@@ -90,6 +90,21 @@ import {
 import { isSiteActMode, runSiteAct, type SiteActMode } from "../_shared/brainSiteActCore.ts";
 import { trialLandedMath, type TrialMathInput } from "../_shared/brainTrialMath.ts";
 import { evaluateTrialCandidate, type ProductsRead, type ProductsRow, type TrialCandidateInput } from "../_shared/brainTrialPolicy.ts";
+import type { ImageGapViewRow } from "../_shared/brainImageGap.ts";
+import {
+  buildImageDraftRows,
+  doNotListCleared,
+  filterNewCandidates,
+  IMAGE_DRAFT_DAILY_CAP,
+  IMAGE_DRAFT_THEME,
+  IMAGE_GAP_SCAN_MODE,
+  IMAGE_GAP_VIEW_COLS,
+  rankImageGapCandidates,
+  remainingImageDraftSlots,
+  type ScanHeatRow,
+  type ScanProductRow,
+  type ScanWorkspaceRow,
+} from "../_shared/brainImageGapScan.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
@@ -101,7 +116,8 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "restock" = light class (brain/13-restock-parcel phase 6): compute-only parcel proposal, runs before sensors, writes nothing. */
 /** "profit_drift" = light class (brain/25-profit-sot-audit phase 8): same auth as store, runs before sensors, no new cron. */
 /** "policy_ingest" = light class (brain/27-policy-guard phase 10): same auth as store, runs before sensors, never on a cron. */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | SiteActMode | TrialMode;
+/** "image_gap_scan" = light class (brain/29-image-pipeline phase 7): same auth as store, runs before sensors, propose-only image_draft bells (max 3/day). */
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | SiteActMode | TrialMode;
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -719,6 +735,123 @@ async function countWouldLog(
 }
 
 // ---------------------------------------------------------------
+// ---------------------------------------------------------------
+// brain/29-image-pipeline phase 7 — mode "image_gap_scan" (LIGHT). Same auth as store.
+// Reads v_brain_image_gaps, ranks by sell-through (v_brain_sku_scores_heat ebay/overall score,
+// then v_ebay_listing_workspace.sold_qty_30d). Per candidate: checkBrainPolicy FIRST (block = skip),
+// then its own products.ebay_do_not_list lookup (refuse unless === false). Decision (proposed,
+// lever image) via brainLog insertDecision, then one image_draft bell (propose only). Decision
+// failure => no bell. Max IMAGE_DRAFT_DAILY_CAP (3) image_draft bells per ET day. Nothing found =>
+// zero rows. Never calls eBay, never sends push, never uploads an image.
+// ---------------------------------------------------------------
+
+type ImageGapScanSkip = { sku: string; reason: string; detail?: string };
+
+async function runImageGapScan(service: SupabaseClient, opts: { dryRun: boolean }): Promise<{ http: number; body: Record<string, unknown> }> {
+  const etDate = easternDateKey();
+  const base = { mode: IMAGE_GAP_SCAN_MODE, dry_run: opts.dryRun, et_date: etDate, cap: IMAGE_DRAFT_DAILY_CAP };
+  const fail = (error: string, detail: string) => ({ http: 500, body: { ok: false, ...base, error, detail, written: 0 } });
+
+  const gapsRead = await service.from("v_brain_image_gaps").select(IMAGE_GAP_VIEW_COLS);
+  if (gapsRead.error) return fail("image_gaps_read_failed", gapsRead.error.message);
+  const gapRows = (gapsRead.data || []) as ImageGapViewRow[];
+  const productIds = [...new Set(gapRows.map((r) => r?.product_id).filter((x): x is string => typeof x === "string" && x.length > 0))];
+  if (!productIds.length) return { http: 200, body: { ok: true, ...base, candidates: 0, written: 0, skipped: [] } };
+
+  const [prodRead, heatRead, wsRead] = await Promise.all([
+    service.from("products").select("id, code, ebay_sku").in("id", productIds),
+    service.from("v_brain_sku_scores_heat").select("sku, product_id, ebay_score, overall_score").in("product_id", productIds),
+    service.from("v_ebay_listing_workspace").select("product_id, sold_qty_30d").in("product_id", productIds),
+  ]);
+  if (prodRead.error) return fail("image_gap_products_read_failed", prodRead.error.message);
+  // Ranking inputs fail open (rank falls back to sku order); they never gate a write.
+  if (heatRead.error) console.warn(LOG_PREFIX, "image_gap_heat_read_failed", heatRead.error.message);
+  if (wsRead.error) console.warn(LOG_PREFIX, "image_gap_workspace_read_failed", wsRead.error.message);
+
+  const ranked = rankImageGapCandidates({
+    gapRows,
+    products: (prodRead.data || []) as ScanProductRow[],
+    heat: heatRead.error ? [] : (heatRead.data || []) as ScanHeatRow[],
+    workspace: wsRead.error ? [] : (wsRead.data || []) as ScanWorkspaceRow[],
+  });
+  if (!ranked.length) return { http: 200, body: { ok: true, ...base, candidates: 0, written: 0, skipped: [] } };
+
+  // Today's image_draft bells: count toward the cap and make re-runs idempotent. Read error => zero writes.
+  const todayRead = await service.from("brain_notifications").select("dedupe_key")
+    .eq("theme", IMAGE_DRAFT_THEME).eq("created_for_date", etDate);
+  if (todayRead.error) return fail("image_draft_today_read_failed", todayRead.error.message);
+  const todayKeys = ((todayRead.data || []) as { dedupe_key: string }[]).map((r) => r.dedupe_key);
+  let slots = remainingImageDraftSlots(todayKeys.length);
+  const fresh = filterNewCandidates(ranked, todayKeys, etDate);
+
+  const skipped: ImageGapScanSkip[] = [];
+  const proposed: Array<{ sku: string; dedupe_key: string; decision_id: string | null; bell_written: boolean }> = [];
+  let written = 0;
+  for (const c of fresh) {
+    if (slots <= 0) break;
+    // 1) Policy guard FIRST (channel ebay). Block => skip.
+    let policy: BrainPolicyResult;
+    try {
+      policy = await checkBrainPolicy({ sb: service, channel: "ebay", productId: c.product_id, text: null });
+    } catch (e) {
+      skipped.push({ sku: c.sku, reason: "policy_check_failed", detail: errMsg(e) });
+      continue;
+    }
+    if (!policy.allowed) {
+      skipped.push({ sku: c.sku, reason: "policy_blocked", detail: policy.refusal ?? "" });
+      continue;
+    }
+    // 2) Do-not-list: own lookup; refuse unless products.ebay_do_not_list === false (null / error refuses).
+    const dnl = await service.from("products").select("id, ebay_do_not_list").eq("id", c.product_id).maybeSingle();
+    if (!doNotListCleared(dnl)) {
+      skipped.push({ sku: c.sku, reason: dnl.error ? "do_not_list_lookup_failed" : "do_not_list_not_cleared" });
+      continue;
+    }
+    const rows = buildImageDraftRows(c, etDate);
+    if (opts.dryRun) {
+      proposed.push({ sku: c.sku, dedupe_key: rows.bell.dedupe_key, decision_id: null, bell_written: false });
+      slots--;
+      continue;
+    }
+    // 3) Decision (status proposed, lever image) through brainLog. Failure => no bell.
+    let decisionId: string;
+    try {
+      const res = await insertDecision(service, rows.decision);
+      decisionId = res.id;
+    } catch (e) {
+      skipped.push({ sku: c.sku, reason: "decision_failed", detail: errMsg(e) });
+      continue;
+    }
+    // 4) One image_draft bell, idempotent on dedupe_key (image_draft:<sku>:<YYYY-MM-DD>).
+    const { data: bellData, error: bellErr } = await service
+      .from("brain_notifications")
+      .upsert({ ...rows.bell, decision_id: decisionId }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+      .select("dedupe_key");
+    if (bellErr) {
+      skipped.push({ sku: c.sku, reason: "bell_failed", detail: bellErr.message });
+      continue;
+    }
+    const n = (bellData || []).length;
+    written += n;
+    slots--;
+    proposed.push({ sku: c.sku, dedupe_key: rows.bell.dedupe_key, decision_id: decisionId, bell_written: n > 0 });
+  }
+
+  return {
+    http: 200,
+    body: {
+      ok: true,
+      ...base,
+      candidates: ranked.length,
+      already_today: todayKeys.length,
+      proposed,
+      would_write: opts.dryRun ? proposed.length : undefined,
+      written,
+      skipped,
+    },
+  };
+}
+
 // BEGIN brain/19-new-item-sourcing phase 6 — trial modes (LIGHT)
 // trial_preview / trial_save / trial_reject. Branch BEFORE runAllSensors. No outbound HTTP:
 // only this project's DB (service client). Cron is refused; admin JWT or the exact service key only.
@@ -1051,6 +1184,8 @@ Deno.serve(async (req) => {
       ? "profit_drift"
       : body?.mode === "policy_ingest"
       ? "policy_ingest"
+      : body?.mode === "image_gap_scan"
+      ? "image_gap_scan"
       : isTrialMode(body?.mode)
       ? body.mode
       : isSiteActMode(body?.mode)
@@ -1393,6 +1528,13 @@ Deno.serve(async (req) => {
   // Dispatches BEFORE runAllSensors. NO_TOKEN_HELPER => ingest_not_configured; dry_run => zero writes.
   if (mode === "policy_ingest") {
     const res = await runPolicyIngest(service, { dryRun });
+    return json(res.body, res.http);
+  }
+
+  // brain/29-image-pipeline phase 7 — image_gap_scan (light). Same auth as store (cron secret or admin).
+  // Dispatches BEFORE runAllSensors. dry_run => zero writes; nothing found => zero rows.
+  if (mode === "image_gap_scan") {
+    const res = await runImageGapScan(service, { dryRun });
     return json(res.body, res.http);
   }
 
