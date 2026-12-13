@@ -14,4 +14,4 @@
 - Function count unchanged: 18 `[functions.*]` blocks in config.toml, 102 folders under supabase/functions.
 - Selftests p4, p5, p6, p9, p11 all pass.
 - View read as service role (read-only): 1 candidate, KK-0002-f9416618 Mini Tote - Heart Embossed, item 377131571269, eBay qty 3, sellable 5, variation child. (Labubu KK-1047 has a gap but its listing is ended, so it is excluded and would be a relist proposal.)
-- No eBay write, no spend, no customer contact in this phase.
+- No eBay write, no spend, no customer contact in this phase.- Push: scoped commit 302e51f on origin/main (no force; local-only commits, .vscode, todoPersonal, other plans' notes, plan 42 left out).
