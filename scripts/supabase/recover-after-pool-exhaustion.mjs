@@ -141,7 +141,8 @@ async function main() {
   }))}'::jsonb`;
 
   const jobs = [];
-  const add = (name, schedule, path, body = "'{}'::jsonb", headers = hObj) => {
+  const add = (name, schedule, path, body = "'{}'::jsonb", headers = hObj, timeoutMs = null) => {
+    const timeout = timeoutMs ? `,\n    timeout_milliseconds := ${timeoutMs}` : "";
     jobs.push(`
 SELECT cron.schedule(
   '${name}',
@@ -149,7 +150,7 @@ SELECT cron.schedule(
   $$SELECT net.http_post(
     url := '${PROJECT_URL}${path}',
     headers := ${headers},
-    body := ${body}
+    body := ${body}${timeout}
   )$$
 );`);
   };
@@ -171,13 +172,21 @@ SELECT cron.schedule(
       'Content-Type', 'application/json',
       'x-cron-secret', '${esc(cronSecret)}'
     )`;
+    // Plan 48 — sale channel qty sync worker every 2m (was 10m) + drift scan every 15m.
     add(
-      "process-sale-channel-sync-queue-every-10m",
-      "*/10 * * * *",
+      "process-sale-channel-sync-queue-every-2m",
+      "*/2 * * * *",
       "/functions/v1/process-sale-channel-sync-queue",
-      `'{"limit": 20, "preview": false, "workerId": "pg_cron_sale_sync"}'::jsonb`,
+      `'{"limit": 25, "preview": false, "workerId": "pg_cron_sale_sync"}'::jsonb`,
       cronH,
+      120000,
     );
+    jobs.push(`
+SELECT cron.schedule(
+  'sale-channel-sync-drift-every-15m',
+  '*/15 * * * *',
+  $$SELECT public.enqueue_sale_sync_drift_jobs(50)$$
+);`);
     add(
       "inventory-returns-restock-digest-daily",
       "0 14 * * *",

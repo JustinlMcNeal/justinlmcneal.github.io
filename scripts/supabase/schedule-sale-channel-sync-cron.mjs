@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 /**
- * Schedule (or replace) the sale-channel sync queue worker cron.
+ * Schedule (or replace) the sale-channel sync crons (plan 48):
+ *   process-sale-channel-sync-queue-every-2m (worker, 120000 ms timeout)
+ *   sale-channel-sync-drift-every-15m (drift scan SQL function)
+ * and unschedule the old process-sale-channel-sync-queue-every-10m job.
+ * Keep in sync with supabase/SETUP_SALE_CHANNEL_SYNC_CRON.sql, restore-pg-cron-jobs.mjs,
+ * recover-after-pool-exhaustion.mjs. Runbook: docs/ops/sale-channel-qty-sync.md
  * Run: node scripts/supabase/schedule-sale-channel-sync-cron.mjs
  *
  * Uses linked project via `supabase db query --linked`.
@@ -12,7 +17,9 @@ import { spawnSync } from "node:child_process";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const PROJECT_URL = "https://yxdzvzscufkvewecvagq.supabase.co";
-const JOB_NAME = "process-sale-channel-sync-queue-every-10m";
+const JOB_NAME = "process-sale-channel-sync-queue-every-2m";
+const DRIFT_JOB_NAME = "sale-channel-sync-drift-every-15m";
+const OLD_JOB_NAME = "process-sale-channel-sync-queue-every-10m";
 
 function loadEnv() {
   const env = {};
@@ -49,15 +56,19 @@ CREATE EXTENSION IF NOT EXISTS pg_cron;
 CREATE EXTENSION IF NOT EXISTS pg_net;
 
 DO $$
+DECLARE r record;
 BEGIN
-  IF EXISTS (SELECT 1 FROM cron.job WHERE jobname = '${JOB_NAME}') THEN
-    PERFORM cron.unschedule('${JOB_NAME}');
-  END IF;
+  FOR r IN
+    SELECT jobid FROM cron.job
+    WHERE jobname IN ('${OLD_JOB_NAME}', '${JOB_NAME}', '${DRIFT_JOB_NAME}')
+  LOOP
+    PERFORM cron.unschedule(r.jobid);
+  END LOOP;
 END $$;
 
 SELECT cron.schedule(
   '${JOB_NAME}',
-  '*/10 * * * *',
+  '*/2 * * * *',
   $$SELECT net.http_post(
     url := '${PROJECT_URL}/functions/v1/process-sale-channel-sync-queue',
     headers := jsonb_build_object(
@@ -65,19 +76,27 @@ SELECT cron.schedule(
       'Content-Type', 'application/json',
       'x-cron-secret', '${esc(cronSecret)}'
     ),
-    body := '{"limit": 20, "preview": false, "workerId": "pg_cron_sale_sync"}'::jsonb
+    body := '{"limit": 25, "preview": false, "workerId": "pg_cron_sale_sync"}'::jsonb,
+    timeout_milliseconds := 120000
   )$$
+);
+
+SELECT cron.schedule(
+  '${DRIFT_JOB_NAME}',
+  '*/15 * * * *',
+  $$SELECT public.enqueue_sale_sync_drift_jobs(50)$$
 );
 
 SELECT jobid, jobname, schedule, active
 FROM cron.job
-WHERE jobname = '${JOB_NAME}';
+WHERE jobname IN ('${JOB_NAME}', '${DRIFT_JOB_NAME}', '${OLD_JOB_NAME}')
+ORDER BY jobname;
 `;
 
 const tmp = join(ROOT, "scripts/supabase/.schedule-sale-channel-sync-cron.generated.sql");
 writeFileSync(tmp, sql);
 
-console.log(`Scheduling ${JOB_NAME}…`);
+console.log(`Scheduling ${JOB_NAME} + ${DRIFT_JOB_NAME} (unscheduling ${OLD_JOB_NAME})…`);
 const result = spawnSync(
   "npx",
   ["supabase@2.106.0", "db", "query", "--linked", "-f", tmp],

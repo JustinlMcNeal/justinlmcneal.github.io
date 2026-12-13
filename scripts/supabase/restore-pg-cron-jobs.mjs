@@ -49,7 +49,8 @@ function authHeaderWithCronSecret(serviceKey, cronSecret) {
     )`;
 }
 
-function httpPostJob(name, schedule, url, headersExpr, body = "'{}'::jsonb") {
+function httpPostJob(name, schedule, url, headersExpr, body = "'{}'::jsonb", timeoutMs = null) {
+  const timeout = timeoutMs ? `,\n    timeout_milliseconds := ${timeoutMs}` : "";
   return `
 SELECT cron.schedule(
   '${name}',
@@ -57,7 +58,7 @@ SELECT cron.schedule(
   $$SELECT net.http_post(
     url := '${url}',
     headers := ${headersExpr},
-    body := ${body}
+    body := ${body}${timeout}
   )$$
 );`;
 }
@@ -171,20 +172,28 @@ if (cronSecret) {
       cronH,
       `'{"mode":"send","run_type":"weekly"}'::jsonb`,
     ),
-    // Phase 061B — drain sale-triggered cross-channel qty pushes (KK/eBay/Amazon).
+    // Plan 48 — drain sale-triggered cross-channel qty pushes every 2m (was 10m, Phase 061B).
     // preview:false = live when SALE_CHANNEL_SYNC_ENABLED + channel live gates are on.
     httpPostJob(
-      "process-sale-channel-sync-queue-every-10m",
-      "*/10 * * * *",
+      "process-sale-channel-sync-queue-every-2m",
+      "*/2 * * * *",
       `${PROJECT_URL}/functions/v1/process-sale-channel-sync-queue`,
       cronH,
-      `'{"limit": 20, "preview": false, "workerId": "pg_cron_sale_sync"}'::jsonb`,
+      `'{"limit": 25, "preview": false, "workerId": "pg_cron_sale_sync"}'::jsonb`,
+      120000,
     ),
   );
 } else {
   console.warn("CRON_SECRET not in .env — skipping digest + marketplace observation + sale sync crons.");
 }
 
+// Plan 48 — sale channel qty drift scan (SQL function, no Edge call).
+jobs.push(`
+SELECT cron.schedule(
+  'sale-channel-sync-drift-every-15m',
+  '*/15 * * * *',
+  $$SELECT public.enqueue_sale_sync_drift_jobs(50)$$
+);`);
 // Snapshot every 30m (not 15m) — heavy SQL; avoid pool starvation.
 jobs.push(`
 SELECT cron.schedule(
@@ -212,6 +221,7 @@ BEGIN
     SELECT jobid FROM cron.job
     WHERE jobname IN (
       'inventory-issue-snapshots-every-15m',
+      'process-sale-channel-sync-queue-every-10m',
       'amazon-sync-orders-every-4h',
       'amazon-sync-finances-daily'
     )

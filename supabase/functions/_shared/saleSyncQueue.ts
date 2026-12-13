@@ -7,6 +7,7 @@ import {
   type SaleSourceChannel,
   type SaleSyncQueueStatus,
 } from "./saleChannelSyncTypes.ts";
+import { nextRetry, SALE_SYNC_RETRY_BACKOFF_SECONDS } from "./saleChannelSyncCore.ts";
 
 export type SaleSyncQueueJob = {
   id: string;
@@ -25,6 +26,9 @@ export type SaleSyncQueueJob = {
   attempt_count: number;
   max_attempts: number;
   metadata: Record<string, unknown>;
+  available_at?: string | null;
+  created_at?: string | null;
+  locked_at?: string | null;
 };
 
 export type EnqueueSaleSyncJobInput = {
@@ -66,12 +70,10 @@ export type MarkSaleSyncJobResultInput = {
   retryDelaySeconds?: number;
 };
 
-const BACKOFF_SECONDS = [30, 60, 120, 300, 600];
+/** Plan 48: backoff 30, 60, 120, 300, 600 s (saleChannelSyncCore). */
+export const BACKOFF_SECONDS = SALE_SYNC_RETRY_BACKOFF_SECONDS;
 
-function backoffSeconds(attemptCount: number): number {
-  const idx = Math.min(Math.max(0, attemptCount - 1), BACKOFF_SECONDS.length - 1);
-  return BACKOFF_SECONDS[idx];
-}
+export type MarkSaleSyncJobOutcome = { status: SaleSyncQueueStatus; attemptCount: number };
 
 export async function enqueueSaleSyncJob(
   input: EnqueueSaleSyncJobInput,
@@ -173,10 +175,30 @@ export async function claimSaleSyncJobs(
   return (data || []) as SaleSyncQueueJob[];
 }
 
+/**
+ * Plan 48: processing jobs locked longer than `minutes` (default 15) return to pending
+ * with the lock cleared. Returns the count reclaimed.
+ */
+export async function reclaimStaleSaleSyncJobs(
+  supabase: SupabaseClient,
+  minutes = 15,
+): Promise<number> {
+  const { data, error } = await supabase.rpc("reclaim_stale_inventory_sale_sync_jobs", {
+    p_minutes: Math.max(1, Math.trunc(minutes)),
+  });
+  if (error) throw error;
+  return Number(data ?? 0) || 0;
+}
+
+/**
+ * Write a job result. A `failed` result retries with backoff (30, 60, 120, 300, 600 s)
+ * and becomes `dead` at max_attempts. Returns the stored status.
+ */
 export async function markSaleSyncJobResult(
   input: MarkSaleSyncJobResultInput,
-): Promise<void> {
-  const now = new Date().toISOString();
+): Promise<MarkSaleSyncJobOutcome> {
+  const now = new Date();
+  const nowIso = now.toISOString();
   const { data: current } = await input.supabase
     .from("inventory_sale_sync_queue")
     .select("attempt_count, max_attempts, status")
@@ -188,17 +210,19 @@ export async function markSaleSyncJobResult(
   const terminal = new Set(["succeeded", "dry_run", "skipped", "partial", "dead"]);
 
   let nextStatus = input.status;
-  let availableAt = now;
+  let availableAt = nowIso;
   let nextAttempt = attemptCount;
 
   if (input.status === "failed" && !terminal.has(String(current?.status))) {
     nextAttempt = attemptCount + 1;
-    if (nextAttempt >= maxAttempts) {
+    const retry = nextRetry(nextAttempt, maxAttempts, now);
+    if (retry.status === "dead") {
       nextStatus = "dead";
     } else {
       nextStatus = "pending";
-      const delay = input.retryDelaySeconds ?? backoffSeconds(nextAttempt);
-      availableAt = new Date(Date.now() + delay * 1000).toISOString();
+      availableAt = input.retryDelaySeconds != null
+        ? new Date(now.getTime() + input.retryDelaySeconds * 1000).toISOString()
+        : retry.availableAt;
     }
   }
 
@@ -206,7 +230,7 @@ export async function markSaleSyncJobResult(
     status: nextStatus,
     last_result: input.result ?? null,
     last_error: input.error ?? null,
-    updated_at: now,
+    updated_at: nowIso,
     locked_at: null,
     locked_by: null,
     attempt_count: nextAttempt,
@@ -219,4 +243,5 @@ export async function markSaleSyncJobResult(
     .eq("id", input.jobId);
 
   if (error) throw error;
+  return { status: nextStatus, attemptCount: nextAttempt };
 }

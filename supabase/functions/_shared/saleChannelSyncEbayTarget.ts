@@ -15,6 +15,7 @@ import type { InventorySyncRunContext } from "./inventoryAmazonSyncUtils.ts";
 import type { SaleChannelTargetResult } from "./saleChannelSyncTypes.ts";
 import { isEbayDoNotListProduct } from "./ebayDoNotList.ts";
 import { checkSiteBackorderGuard } from "./siteBackorderGuard.ts";
+import { alreadyMatchedResult, isAlreadyMatched } from "./saleChannelSyncCore.ts";
 
 export type SaleEbayTargetInput = {
   // deno-lint-ignore no-explicit-any
@@ -85,6 +86,10 @@ async function runVariationChildPath(
     };
   }
   if (result.status === "skipped") {
+    // Plan 48: a variation child already at target counts as success (no write needed).
+    if (/already match/i.test(String(result.message || ""))) {
+      return { ...alreadyMatchedResult("ebay", path, targetQty), runId: result.runId ?? undefined };
+    }
     return {
       channel: "ebay",
       path,
@@ -260,6 +265,12 @@ export async function runSaleEbayTarget(
       message: "eBay listing ended — relist not run from sale sync (Adjust/manual).",
       warnings: ["sale_sync_mapping_manual"],
     };
+  }
+
+  // Plan 48: eBay cache already at target (current sellable) = success, no write.
+  const targetNow = Math.max(0, Math.trunc(input.availableQty));
+  if (row && isAlreadyMatched(row.ebay_current_qty, targetNow)) {
+    return alreadyMatchedResult("ebay", "ebay_cache_matched", targetNow);
   }
 
   // brain/17-site-pod phase 6: refuse qty raise on site_only_backorder SKUs (fail closed); lowers toward 0 stay allowed.

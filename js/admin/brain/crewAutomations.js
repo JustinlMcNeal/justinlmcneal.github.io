@@ -1,0 +1,670 @@
+/**
+ * Crew tab automation catalog.
+ * Documents jobs that run on a timer, loops that wait for Confirm, and planned
+ * automations. Grouped by who handles the work now and which bot takes it later.
+ * Read-only: this module never calls a marketplace or brain-safe-act.
+ */
+
+import { escHtml } from "./client.js";
+
+/** @typedef {"running"|"confirm"|"off"|"planned"|"paused"|"building"} AutoStatus */
+
+/**
+ * @typedef {object} AutoItem
+ * @property {string} name
+ * @property {string} when
+ * @property {string} does
+ * @property {AutoStatus} status
+ * @property {string} now
+ * @property {string} later
+ * @property {string} [plan]
+ */
+
+/**
+ * @typedef {object} AutoGroup
+ * @property {string} id
+ * @property {string} title
+ * @property {string} blurb
+ * @property {AutoItem[]} items
+ */
+
+export const STATUS_LABEL = {
+  running: "Running",
+  confirm: "Waits for Confirm",
+  off: "Off",
+  planned: "Planned",
+  paused: "Paused",
+  building: "In progress",
+};
+
+const STATUS_CLASS = {
+  running: "bg-emerald-100 text-emerald-900",
+  confirm: "bg-amber-100 text-amber-900",
+  off: "bg-gray-200 text-gray-800",
+  planned: "bg-sky-100 text-sky-900",
+  paused: "bg-orange-100 text-orange-900",
+  building: "bg-violet-100 text-violet-900",
+};
+
+const SHARED_LATER =
+  "Shared by Smojo and, later, KK Support, KK Listings/Merch, and KK Content/Marketing.";
+
+/** Catalog checked against live cron.job on 2026-12-10 and the brain plans. */
+export const AUTOMATION_GROUPS = [
+  {
+    id: "general",
+    title: "General",
+    blurb: "Shared inputs and shop jobs every department reads. Not owned by one specialist.",
+    items: [
+      {
+        name: "Morning Pulse bell",
+        when: "7:00 AM ET daily",
+        does: "Builds today's admin bell from Pulse, including profit-drift checks. Sensors propose; they do not change listings.",
+        status: "running",
+        now: "Pulse/Analytics job. Smojo and every department read the bell.",
+        later: SHARED_LATER,
+        plan: "03, 25",
+      },
+      {
+        name: "Pulse heartbeat",
+        when: "8:00 AM ET daily",
+        does: "Raises a health alert if the 7 AM bell build missed.",
+        status: "running",
+        now: "Pulse/Analytics job. Smojo sees the health row.",
+        later: SHARED_LATER,
+        plan: "09",
+      },
+      {
+        name: "Nightly SKU scores",
+        when: "2:00 AM ET daily",
+        does: "Writes overall and per-platform SKU scores used by revive, restock, and listing work.",
+        status: "running",
+        now: "Pulse/Analytics job. Other departments read the scores.",
+        later: SHARED_LATER,
+        plan: "06",
+      },
+      {
+        name: "Daily experiment review",
+        when: "3:00 AM ET daily",
+        does: "Judges open one-lever experiments. Auto-revert stays off.",
+        status: "running",
+        now: "Pulse/Analytics job. Results feed every lever owner.",
+        later: SHARED_LATER,
+        plan: "07",
+      },
+      {
+        name: "eBay order sync",
+        when: "Every 2 hours",
+        does: "Pulls recent eBay orders into the shop tables.",
+        status: "running",
+        now: "Shared shop sync.",
+        later: SHARED_LATER,
+      },
+      {
+        name: "eBay finance sync",
+        when: "Daily, 1:00 AM ET",
+        does: "Pulls eBay finances used by profit and fee views.",
+        status: "running",
+        now: "Shared shop sync.",
+        later: SHARED_LATER,
+      },
+      {
+        name: "Sale channel qty sync",
+        when: "Every 2 minutes, drift scan every 15 minutes",
+        does: "Automatically pushes current sellable quantity after a sale, a cancel, or drift. Lowers go first and are never capped; raises stay within caps.",
+        status: "running",
+        now: "Shared inventory sync. Inventory/Parcel reads the result.",
+        later: SHARED_LATER,
+        plan: "48",
+      },
+      {
+        name: "Inventory issue snapshots",
+        when: "Every 30 minutes",
+        does: "Refreshes inventory issue snapshots for the admin inventory views.",
+        status: "running",
+        now: "Shared inventory read.",
+        later: SHARED_LATER,
+      },
+      {
+        name: "Analytics aggregate",
+        when: "Daily, 3:20 AM ET",
+        does: "Refreshes the 30-day analytics aggregate.",
+        status: "running",
+        now: "Shared analytics read.",
+        later: SHARED_LATER,
+      },
+      {
+        name: "Cron log cleanup",
+        when: "Daily, 10:15 PM ET",
+        does: "Deletes cron run details and HTTP responses older than 14 days.",
+        status: "running",
+        now: "Shared maintenance.",
+        later: SHARED_LATER,
+      },
+      {
+        name: "Analytics views",
+        when: "On the existing Pulse store, after the flag is on",
+        does: "One SQL read layer for velocity, profit, stock, and ads. No new cron.",
+        status: "planned",
+        now: "Not built. Pulse/Analytics will own the switch.",
+        later: SHARED_LATER,
+        plan: "26",
+      },
+      {
+        name: "Policy guard",
+        when: "Before a marketplace write",
+        does: "Checks the channel policy pack before an act. Not on a timer.",
+        status: "running",
+        now: "Shared seatbelt. Smojo and every confirm path use it.",
+        later: SHARED_LATER,
+        plan: "27",
+      },
+    ],
+  },
+  {
+    id: "smojo",
+    title: "Smojo",
+    blurb: "CEO routing, settings, and work that stays with Smojo even after specialists exist. Justin talks only through Smojo.",
+    items: [
+      {
+        name: "Department routing",
+        when: "When a request arrives",
+        does: "Smojo routes each request to one department and follows that department's standing orders.",
+        status: "running",
+        now: "Smojo runs all seven departments. No specialist bots exist yet.",
+        later: "Smojo stays CEO. Specialists report through Smojo.",
+        plan: "38, 41",
+      },
+      {
+        name: "Away mode and kill switch",
+        when: "When Justin changes them",
+        does: "Away mode pauses heavy work and refuses price and ads. The kill switch stops acts.",
+        status: "running",
+        now: "Smojo settings. Away mode is off unless Justin turns it on.",
+        later: "Stays with Smojo.",
+        plan: "09, 38",
+      },
+      {
+        name: "Weekly eval rollup",
+        when: "Weekly Smojo task, after plan 39",
+        does: "Light decision-quality rollup and a preflight before a new act type can turn on.",
+        status: "planned",
+        now: "Not built.",
+        later: "Stays with Smojo. Advisor reads the row.",
+        plan: "39",
+      },
+    ],
+  },
+  {
+    id: "pulse",
+    title: "Pulse/Analytics",
+    blurb: "Read-side Brain work. Stays with Smojo. No specialist is planned for this department.",
+    items: [
+      {
+        name: "Pulse sensors",
+        when: "With the 7 AM bell",
+        does: "Looks for stock, listing health, ads, velocity, revive, and site signals, then writes bell rows.",
+        status: "running",
+        now: "Smojo, Pulse/Analytics standing order.",
+        later: "Stays with Smojo.",
+        plan: "02, 03",
+      },
+      {
+        name: "Profit source audit feed",
+        when: "With the 7 AM bell",
+        does: "Drift check against Orders-page profit. No marketplace write.",
+        status: "running",
+        now: "Smojo, Pulse/Analytics.",
+        later: "Stays with Smojo.",
+        plan: "25",
+      },
+      {
+        name: "Amazon sensors",
+        when: "On the existing Pulse scan, after the profit gate",
+        does: "Reads cached Amazon stock, listings, finance, orders, and traffic. Qty lowers still wait for Confirm.",
+        status: "planned",
+        now: "Amazon crons are paused. Plan 21 is not started.",
+        later: "Stays with Smojo, Pulse/Analytics. Same department, Amazon pack.",
+        plan: "21",
+      },
+    ],
+  },
+  {
+    id: "listings",
+    title: "Listings",
+    blurb: "Titles, photos, listing health, revive, and new listings.",
+    items: [
+      {
+        name: "Title and listing text",
+        when: "When Pulse proposes, then on Confirm",
+        does: "Previews a title or description change. The write happens only after Confirm.",
+        status: "confirm",
+        now: "Smojo, Listings standing order.",
+        later: "KK Listings/Merch, after promote. Drafts go to Smojo when that family's auto flag is off.",
+        plan: "14",
+      },
+      {
+        name: "Revive and relist proposals",
+        when: "When a SKU looks dead",
+        does: "Builds a revive checklist or a propose-end package. Ending a listing stays human.",
+        status: "confirm",
+        now: "Smojo, Listings standing order.",
+        later: "KK Listings/Merch proposes. End-listing stays with Justin.",
+        plan: "08",
+      },
+      {
+        name: "Improved listing photos",
+        when: "Gap scan, then approval",
+        does: "Proposes an improved image set with before/after and undo. Live apply stays gated.",
+        status: "building",
+        now: "Smojo, Listings. Plan 29 is active.",
+        later: "KK Listings/Merch.",
+        plan: "29",
+      },
+      {
+        name: "Listing creation",
+        when: "On draft, then Confirm and a separate publish Confirm",
+        does: "Builds channel drafts and creates on eBay only after approval. No auto-publish.",
+        status: "planned",
+        now: "Not started.",
+        later: "KK Listings/Merch drafts. Publish still needs Confirm.",
+        plan: "28",
+      },
+      {
+        name: "TikTok Shop listing sync",
+        when: "After Amazon is stable and Justin says go",
+        does: "Official-API listing sync. Do-not-list and site-only backorder stay off TikTok.",
+        status: "planned",
+        now: "Not started.",
+        later: "KK Listings/Merch, same listings job on the TikTok pack.",
+        plan: "23",
+      },
+    ],
+  },
+  {
+    id: "merch",
+    title: "Merch/Pricing",
+    blurb: "Price, ads, Best Offer settings, bundles, and later seller-initiated offers.",
+    items: [
+      {
+        name: "Price, ads, and Best Offer settings",
+        when: "When proposed, then on Confirm",
+        does: "Previews a price, ad rate, or Best Offer setting inside the profit floor. Confirm writes it.",
+        status: "confirm",
+        now: "Smojo, Merch/Pricing standing order.",
+        later: "KK Listings/Merch. Price and ads still refuse while away mode is on.",
+        plan: "16",
+      },
+      {
+        name: "Bounded price auto",
+        when: "Only after the trust milestone and an auto flag",
+        does: "Would reprice without Confirm. The mode exists and refuses every call.",
+        status: "off",
+        now: "Off. Returns auto_not_configured. No schedule.",
+        later: "KK Listings/Merch, only if the flag is turned on later.",
+        plan: "16",
+      },
+      {
+        name: "Bundles and buy-2 discounts",
+        when: "When proposed, then on Confirm",
+        does: "Detects bundle chances and pushes only after Confirm.",
+        status: "confirm",
+        now: "Smojo, Merch/Pricing standing order.",
+        later: "KK Listings/Merch.",
+        plan: "15",
+      },
+      {
+        name: "Seller-initiated offers",
+        when: "Every 15 minutes, once built",
+        does: "Finds listings with interested buyers and sends an offer that still clears the soft profit floor. Confirm stays available when auto is off.",
+        status: "planned",
+        now: "Not started. Plan 42.",
+        later: "KK Listings/Merch calls it. The tick itself stays a scheduled job, not a bot wake.",
+        plan: "42",
+      },
+      {
+        name: "Inbound Best Offer counters",
+        when: "When a buyer offer arrives, after plan 43",
+        does: "Counter or decline buyer Best Offers. Noted as a follow-on. The plan is not written yet.",
+        status: "planned",
+        now: "Not started.",
+        later: "KK Listings/Merch.",
+        plan: "43",
+      },
+      {
+        name: "Cash-flow answers",
+        when: "When asked",
+        does: "Read-only runway and affordability answers. No spend.",
+        status: "planned",
+        now: "Not started.",
+        later: "Stays a Smojo answer unless Listings/Merch is asked through Smojo.",
+        plan: "37",
+      },
+    ],
+  },
+  {
+    id: "inventory",
+    title: "Inventory/Parcel",
+    blurb: "Quantity, stock sync, restock proposals, and parcel receiving. No specialist is planned; Smojo keeps this department.",
+    items: [
+      {
+        name: "eBay quantity lower",
+        when: "Owner-initiated, on Confirm",
+        does: "Owner-initiated lower-only eBay quantity fix. Confirm writes it. Undo is available. Automatic lowers run in Sale channel qty sync (plan 48).",
+        status: "confirm",
+        now: "Smojo, Inventory/Parcel standing order.",
+        later: "Stays with Smojo. Light Confirm still works from the phone while away.",
+        plan: "04",
+      },
+      {
+        name: "Restock parcel proposal",
+        when: "With the morning Pulse store",
+        does: "Builds one parcel order-list proposal. It never places the order.",
+        status: "running",
+        now: "Smojo, Inventory/Parcel. Proposal only.",
+        later: "Stays with Smojo.",
+        plan: "13",
+      },
+      {
+        name: "Returns restock digest",
+        when: "Daily, 9:00 AM ET",
+        does: "Sends the daily returns and restock digest.",
+        status: "running",
+        now: "Smojo, Inventory/Parcel reads it.",
+        later: "Stays with Smojo.",
+      },
+      {
+        name: "Quantity raise after restock",
+        when: "After stock rises, automatic within caps",
+        does: "Raises eBay quantity to current sellable automatically within the daily raise cap and kill switch (plan 48). Never do-not-list or site-only backorder. Confirm raise with undo stays (plan 30).",
+        status: "running",
+        now: "Smojo, Inventory/Parcel. Automatic via plan 48; Confirm raise via plan 30.",
+        later: "Stays with Smojo, Inventory/Parcel.",
+        plan: "30",
+      },
+      {
+        name: "Parcel late scan",
+        when: "After tracking is typed in",
+        does: "Estimates door time and flags late parcels. Receiving stays a checklist. No supplier order.",
+        status: "planned",
+        now: "Not started.",
+        later: "Stays with Smojo, Inventory/Parcel.",
+        plan: "31",
+      },
+    ],
+  },
+  {
+    id: "marketing",
+    title: "Marketing",
+    blurb: "Site promos, social posts, SMS checkers, and later creative. Content/Marketing is deferred.",
+    items: [
+      {
+        name: "Scheduled social posts",
+        when: "Every 5 minutes",
+        does: "Publishes social posts that are already queued and due.",
+        status: "running",
+        now: "Smojo, Marketing standing order. Existing queued posts publish on the timer.",
+        later: "KK Content/Marketing, after Amazon is back and social work is real. Brain posts still need approval.",
+        plan: "22",
+      },
+      {
+        name: "Social autopilot fill",
+        when: "Daily, 9:00 PM ET",
+        does: "Fills the social queue ahead when autopilot settings say the queue is short.",
+        status: "running",
+        now: "Smojo, Marketing.",
+        later: "KK Content/Marketing.",
+      },
+      {
+        name: "Social token refresh",
+        when: "Daily, 10:00 PM ET",
+        does: "Refreshes stored social tokens so scheduled posts can publish.",
+        status: "running",
+        now: "Shared with Marketing.",
+        later: "KK Content/Marketing.",
+      },
+      {
+        name: "Abandoned-cart SMS check",
+        when: "Every 10 minutes",
+        does: "Looks for abandoned carts and runs the SMS reminder sequence.",
+        status: "running",
+        now: "Smojo, Marketing. SMS is deprioritized in the fiscal notes and the job is still scheduled.",
+        later: "KK Content/Marketing, if SMS is turned back into active work.",
+      },
+      {
+        name: "SMS coupon reminder",
+        when: "Hourly, at :30",
+        does: "Sends coupon reminder texts that are due.",
+        status: "running",
+        now: "Smojo, Marketing.",
+        later: "KK Content/Marketing.",
+      },
+      {
+        name: "SMS welcome series",
+        when: "Hourly, at :45",
+        does: "Sends the welcome SMS series when a step is due.",
+        status: "running",
+        now: "Smojo, Marketing.",
+        later: "KK Content/Marketing.",
+      },
+      {
+        name: "Site fire sale and backorder flag",
+        when: "When proposed, then on Confirm",
+        does: "Creates a site-only fire sale or sets the site-only backorder flag after Confirm.",
+        status: "confirm",
+        now: "Smojo, Marketing / site pod.",
+        later: "KK Content/Marketing proposes. Live site promos still need Justin's go.",
+        plan: "17",
+      },
+      {
+        name: "Site CTA rotation",
+        when: "Proposal on the Pulse scan",
+        does: "Proposes CTA copy. It does not publish a promo by itself.",
+        status: "confirm",
+        now: "Smojo, Marketing. Propose only.",
+        later: "KK Content/Marketing.",
+        plan: "17",
+      },
+      {
+        name: "Approved social and creative drafts",
+        when: "After the ~$200 profit gate",
+        does: "Drafts posts that send people to the KK site. Each Brain post waits for approval before the scheduler can publish it.",
+        status: "planned",
+        now: "Not started.",
+        later: "KK Content/Marketing.",
+        plan: "22",
+      },
+      {
+        name: "Seasonal tilt proposals",
+        when: "When a season window is open",
+        does: "Proposes themed parcel share, gift titles, bundles, and ad posture. It does not apply them.",
+        status: "planned",
+        now: "Not started.",
+        later: "KK Content/Marketing proposes. Listings/Merch still owns the later apply path.",
+        plan: "32",
+      },
+      {
+        name: "Packing-insert and QR experiments",
+        when: "When a test is proposed",
+        does: "Proposes one insert or QR offer change. Justin still prints the insert.",
+        status: "planned",
+        now: "Not started.",
+        later: "KK Content/Marketing.",
+        plan: "34",
+      },
+    ],
+  },
+  {
+    id: "support",
+    title: "Support",
+    blurb: "Buyer messages and reviews.",
+    items: [
+      {
+        name: "Buyer reply drafts",
+        when: "When a message is pasted or ingested",
+        does: "Writes a draft and a support bell. Nothing sends until approval, and send stays off until messaging is allowed.",
+        status: "confirm",
+        now: "Smojo, Support standing order. Auto-send is off.",
+        later: "KK Support. Routine replies may auto-send only when support send is allowed and support auto is on.",
+        plan: "12, 41",
+      },
+      {
+        name: "Support auto-send",
+        when: "On routine messages, after promote",
+        does: "Would send tracking and shipping replies. Unhappy buyers, disputes, refunds, and chargebacks escalate through Smojo.",
+        status: "planned",
+        now: "Not enabled. Plan 12 does not auto-send.",
+        later: "KK Support.",
+        plan: "41",
+      },
+      {
+        name: "Low-rating quality ping",
+        when: "When a low site rating lands",
+        does: "Raises a propose-only quality bell and does not end a listing or write stock.",
+        status: "planned",
+        now: "Not started.",
+        later: "KK Support reads reviews. Quality pings stay propose-only.",
+        plan: "35",
+      },
+    ],
+  },
+  {
+    id: "advisor",
+    title: "Advisor",
+    blurb: "Suggestions only. Stays with Smojo.",
+    items: [
+      {
+        name: "Weekly Advisor digest",
+        when: "Sunday 1:30 AM ET",
+        does: "Smojo writes one suggestions digest for the bell. Skips when weekly usage is missing or at least 70%, and skips a quiet week.",
+        status: "running",
+        now: "Smojo, Advisor standing order. Windows task on this PC.",
+        later: "Stays with Smojo.",
+        plan: "18",
+      },
+    ],
+  },
+  {
+    id: "paused",
+    title: "Paused",
+    blurb: "Known jobs that are not scheduled right now.",
+    items: [
+      {
+        name: "Amazon order and finance sync",
+        when: "Paused with Amazon SP-API",
+        does: "Would sync Amazon orders and finances. No Amazon cron is scheduled.",
+        status: "paused",
+        now: "Paused. Resume is part of plan 21, after the profit gate and an owner go.",
+        later: "Shared Amazon sync, then Pulse/Analytics reads the cache.",
+        plan: "21",
+      },
+      {
+        name: "Books and tax prompts",
+        when: "When a mileage prompt is due, after plan 36",
+        does: "Read-only books report and a phone mileage prompt. Not the profit gate number.",
+        status: "planned",
+        now: "Not started.",
+        later: "Stays with Smojo.",
+        plan: "36",
+      },
+    ],
+  },
+];
+
+const FILTERS = [
+  { id: "all", label: "All" },
+  { id: "running", label: "Running" },
+  { id: "confirm", label: "Confirm" },
+  { id: "planned", label: "Planned" },
+];
+
+function itemHtml(item) {
+  const chip = STATUS_CLASS[item.status] || STATUS_CLASS.off;
+  return (
+    '<li class="crew-auto-item" data-auto-status="' + escHtml(item.status) + '" title="' +
+      escHtml(item.name + ". " + item.does + " Now: " + item.now + " Later: " + item.later) + '">' +
+      '<div class="crew-auto-head">' +
+        '<p class="crew-auto-name">' + escHtml(item.name) + "</p>" +
+        '<span class="crew-auto-status shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ' + chip + '">' +
+          escHtml(STATUS_LABEL[item.status] || item.status) +
+        "</span>" +
+      "</div>" +
+      '<p class="crew-auto-when">' + escHtml(item.when) + "</p>" +
+      '<p class="crew-auto-does">' + escHtml(item.does) + "</p>" +
+      '<p class="crew-auto-owner"><span class="font-bold text-gray-800">Now:</span> ' + escHtml(item.now) +
+        ' <span class="font-bold text-gray-800">Later:</span> ' + escHtml(item.later) + "</p>" +
+      (item.plan ? '<p class="crew-auto-plan">Plan ' + escHtml(item.plan) + "</p>" : "") +
+    "</li>"
+  );
+}
+
+function groupHtml(group, open) {
+  return (
+    '<details class="rounded-xl border border-gray-200 bg-gray-50 p-2" data-auto-group="' + escHtml(group.id) + '"' +
+      (open ? " open" : "") + ">" +
+      '<summary class="cursor-pointer text-xs font-black text-gray-900">' +
+        escHtml(group.title) +
+        ' <span class="font-semibold text-gray-500">(' + group.items.length + ")</span>" +
+      "</summary>" +
+      '<p class="mt-1 text-[11px] leading-snug text-gray-500">' + escHtml(group.blurb) + "</p>" +
+      '<ul class="mt-1.5 flex flex-col gap-1.5">' + group.items.map(itemHtml).join("") + "</ul>" +
+    "</details>"
+  );
+}
+
+export function automationsSectionHtml() {
+  const filters = FILTERS.map((f, i) =>
+    '<button type="button" data-auto-filter="' + escHtml(f.id) + '"' +
+      ' class="min-h-[36px] rounded-full border-2 border-black px-3 text-[11px] font-extrabold uppercase tracking-wide ' +
+      (i === 0 ? "bg-black text-white" : "bg-white text-black") + '">' +
+      escHtml(f.label) +
+    "</button>"
+  ).join("");
+  return (
+    '<section id="crew-automations" class="w-full">' +
+      '<div class="mb-2 flex flex-wrap items-end justify-between gap-2">' +
+        "<div>" +
+          '<h2 class="text-sm font-black text-gray-900">Automations</h2>' +
+          '<p class="crew-auto-intro text-xs text-gray-500">What runs on its own, what waits for Confirm, and what is planned. Grouped by owner. General is shared by every bot.</p>' +
+        "</div>" +
+        '<div class="flex flex-wrap gap-2" role="group" aria-label="Filter automations">' + filters + "</div>" +
+      "</div>" +
+      '<div data-auto-list class="crew-auto-grid">' +
+        AUTOMATION_GROUPS.map((g) => groupHtml(g, true)).join("") +
+      "</div>" +
+    "</section>"
+  );
+}
+
+function matchesFilter(status, filter) {
+  if (filter === "all") return true;
+  if (filter === "planned") return status === "planned" || status === "building" || status === "off" || status === "paused";
+  return status === filter;
+}
+
+export function wireAutomations(panel) {
+  const root = panel?.querySelector("#crew-automations");
+  if (!root) return;
+  const list = root.querySelector("[data-auto-list]");
+  const buttons = [...root.querySelectorAll("[data-auto-filter]")];
+  const apply = (filter) => {
+    for (const btn of buttons) {
+      const on = btn.getAttribute("data-auto-filter") === filter;
+      btn.classList.toggle("bg-black", on);
+      btn.classList.toggle("text-white", on);
+      btn.classList.toggle("bg-white", !on);
+      btn.classList.toggle("text-black", !on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    if (!list) return;
+    list.innerHTML = AUTOMATION_GROUPS.map((g) => {
+      const items = g.items.filter((item) => matchesFilter(item.status, filter));
+      if (!items.length) return "";
+      return groupHtml({ ...g, items }, true);
+    }).join("") || '<p class="text-sm text-gray-500">No automations in this filter.</p>';
+  };
+  for (const btn of buttons) {
+    btn.addEventListener("click", () => apply(btn.getAttribute("data-auto-filter") || "all"));
+  }
+  apply("all");
+}

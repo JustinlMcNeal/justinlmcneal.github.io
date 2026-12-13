@@ -16,6 +16,7 @@ import {
 } from "./amazonSyncAccountUtils.ts";
 import type { SaleChannelTargetResult } from "./saleChannelSyncTypes.ts";
 import { checkSiteBackorderGuard } from "./siteBackorderGuard.ts";
+import { alreadyMatchedResult, isAlreadyMatched } from "./saleChannelSyncCore.ts";
 
 export type SaleAmazonTargetInput = {
   // deno-lint-ignore no-explicit-any
@@ -162,6 +163,11 @@ export async function runSaleAmazonTarget(
       message: siteBackorder.message,
       warnings: [siteBackorder.reason],
     };
+  }
+
+  // Plan 48: Amazon already at target with live patching on = success, skip the write.
+  if (!effectivePreview && currentQtys.length && currentQtys.every((q) => isAlreadyMatched(q, targetQty))) {
+    return alreadyMatchedResult("amazon", path, targetQty);
   }
 
   const now = new Date().toISOString();

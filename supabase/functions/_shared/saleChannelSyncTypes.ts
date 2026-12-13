@@ -1,4 +1,10 @@
-/** Phase 061B — Sale channel sync shared types and helpers. */
+/** Phase 061B — Sale channel sync shared types and helpers (plan 48: current-qty push, core status rules). */
+
+import {
+  aggregateCoreSyncStatus,
+  mapCoreStatusToQueueStatus,
+  type SyncDirection,
+} from "./saleChannelSyncCore.ts";
 
 export type SaleSourceChannel = "kk" | "amazon" | "ebay";
 export type SaleTargetChannel = "amazon" | "ebay";
@@ -23,10 +29,13 @@ export type SaleChannelTargetResult = {
   warnings?: string[];
 };
 
+export type SaleSyncTriggerSource = "sale" | "sale_release" | "drift";
+
 export type SaleChannelSyncInput = {
   sourceChannel: SaleSourceChannel;
   productId: string;
   variantId: string;
+  /** Queued qty (hold-time record). Plan 48: the push reads current sellable at send time instead. */
   availableQty: number;
   externalOrderId: string;
   externalLineId: string;
@@ -34,9 +43,11 @@ export type SaleChannelSyncInput = {
   reservationId?: string;
   idempotencyKey: string;
   preview?: boolean;
+  /** Plan 48: job target_channels (drift jobs are eBay only). Empty = all channels. */
+  targetChannels?: SaleTargetChannel[];
   syncContext?: {
-    trigger_source: "sale" | "sale_release";
-    trigger_reference_type: "order_line";
+    trigger_source: SaleSyncTriggerSource;
+    trigger_reference_type: "order_line" | "drift_scan";
     trigger_reference_id: string;
     stock_reservation_id?: string;
     orchestration_id?: string;
@@ -47,10 +58,17 @@ export type SaleChannelSyncOutput = {
   status: "success" | "dry_run" | "partial" | "skipped" | "failed";
   sourceChannel: SaleSourceChannel;
   variantId: string;
+  /** Qty actually pushed (current sellable at send time). */
   availableQty: number;
   results: SaleChannelTargetResult[];
   idempotencyKey: string;
   issueHints?: string[];
+  /** Plan 48: queued (enqueue record) qty, pushed qty, direction, and a hint such as raise_deferred. */
+  queuedQty?: number;
+  pushedQty?: number;
+  direction?: SyncDirection;
+  qtySource?: "view" | "function";
+  hint?: string;
 };
 
 export function buildSalePushIdempotencyKey(
@@ -90,29 +108,29 @@ export function resolveSaleTargetChannels(
   return ["amazon", "ebay"];
 }
 
+/** Plan 48: keep only known channels from a job's target_channels; empty or unknown = all. */
+export function filterSaleTargetChannels(
+  sourceChannel: SaleSourceChannel,
+  requested: readonly unknown[] | null | undefined,
+): SaleTargetChannel[] {
+  const all = resolveSaleTargetChannels(sourceChannel);
+  const wanted = (requested || []).map((c) => String(c || "").trim().toLowerCase());
+  const picked = all.filter((c) => wanted.includes(c));
+  return picked.length ? picked : all;
+}
+
+/**
+ * Plan 48 status rules (saleChannelSyncCore): any failed = failed; Amazon gate-off dry run or
+ * auth-paused skip counts as skipped; already matched = success; success + manual = partial.
+ */
 export function aggregateSaleSyncStatus(
   results: SaleChannelTargetResult[],
 ): SaleChannelSyncOutput["status"] {
-  if (!results.length) return "skipped";
-  const statuses = results.map((r) => r.status);
-  if (statuses.every((s) => s === "skipped" || s === "manual")) return "skipped";
-  if (statuses.every((s) => s === "dry_run")) return "dry_run";
-  if (statuses.every((s) => s === "success")) return "success";
-  if (statuses.some((s) => s === "success" || s === "dry_run") && statuses.some((s) => s === "failed")) {
-    return "partial";
-  }
-  if (statuses.some((s) => s === "success")) return "partial";
-  if (statuses.some((s) => s === "dry_run")) return "dry_run";
-  if (statuses.every((s) => s === "failed")) return "failed";
-  return "partial";
+  return aggregateCoreSyncStatus(results);
 }
 
 export function mapOrchestratorStatusToQueueStatus(
   status: SaleChannelSyncOutput["status"],
 ): SaleSyncQueueStatus {
-  if (status === "success") return "succeeded";
-  if (status === "dry_run") return "dry_run";
-  if (status === "partial") return "partial";
-  if (status === "skipped") return "skipped";
-  return "failed";
+  return mapCoreStatusToQueueStatus(status);
 }
