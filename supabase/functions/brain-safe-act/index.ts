@@ -105,6 +105,18 @@
 // brain/30-restock-raise-acts phase 6: modes raise_preview / raise_confirm / raise_undo / relist_preview (act type
 // ebay_qty_raise, undo ebay_qty_raise_undo; rules in _shared/brainQtyRaise.ts). See the section after handleUndo.
 // The old lower confirm stays lower-only and still returns raise_not_allowed.
+// brain/28-listing-creation-pipeline phase 7: admin-only { mode: "listing_create_preview", product_id, variant_id?,
+// price_cents?, ad_pct?, is_test? } is DB only (no eBay call): kill switch, checkBrainPolicy, ebay_do_not_list === false,
+// checkSiteBackorderGuard (relist) -> backorderBlocked -> buildListingDraft (_shared/brainListingCreateDraft.ts). One proposed
+// decision (lever relaunch) + one listing_create bell; a refused draft writes the refusal decision only. Act type
+// listing_create is not checked or turned on here. See the section after handleRelistPreview.
+// brain/28-listing-creation-pipeline phase 8: listing_create_confirm { notification_id, price_cents?, category_id?, relist? }
+// (awayGate first; then act gate listing_create, policy, do-not-list, backorder, landed cost, evaluatePriceFloor;
+// ebay-manage-listing create_item + create_offer only, never publish) and listing_create_undo { act_log_id }
+// (kill switch only; discard_draft only). See the section after handleListingCreatePreview.
+// brain/28-listing-creation-pipeline phase 9: listing_create_publish { act_log_id } (awayGate first; act gate listing_create
+// exactly true; policy, do-not-list, backorder, landed cost, evaluatePriceFloor re-checked; ebay-manage-listing publish only
+// on the confirm row's offer; never withdraw). Undo after publish is a human withdraw. See the section after handleListingCreateUndo.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { createServiceClient, EBAY_API, getAccessToken } from "../_shared/ebayUtils.ts";
@@ -281,6 +293,17 @@ import {
 } from "../_shared/brainQtyRaise.ts";
 import { checkSiteBackorderGuard } from "../_shared/siteBackorderGuard.ts";
 import {
+  buildListingAspects,
+  buildListingDraft,
+  GROUP_MIN_VARIANTS,
+  type GroupPlan,
+  type GroupVariantInput,
+  LISTING_CREATE_LEVER,
+  LISTING_CREATE_THEME,
+  pickFloorVariant,
+  planGroupVariants,
+} from "../_shared/brainListingCreateDraft.ts";
+import {
   loadEbayVariationChildCandidate,
   validateVariationChildCandidateForQty,
 } from "../_shared/ebayVariationChildCandidateLoaders.ts";
@@ -295,7 +318,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview" | "listing_create_preview" | "listing_create_confirm" | "listing_create_undo" | "listing_create_publish";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -2326,6 +2349,364 @@ async function handleRelistPreview(
 }
 
 // ---------------------------------------------------------------
+// brain/28-listing-creation-pipeline phase 7: listing_create_preview (DB only, admin JWT).
+// Checks the kill switch (acts_enabled), checkBrainPolicy, do-not-list (clear only when
+// ebay_do_not_list === false) and checkSiteBackorderGuard (action relist), then runs the pure
+// draft builder (_shared/brainListingCreateDraft.ts) with backorderBlocked. Not the act-type flag and
+// not the daily cap (preview does not count). Writes one proposed decision (lever relaunch,
+// usage_class light) and one listing_create bell (severity action, decision_id + idempotent
+// dedupe_key, before/after in the payload). A refused draft writes the refusal decision only.
+// No eBay call, no create_item, no experiment row, no windowFor.
+// ---------------------------------------------------------------
+
+const LISTING_CREATE_PREVIEW_MODE = "listing_create_preview";
+const LISTING_CREATE_ACT_TYPE = "listing_create";
+const LISTING_CREATE_PRODUCT_COLUMNS =
+  "id, code, name, unit_cost, weight_g, ebay_do_not_list, ebay_status, ebay_price_cents, ebay_ad_rate_pct, primary_image_url, catalog_image_url";
+
+const LISTING_CREATE_REFUSAL_CODES = {
+  invalid_product_id: "product_id must be a product uuid.",
+  invalid_variant_id: "variant_id must be a product_variants uuid when given.",
+  settings_unavailable: "Brain settings could not be read, so nothing was previewed (fail closed).",
+  kill_switch_off: "The Brain kill switch (acts_enabled) is off, so nothing was previewed.",
+  product_lookup_failed: "Could not read the product, so nothing was previewed.",
+  product_not_found: "No product with that id.",
+  variant_lookup_failed: "Could not read the variant, so nothing was previewed.",
+  variant_not_found: "That variant does not belong to this product.",
+  gallery_lookup_failed: "Could not read product_gallery_images, so nothing was previewed.",
+  bundle_rules_lookup_failed: "Could not read inventory_bundle_rules, so nothing was previewed.",
+  do_not_list: "ebay_do_not_list is not exactly false: this SKU is never drafted for eBay (the KK site may keep it).",
+  backorder_blocked: "site_only_backorder is set or could not be read: KK site only, no eBay draft.",
+  policy_blocked: "The policy guard refused this SKU for eBay.",
+  draft_refused: "The eBay draft was refused (see refusals).",
+  decision_log_failed: "The decision could not be logged, so no bell was written.",
+  bell_write_failed: "The decision was logged but the bell could not be written.",
+} as const;
+
+type ListingCreateRefusalCode = keyof typeof LISTING_CREATE_REFUSAL_CODES;
+
+function refuseListingCreate(
+  code: ListingCreateRefusalCode,
+  base: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+  status = 200,
+): Response {
+  return refuse(code, LISTING_CREATE_REFUSAL_CODES[code], { ...base, rows_written: 0, ...extra }, status);
+}
+
+/** listing_create_preview: DB only. Never calls eBay, never create_item, never an experiment. */
+async function handleListingCreatePreview(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: LISTING_CREATE_PREVIEW_MODE, ebay_call: false, ebay_create_call: false };
+  const b = body && typeof body === "object" ? body as Record<string, unknown> : {};
+  const productId = typeof b.product_id === "string" ? b.product_id.trim() : "";
+  const variantId = typeof b.variant_id === "string" ? b.variant_id.trim() : "";
+  if (!UUID_RE.test(productId)) return refuseListingCreate("invalid_product_id", base, {}, 400);
+  if (variantId && !UUID_RE.test(variantId)) return refuseListingCreate("invalid_variant_id", base, {}, 400);
+  base.product_id = productId;
+  base.variant_id = variantId || null;
+  const isTest = b.is_test === true;
+  // Phase 14 (2026-12-13): group: true previews one eBay variation listing (all active variants, varies by Color).
+  const wantGroup = b.group === true;
+  if (wantGroup && variantId) return refuseListingCreate("invalid_variant_id", base, { detail: "a group preview takes no variant_id" }, 400);
+  base.group = wantGroup;
+
+  // 1) Kill switch only (acts_enabled, fail closed). The listing_create act-type flag is not checked here
+  //    and preview does not count against the daily cap.
+  const state = await loadGovernorState(service, new Date());
+  if (!state.settingsReadable || !state.settings) {
+    return refuseListingCreate("settings_unavailable", base, state.error ? { detail: state.error } : {});
+  }
+  if (state.settings.acts_enabled !== true) return refuseListingCreate("kill_switch_off", base);
+
+  // 2) Product, optional variant, gallery, virtual_bundle rules (any read error refuses).
+  const { data: product, error: pErr } = await service
+    .from("products")
+    .select(LISTING_CREATE_PRODUCT_COLUMNS)
+    .eq("id", productId)
+    .maybeSingle();
+  if (pErr) return refuseListingCreate("product_lookup_failed", base, { detail: pErr.message });
+  if (!product) return refuseListingCreate("product_not_found", base);
+  const code = typeof product.code === "string" ? product.code.trim() : "";
+  base.code = code || null;
+
+  // deno-lint-ignore no-explicit-any
+  let variant: any = null;
+  if (variantId) {
+    const { data: v, error: vErr } = await service
+      .from("product_variants")
+      .select("id, product_id, unit_cost_override_cents")
+      .eq("id", variantId)
+      .maybeSingle();
+    if (vErr) return refuseListingCreate("variant_lookup_failed", base, { detail: vErr.message });
+    if (!v || v.product_id !== productId) return refuseListingCreate("variant_not_found", base);
+    variant = v;
+  }
+  // deno-lint-ignore no-explicit-any
+  let groupVariants: any[] = [];
+  if (wantGroup) {
+    const { data: vs, error: vsErr } = await service
+      .from("product_variants")
+      .select("id, product_id, option_name, option_value, unit_cost_override_cents, preview_image_url, is_active")
+      .eq("product_id", productId);
+    if (vsErr) return refuseListingCreate("variant_lookup_failed", base, { detail: vsErr.message });
+    // deno-lint-ignore no-explicit-any
+    groupVariants = (Array.isArray(vs) ? vs : []).filter((v: any) => v && v.is_active !== false);
+    if (groupVariants.length < GROUP_MIN_VARIANTS) {
+      return refuseListingCreate("draft_refused", base, { refusals: ["group_too_few_variants"], active_variants: groupVariants.length });
+    }
+    variant = pickFloorVariant(product, groupVariants);
+  }
+  const groupValues: string[] | null = wantGroup ? groupVariants.map((v) => String(v.option_value ?? "")) : null;
+  const g = await service.from("product_gallery_images").select("url, position, is_active").eq("product_id", productId);
+  if (g.error) return refuseListingCreate("gallery_lookup_failed", base, { detail: g.error.message });
+  const gallery = Array.isArray(g.data) ? g.data : [];
+  const listingSections = await loadListingSections(service, productId);
+  // deno-lint-ignore no-explicit-any
+  let bundleRules: any[] = [];
+  if (variantId) {
+    const r = await service
+      .from("inventory_bundle_rules")
+      .select("bundle_variant_id, component_variant_id, component_qty, rule_type, is_active")
+      .eq("bundle_variant_id", variantId)
+      .eq("rule_type", "virtual_bundle");
+    if (r.error) return refuseListingCreate("bundle_rules_lookup_failed", base, { detail: r.error.message });
+    bundleRules = Array.isArray(r.data) ? r.data : [];
+  }
+
+  // 3) Policy guard (channel ebay). A block is passed to the builder and logged as the refusal decision.
+  const policy = await policyGuard(service, {
+    mode: LISTING_CREATE_PREVIEW_MODE,
+    actType: LISTING_CREATE_ACT_TYPE,
+    productIds: [productId],
+    sku: code || null,
+    isTest,
+  }, base);
+
+  // 4) Do-not-list: clear only when ebay_do_not_list === false (true, null, or missing refuses).
+  const doNotListClear = product.ebay_do_not_list === false;
+
+  // 5) Site backorder guard (action relist). Flagged or unreadable (read error) refuses the eBay draft.
+  let backorderBlocked = true;
+  let backorder: Record<string, unknown>;
+  try {
+    const bo = await checkSiteBackorderGuard(service, { productId, action: "relist" });
+    backorderBlocked = !(bo.allowed === true && bo.flag === "clear");
+    backorder = { allowed: bo.allowed, flag: bo.flag, reason: bo.reason };
+  } catch (e) {
+    backorderBlocked = true;
+    backorder = { allowed: false, flag: "unreadable", reason: "refuse_relist_flag_unreadable", detail: errMsg(e) };
+  }
+
+  // 6) Draft (price only through evaluatePriceFloor inside the builder).
+  const priceCents = asInt(b.price_cents) ?? asInt(product.ebay_price_cents);
+  const adPctRaw = b.ad_pct ?? product.ebay_ad_rate_pct;
+  const adPct = adPctRaw === null || adPctRaw === undefined || adPctRaw === "" ? null : Number(adPctRaw);
+  const built = buildListingDraft({
+    product: { ...product, ebay_do_not_list: product.ebay_do_not_list },
+    variant,
+    gallery,
+    bundleRules,
+    sections: listingSections,
+    variationValues: groupValues,
+    priceCents,
+    adRate: adPct !== null && Number.isFinite(adPct) ? adPct / 100 : null,
+    policy: policy.result,
+    backorderBlocked,
+  });
+  const refusals: string[] = [...built.refusals];
+  if (!doNotListClear && !refusals.includes("do_not_list")) refusals.unshift("do_not_list");
+  if (backorderBlocked && !refusals.includes("backorder_blocked")) refusals.push("backorder_blocked");
+  const refused = built.refused || !doNotListClear || backorderBlocked || !built.draft;
+
+  const etDate = easternDateKey(new Date());
+  const smoke = isTest ? "-smoke" : "";
+  const target = wantGroup ? `${productId}-group` : variantId ? `${productId}-${variantId}` : productId;
+  const label = code || productId;
+  const before: Record<string, unknown> = {
+    channel: "ebay",
+    ebay_status: product.ebay_status ?? null,
+    ebay_price_cents: product.ebay_price_cents ?? null,
+    ebay_do_not_list: product.ebay_do_not_list ?? null,
+    site_only_backorder_flag: backorder.flag ?? null,
+  };
+  const floorView = built.floor
+    ? { reason: built.floor.reason, price: built.floor.price, profit: built.floor.profit, refused: built.floor.refused, flags: built.floor.flags }
+    : null;
+  const policyView = policySummary(policy.result);
+
+  if (refused) {
+    // Guard-refused preview: the refusal decision only (proposed, lever relaunch). No bell, no eBay call.
+    const refusalCode: ListingCreateRefusalCode = !doNotListClear
+      ? "do_not_list"
+      : backorderBlocked
+      ? "backorder_blocked"
+      : refusals.includes("policy_blocked") || refusals.includes("policy_unreadable")
+      ? "policy_blocked"
+      : "draft_refused";
+    const dedupeKey = `${etDate}${smoke}:listing-create-refused-${target}`;
+    let decisionId: string;
+    try {
+      decisionId = (await insertDecision(service, {
+        actor: "safe-act",
+        lever: LISTING_CREATE_LEVER,
+        usage_class: "light",
+        status: "proposed",
+        sku: code || null,
+        platform: "ebay",
+        proposal: `Do not draft ${label} on eBay (${refusals.join(", ")}).`,
+        rationale: `listing_create_preview refused: ${LISTING_CREATE_REFUSAL_CODES[refusalCode]} No eBay call was made.`,
+        metrics_before: before,
+        metrics_after: { refused: true, refusals, floor: floorView },
+        dedupe_key: dedupeKey,
+        issue_key: `listing-create-${target}`,
+        is_test: isTest,
+      })).id;
+    } catch (e) {
+      return refuseListingCreate("decision_log_failed", base, { detail: errMsg(e), refusals });
+    }
+    return refuseListingCreate(refusalCode, base, {
+      rows_written: 1,
+      decision_id: decisionId,
+      dedupe_key: dedupeKey,
+      bell_created: false,
+      refusals,
+      backorder,
+      policy: policyView,
+      floor: floorView,
+      is_test: isTest,
+    });
+  }
+
+  const d = built.draft!;
+  const after: Record<string, unknown> = {
+    channel: "ebay",
+    ebay_status: "draft after confirm",
+    title: d.title,
+    price: d.price,
+    landed: d.landed,
+    profit: built.floor?.profit ?? null,
+    images: d.images,
+    bundle_variants: d.bundle_variants,
+    single_sku: d.single_sku,
+    description_chars: d.description.length,
+    // deno-lint-ignore no-explicit-any
+    variations: wantGroup ? groupVariants.map((v: any) => ({ variant_id: v.id, value: v.option_value })) : null,
+  };
+  const dedupeKey = `${etDate}${smoke}:listing-create-${target}`;
+  const title = `List ${label} on eBay at ${d.price.toFixed(2)}`;
+  const detail = `Draft from the admin product: ${d.images.length} image(s), landed ${d.landed.toFixed(2)}, ` +
+    `profit ${built.floor?.profit != null ? "$" + built.floor.profit.toFixed(2) : "n/a"}. Preview only: nothing was sent to eBay.`;
+  const propose = `Confirm creates an eBay draft that stays offline. Going live is its own confirm.`;
+
+  let decisionId: string;
+  try {
+    decisionId = (await insertDecision(service, {
+      actor: "safe-act",
+      lever: LISTING_CREATE_LEVER,
+      usage_class: "light",
+      status: "proposed",
+      sku: code || null,
+      platform: "ebay",
+      proposal: propose,
+      rationale: detail,
+      metrics_before: before,
+      metrics_after: after,
+      dedupe_key: dedupeKey,
+      issue_key: `listing-create-${target}`,
+      is_test: isTest,
+    })).id;
+  } catch (e) {
+    return refuseListingCreate("decision_log_failed", base, { detail: errMsg(e) });
+  }
+
+  const bell = {
+    dedupe_key: dedupeKey,
+    theme: LISTING_CREATE_THEME,
+    severity: "action",
+    sku: code || null,
+    title,
+    detail,
+    propose,
+    payload: {
+      kind: "listing_create_preview",
+      decision_id: decisionId,
+      dedupe_key: dedupeKey,
+      product_id: productId,
+      variant_id: variantId || null,
+      product_code: code || null,
+      group: wantGroup,
+      // deno-lint-ignore no-explicit-any
+      variant_ids: wantGroup ? groupVariants.map((v: any) => String(v.id)) : null,
+      before,
+      after,
+      policy_warns: built.policyWarns,
+      floor: floorView,
+      can_confirm: true,
+      is_test: isTest,
+    },
+    created_for_date: etDate,
+    decision_id: decisionId,
+  };
+  const up = await service
+    .from("brain_notifications")
+    .upsert(bell, { onConflict: "dedupe_key", ignoreDuplicates: true })
+    .select("id");
+  if (up.error) return refuseListingCreate("bell_write_failed", base, { rows_written: 1, decision_id: decisionId, detail: up.error.message });
+  let notificationId: string | null = null;
+  let bellCreated = false;
+  const got = Array.isArray(up.data) ? up.data : [];
+  if (got.length > 0) {
+    notificationId = got[0].id;
+    bellCreated = true;
+  } else {
+    const { data: existing, error: exErr } = await service
+      .from("brain_notifications")
+      .select("id, decision_id")
+      .eq("dedupe_key", dedupeKey)
+      .maybeSingle();
+    if (exErr || !existing) {
+      return refuseListingCreate("bell_write_failed", base, {
+        rows_written: 1,
+        decision_id: decisionId,
+        detail: exErr?.message ?? "bell missing after upsert",
+      });
+    }
+    notificationId = existing.id;
+    if (!existing.decision_id) {
+      const { error: linkErr } = await service
+        .from("brain_notifications")
+        .update({ decision_id: decisionId })
+        .eq("id", existing.id)
+        .is("decision_id", null);
+      if (linkErr) return refuseListingCreate("bell_write_failed", base, { rows_written: 1, decision_id: decisionId, detail: linkErr.message });
+    } else {
+      decisionId = existing.decision_id;
+    }
+  }
+  return json({
+    ok: true,
+    ...base,
+    notification_id: notificationId,
+    decision_id: decisionId,
+    bell_created: bellCreated,
+    dedupe_key: dedupeKey,
+    theme: LISTING_CREATE_THEME,
+    lever: LISTING_CREATE_LEVER,
+    before,
+    after,
+    backorder,
+    policy: policyView,
+    floor: floorView,
+    is_test: isTest,
+  });
+}
+
+// ---------------------------------------------------------------
 // support_send (brain/12-support-drafts phase 10) — always scaffolded, runtime-gated.
 // ---------------------------------------------------------------
 
@@ -2517,6 +2898,1151 @@ async function handleSupportSend(
     act_log_id: actRow?.id ?? null,
     cap: { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) },
     ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+
+// ---------------------------------------------------------------
+// brain/28-listing-creation-pipeline phase 8: listing_create_confirm / listing_create_undo (admin JWT).
+// confirm { notification_id, price_cents?, category_id?, relist? }. The route runs awayGate FIRST
+// (listing_create_confirm is in AWAY_PRICE_ACTS: away on -> away_mode_price_refused, unreadable ->
+// away_mode_unreadable). Then, fail closed: loadActGate("listing_create") (settings readable, kill switch
+// acts_enabled, act_type_enabled.listing_create exactly true, daily_caps.listing_create set and not used up),
+// checkBrainPolicy (policyGuard), ebay_do_not_list === false, checkSiteBackorderGuard (relist; flagged or
+// unreadable refuses), landed cost + evaluatePriceFloor (buildListingDraft; refused blocks). Then
+// ebay-manage-listing create_item and create_offer ONLY. The draft stays offline: going live is its own
+// confirm (listing_create_publish, phase 9). With relist: true and a v_inventory_ebay_relist_candidates row
+// whose relist_action is ready_to_relist (ended listing), confirm calls relist-ebay-from-product instead,
+// after the same checks (do-not-list and backorder still refuse).
+// undo { act_log_id }: kill switch only (no act-type flag, no cap). ebay-manage-listing discard_draft ONLY
+// (it refuses an active listing). Undo after going live is a human withdraw, never Brain.
+// Both write a decision with lever relaunch (usage_class light). insertDecision proposed/approved only;
+// approved -> acted after the eBay call returns; acted -> reverted only when discard_draft succeeds.
+// No experiment row, no windowFor.
+// ---------------------------------------------------------------
+
+const LISTING_CREATE_CONFIRM_MODE = "listing_create_confirm";
+const LISTING_CREATE_UNDO_MODE = "listing_create_undo";
+const LISTING_CREATE_UNDO_ACT_TYPE = "listing_create_undo";
+/** The only ebay-manage-listing actions confirm may send (create path). */
+const LISTING_CREATE_CONFIRM_ACTIONS: readonly string[] = Object.freeze(["create_item", "create_offer", "create_item_group", "create_group_offer"]);
+/** The only ebay-manage-listing action undo may send. */
+const LISTING_CREATE_UNDO_ACTIONS: readonly string[] = Object.freeze(["discard_draft"]);
+const LISTING_CREATE_RELIST_FN = "relist-ebay-from-product";
+const LISTING_CREATE_RELIST_READY = "ready_to_relist";
+
+const LISTING_CREATE_ACT_REFUSAL_CODES = {
+  invalid_notification_id: "notification_id must be the listing_create preview bell uuid.",
+  invalid_act_log_id: "act_log_id must be the listing_create confirm act uuid.",
+  invalid_category_id: "category_id must be a numeric eBay category id when given.",
+  settings_unavailable: "Brain settings could not be read, so nothing was sent to eBay (fail closed).",
+  kill_switch_off: "The Brain kill switch (acts_enabled) is off, so nothing was sent to eBay.",
+  bell_not_found: "No listing_create preview bell with that id.",
+  bell_not_listing_create: "That bell is not an open listing_create preview that can be confirmed.",
+  decision_unavailable: "The preview decision could not be read or is not approvable, so nothing was created.",
+  product_lookup_failed: "Could not read the product, so nothing was created.",
+  product_not_found: "No product with that id.",
+  already_on_ebay: "The product already has an eBay listing or draft (ebay_status active or draft), so nothing was created.",
+  variant_lookup_failed: "Could not read the product variants, so nothing was created.",
+  variant_required: "The product has zero or several active variants; preview one variant first.",
+  variant_not_found: "That variant does not belong to this product.",
+  gallery_lookup_failed: "Could not read product_gallery_images, so nothing was created.",
+  bundle_rules_lookup_failed: "Could not read inventory_bundle_rules, so nothing was created.",
+  do_not_list: "ebay_do_not_list is not exactly false: this SKU is never created on eBay.",
+  backorder_blocked: "site_only_backorder is set or could not be read: KK site only, nothing was created on eBay.",
+  missing_landed_cost: "No landed cost (variant unit_cost_override_cents or products.unit_cost), so nothing was created.",
+  floor_refused: "evaluatePriceFloor refused this price, so nothing was created.",
+  draft_refused: "The eBay draft was refused (see refusals), so nothing was created.",
+  category_missing: "No eBay category id (products.ebay_category_id or category_id), so nothing was created.",
+  channel_qty_unavailable: "get_channel_sync_available_qty gave no positive qty, so nothing was created.",
+  relist_lookup_failed: "Could not read the relist candidate, so nothing was relisted.",
+  relist_not_ready: "Relist needs an ended listing whose relist_action is ready_to_relist.",
+  decision_approve_failed: "The decision could not move to approved, so nothing was sent to eBay.",
+  create_failed: "eBay did not finish the draft. Nothing was published. Check the SKU by hand (discard_draft removes a draft).",
+  relist_failed: "relist-ebay-from-product did not relist the SKU.",
+  act_not_found: "No act row with that id.",
+  not_undoable: "Only an applied listing_create draft (create path) can be undone here.",
+  already_undone: "That draft was already undone.",
+  undo_active_listing: "The listing is active on eBay. Ending a live listing is a human step on eBay, not Brain.",
+  decision_log_failed: "The undo decision could not be logged, so discard_draft was not called.",
+  discard_failed: "discard_draft did not remove the draft.",
+  group_refused: "The variation listing plan was refused (fewer than two variants with stock, a SKU collision, or mixed option names), so nothing was created.",
+} as const;
+
+type ListingCreateActRefusalCode = keyof typeof LISTING_CREATE_ACT_REFUSAL_CODES;
+
+function refuseListingCreateAct(
+  code: ListingCreateActRefusalCode,
+  base: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+  status = 200,
+): Response {
+  return refuse(code, LISTING_CREATE_ACT_REFUSAL_CODES[code], { ...base, rows_written: 0, ...extra }, status);
+}
+
+/** ebay-manage-listing through the guarded caller, limited to one allowlist (confirm or undo). */
+async function callListingCreateEbay(
+  ctx: ListingCtx,
+  body: Record<string, unknown>,
+  allowed: readonly string[],
+  // deno-lint-ignore no-explicit-any
+): Promise<{ httpStatus: number; data: any; threw: string | null }> {
+  return await callManageListing(ctx, body, (action: unknown) => {
+    const a = String(action ?? "").trim();
+    return allowed.includes(a) ? { ok: true } : { ok: false, reason: "ebay_action_not_allowed:" + a };
+  });
+}
+
+/** Generic ebay-manage-listing step reader (success === true in a 2xx body). */
+function readEbayStep(
+  step: string,
+  // deno-lint-ignore no-explicit-any
+  call: { httpStatus: number; data: any; threw: string | null },
+  // deno-lint-ignore no-explicit-any
+): { ok: true; data: any } | { ok: false; error: string } {
+  const data = call.data && typeof call.data === "object" ? call.data : null;
+  const good = !call.threw && call.httpStatus >= 200 && call.httpStatus < 300 && data?.success === true;
+  if (good) return { ok: true, data };
+  const why = call.threw ?? ("HTTP " + call.httpStatus + " " + String(data?.error ?? data?.message ?? data?.code ?? "")).trim();
+  return { ok: false, error: (step + "_failed: " + why).slice(0, 400) };
+}
+
+/** product_section_items (description / sizing / care) for the listing description. A read error gives [] (description still built). */
+// deno-lint-ignore no-explicit-any
+async function loadListingSections(service: any, productId: string): Promise<any[]> {
+  const { data, error } = await service.from("product_section_items").select("section, content, position").eq("product_id", productId);
+  if (error) {
+    console.error(LOG_PREFIX, "listing_sections_read_failed", productId, error.message);
+    return [];
+  }
+  return Array.isArray(data) ? data : [];
+}
+
+/** relist-ebay-from-product (admin JWT forwarded). Only reached for relist_action ready_to_relist. */
+async function callListingCreateRelist(
+  ctx: ListingCtx,
+  body: { productId: string; variantId: string; quantity: number },
+  // deno-lint-ignore no-explicit-any
+): Promise<{ httpStatus: number; data: any; threw: string | null }> {
+  try {
+    const resp = await fetch(`${ctx.supabaseUrl}/functions/v1/${LISTING_CREATE_RELIST_FN}`, {
+      method: "POST",
+      headers: { Authorization: ctx.authHeader, apikey: ctx.supabaseAnonKey, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json().catch(() => null);
+    return { httpStatus: resp.status, data, threw: null };
+  } catch (e) {
+    return { httpStatus: 0, data: null, threw: errMsg(e) };
+  }
+}
+
+/** listing_create_confirm: re-checks every guard, then create_item + create_offer (or relist). Never publishes. */
+async function handleListingCreateConfirm(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: LISTING_CREATE_CONFIRM_MODE, published: false, ebay_call: false };
+  const b = body && typeof body === "object" ? body as Record<string, unknown> : {};
+  const notificationId = typeof b.notification_id === "string" ? b.notification_id.trim() : "";
+  if (!UUID_RE.test(notificationId)) return refuseListingCreateAct("invalid_notification_id", base, {}, 400);
+  base.notification_id = notificationId;
+  const wantRelist = b.relist === true;
+  base.route = wantRelist ? "relist" : "create";
+  const categoryRaw = b.category_id === undefined || b.category_id === null || b.category_id === "" ? "" : String(b.category_id).trim();
+  if (categoryRaw && !/^[0-9]{1,12}$/.test(categoryRaw)) return refuseListingCreateAct("invalid_category_id", base, {}, 400);
+
+  // 1) Seatbelts (plan 09): settings readable, kill switch, act_type_enabled.listing_create === true,
+  //    daily_caps.listing_create configured (daily_cap_unconfigured refuses) and not reached. Unreadable refuses.
+  const gate = await loadActGate(service, LISTING_CREATE_ACT_TYPE);
+  if (!gate.ok) return refuse(gate.code, gate.reason, { ...base, rows_written: 0 });
+  const cap = gate.cap;
+
+  // 2) The preview bell and its decision (lever relaunch, approvable).
+  const { data: bell, error: bellErr } = await service
+    .from("brain_notifications")
+    .select("id, theme, sku, acted_at, dismissed_at, decision_id, payload")
+    .eq("id", notificationId)
+    .maybeSingle();
+  if (bellErr || !bell) return refuseListingCreateAct("bell_not_found", base, bellErr ? { detail: bellErr.message } : {});
+  // deno-lint-ignore no-explicit-any
+  const payload: any = bell.payload && typeof bell.payload === "object" ? bell.payload : {};
+  if (bell.theme !== LISTING_CREATE_THEME || payload.kind !== "listing_create_preview" || payload.can_confirm !== true || bell.acted_at) {
+    return refuseListingCreateAct("bell_not_listing_create", base);
+  }
+  const productId = typeof payload.product_id === "string" ? payload.product_id.trim() : "";
+  if (!UUID_RE.test(productId)) return refuseListingCreateAct("bell_not_listing_create", base);
+  base.product_id = productId;
+  const isTest = payload.is_test === true;
+  const isGroup = payload.group === true;
+  base.group = isGroup;
+  const decisionId = typeof bell.decision_id === "string" ? bell.decision_id : "";
+  if (!UUID_RE.test(decisionId)) return refuseListingCreateAct("decision_unavailable", base);
+  base.decision_id = decisionId;
+  const { data: dec, error: decErr } = await service
+    .from("brain_decisions")
+    .select("id, status, lever")
+    .eq("id", decisionId)
+    .maybeSingle();
+  if (decErr || !dec) return refuseListingCreateAct("decision_unavailable", base, decErr ? { detail: decErr.message } : {});
+  const decStatus = String(dec.status || "");
+  if (dec.lever !== LISTING_CREATE_LEVER || !isStatus(decStatus) || !decisionCanApprove(decStatus as DecisionStatus)) {
+    return refuseListingCreateAct("decision_unavailable", base, { decision_status: decStatus, lever: dec.lever ?? null });
+  }
+
+  // 3) Product, one variant, gallery, virtual_bundle rules (any read error refuses).
+  const { data: product, error: pErr } = await service.from("products").select("*").eq("id", productId).maybeSingle();
+  if (pErr) return refuseListingCreateAct("product_lookup_failed", base, { detail: pErr.message });
+  if (!product) return refuseListingCreateAct("product_not_found", base);
+  const code = typeof product.code === "string" ? product.code.trim() : "";
+  base.code = code || null;
+  if (!wantRelist && (product.ebay_status === "active" || product.ebay_status === "draft")) {
+    return refuseListingCreateAct("already_on_ebay", base, { ebay_status: product.ebay_status });
+  }
+  const payloadVariantId = typeof payload.variant_id === "string" ? payload.variant_id.trim() : "";
+  // deno-lint-ignore no-explicit-any
+  let variant: any = null;
+  // Variation listing: every active variant, channel qty per variant (qty <= 0 is left out later).
+  const groupWithQty: GroupVariantInput[] = [];
+  if (isGroup) {
+    if (wantRelist) return refuseListingCreateAct("variant_required", base, { detail: "relist is single-SKU only" });
+    const { data: gvs, error: gvErr } = await service
+      .from("product_variants")
+      .select("id, product_id, option_name, option_value, is_active, unit_cost_override_cents, preview_image_url")
+      .eq("product_id", productId);
+    if (gvErr) return refuseListingCreateAct("variant_lookup_failed", base, { detail: gvErr.message });
+    // deno-lint-ignore no-explicit-any
+    for (const gv of (Array.isArray(gvs) ? gvs : []).filter((v: any) => v && v.is_active !== false)) {
+      const gq = await service.rpc(BUNDLE_CREATE_QTY_RPC, { p_variant_id: gv.id });
+      if (gq.error) return refuseListingCreateAct("channel_qty_unavailable", base, { detail: errMsg(gq.error.message ?? gq.error), variant_id: gv.id });
+      const n = gq.data === null || gq.data === undefined || gq.data === "" ? NaN : Number(gq.data);
+      groupWithQty.push({ ...gv, qty: Number.isFinite(n) ? Math.trunc(n) : 0 });
+    }
+  }
+  const groupValues: string[] | null = isGroup
+    ? groupWithQty.filter((v) => (v.qty ?? 0) > 0).map((v) => String(v.option_value ?? ""))
+    : null;
+  if (isGroup) {
+    variant = pickFloorVariant(product, groupWithQty);
+    if (!variant) return refuseListingCreateAct("variant_required", base, { active_variants: 0 });
+  } else if (payloadVariantId) {
+    const { data: v, error: vErr } = await service
+      .from("product_variants")
+      .select("id, product_id, is_active, unit_cost_override_cents")
+      .eq("id", payloadVariantId)
+      .maybeSingle();
+    if (vErr) return refuseListingCreateAct("variant_lookup_failed", base, { detail: vErr.message });
+    if (!v || v.product_id !== productId) return refuseListingCreateAct("variant_not_found", base);
+    variant = v;
+  } else {
+    const { data: vs, error: vsErr } = await service
+      .from("product_variants")
+      .select("id, product_id, is_active, unit_cost_override_cents")
+      .eq("product_id", productId);
+    if (vsErr) return refuseListingCreateAct("variant_lookup_failed", base, { detail: vsErr.message });
+    // deno-lint-ignore no-explicit-any
+    const live = (Array.isArray(vs) ? vs : []).filter((v: any) => v && v.is_active !== false);
+    if (live.length !== 1) return refuseListingCreateAct("variant_required", base, { active_variants: live.length });
+    variant = live[0];
+  }
+  const variantId = String(variant.id);
+  base.variant_id = variantId;
+  let variantColor: string | null = null;
+  {
+    const vc = await service.from("product_variants").select("option_name, option_value").eq("id", variantId).maybeSingle();
+    if (!vc.error && vc.data && /colou?r/i.test(String(vc.data.option_name ?? "Color"))) variantColor = String(vc.data.option_value ?? "") || null;
+  }
+  const g = await service.from("product_gallery_images").select("url, position, is_active, variant_id").eq("product_id", productId);
+  if (g.error) return refuseListingCreateAct("gallery_lookup_failed", base, { detail: g.error.message });
+  const gallery = Array.isArray(g.data) ? g.data : [];
+  const listingSections = await loadListingSections(service, productId);
+  const r = await service
+    .from("inventory_bundle_rules")
+    .select("bundle_variant_id, component_variant_id, component_qty, rule_type, is_active")
+    .eq("bundle_variant_id", variantId)
+    .eq("rule_type", "virtual_bundle");
+  if (r.error) return refuseListingCreateAct("bundle_rules_lookup_failed", base, { detail: r.error.message });
+  const bundleRules = Array.isArray(r.data) ? r.data : [];
+
+  // 4) Policy guard (checkBrainPolicy, channel ebay). A block refuses with zero eBay calls.
+  const policy = await policyGuard(service, {
+    mode: LISTING_CREATE_CONFIRM_MODE,
+    actType: LISTING_CREATE_ACT_TYPE,
+    productIds: [productId],
+    sku: code || null,
+    isTest,
+  }, base);
+  if (policy.refusal) return policy.refusal;
+
+  // 5) Do-not-list: clear only when ebay_do_not_list === false (true, null, or missing refuses).
+  if (product.ebay_do_not_list !== false) return refuseListingCreateAct("do_not_list", base);
+
+  // 6) Site backorder guard (action relist). Flagged or unreadable refuses.
+  let backorderBlocked = true;
+  let backorder: Record<string, unknown>;
+  try {
+    const bo = await checkSiteBackorderGuard(service, { productId, action: "relist" });
+    backorderBlocked = !(bo.allowed === true && bo.flag === "clear");
+    backorder = { allowed: bo.allowed, flag: bo.flag, reason: bo.reason };
+  } catch (e) {
+    backorderBlocked = true;
+    backorder = { allowed: false, flag: "unreadable", reason: "refuse_relist_flag_unreadable", detail: errMsg(e) };
+  }
+  if (backorderBlocked) return refuseListingCreateAct("backorder_blocked", base, { backorder });
+
+  // 7) Landed cost + evaluatePriceFloor (inside the pure builder). A refused floor blocks.
+  const previewAfter = payload.after && typeof payload.after === "object" ? payload.after : {};
+  const previewPriceCents = typeof previewAfter.price === "number" && Number.isFinite(previewAfter.price)
+    ? Math.round(previewAfter.price * 100)
+    : null;
+  const priceCents = asInt(b.price_cents) ?? previewPriceCents ?? asInt(product.ebay_price_cents);
+  const adPctRaw = b.ad_pct ?? product.ebay_ad_rate_pct;
+  const adPct = adPctRaw === null || adPctRaw === undefined || adPctRaw === "" ? null : Number(adPctRaw);
+  const built = buildListingDraft({
+    product,
+    variant,
+    gallery,
+    bundleRules,
+    sections: listingSections,
+    variationValues: groupValues,
+    priceCents,
+    adRate: adPct !== null && Number.isFinite(adPct) ? adPct / 100 : null,
+    policy: policy.result,
+    backorderBlocked,
+  });
+  const floorView = built.floor
+    ? { reason: built.floor.reason, price: built.floor.price, profit: built.floor.profit, refused: built.floor.refused, flags: built.floor.flags }
+    : null;
+  if (built.refused || !built.draft) {
+    const draftCode: ListingCreateActRefusalCode = built.refusals.includes("missing_landed_cost")
+      ? "missing_landed_cost"
+      : built.refusals.includes("do_not_list")
+      ? "do_not_list"
+      : built.refusals.includes("backorder_blocked")
+      ? "backorder_blocked"
+      : built.refusals.includes("floor_refused")
+      ? "floor_refused"
+      : "draft_refused";
+    return refuseListingCreateAct(draftCode, base, { refusals: built.refusals, floor: floorView });
+  }
+  const d = built.draft;
+  const offerPriceCents = Math.round(d.price * 100);
+
+  // 8) Channel qty for the one variant (null, error, or <= 0 refuses). Variation listing: plan the group
+  //    (variants with qty > 0 only, at least two, SKU <code>-<COLOR6>, group key <code>-GROUP).
+  let groupPlan: GroupPlan | null = null;
+  let qty = 0;
+  if (isGroup) {
+    groupPlan = planGroupVariants(d.code, groupWithQty, gallery);
+    if (!groupPlan.ok) {
+      return refuseListingCreateAct("group_refused", base, {
+        refusal: groupPlan.refusal,
+        excluded: groupPlan.excluded,
+        included: groupPlan.included.map((r) => r.sku),
+      });
+    }
+    qty = groupPlan.included.reduce((a, r) => a + r.qty, 0);
+  } else {
+  const q = await service.rpc(BUNDLE_CREATE_QTY_RPC, { p_variant_id: variantId });
+  const qtyNum = q.error || q.data === null || q.data === undefined || q.data === "" ? NaN : Number(q.data);
+  qty = Number.isFinite(qtyNum) ? Math.trunc(qtyNum) : 0;
+  if (qty <= 0) {
+    return refuseListingCreateAct("channel_qty_unavailable", base, { detail: q.error ? errMsg(q.error.message ?? q.error) : String(q.data) });
+  }
+  }
+
+  // 9) Route checks: relist needs ready_to_relist; create needs a category id.
+  let categoryId = "";
+  if (wantRelist) {
+    const rc = await service
+      .from("v_inventory_ebay_relist_candidates")
+      .select("variant_id, product_id, relist_action, available_qty")
+      .eq("product_id", productId)
+      .eq("variant_id", variantId)
+      .maybeSingle();
+    if (rc.error) return refuseListingCreateAct("relist_lookup_failed", base, { detail: rc.error.message });
+    if (!rc.data || rc.data.relist_action !== LISTING_CREATE_RELIST_READY) {
+      return refuseListingCreateAct("relist_not_ready", base, { relist_action: rc.data?.relist_action ?? null });
+    }
+  } else {
+    categoryId = categoryRaw || (product.ebay_category_id != null ? String(product.ebay_category_id).trim() : "");
+    if (!categoryId) return refuseListingCreateAct("category_missing", base);
+  }
+
+  // 10) Approve the decision (Justin's tap), then the eBay calls.
+  if (decStatus !== "approved") {
+    try {
+      await transitionDecision(service, decisionId, "approved", `listing_create_confirm by ${userId}`);
+    } catch (e) {
+      return refuseListingCreateAct("decision_approve_failed", base, { detail: errMsg(e) });
+    }
+  }
+
+  const stepsDone: string[] = [];
+  let offerId: string | null = null;
+  let listingId: string | null = null;
+  let failure: string | null = null;
+  let groupOfferIds: string[] = [];
+  if (wantRelist) {
+    const rl = await callListingCreateRelist(ctx, { productId, variantId, quantity: qty });
+    const st = rl.data && typeof rl.data === "object" ? String(rl.data.status ?? "") : "";
+    if (!rl.threw && rl.httpStatus >= 200 && rl.httpStatus < 300 && st === "success") {
+      stepsDone.push("relist");
+      listingId = typeof rl.data.listingId === "string" ? rl.data.listingId : null;
+    } else if (st === "dry_run") {
+      failure = "dry_run: relist-ebay-from-product returned dry_run (live relist disabled)";
+    } else {
+      failure = ("relist_failed: " + (rl.threw ?? `HTTP ${rl.httpStatus} ${st} ${String(rl.data?.message ?? "")}`)).slice(0, 400);
+    }
+  } else if (isGroup && groupPlan) {
+    // Variation listing: one inventory item per variant (aspect Color = value, its own photos), the group
+    // (variesBy Color, description, product photos), then one offer per variant SKU. Still offline.
+    const gp = groupPlan;
+    const skus = gp.included.map((r) => r.sku);
+    for (const row of gp.included) {
+      if (failure) break;
+      const vImages = row.images.length ? [...row.images] : [...d.images];
+      const itemCall = await callListingCreateEbay(ctx, {
+        action: "create_item",
+        sku: row.sku,
+        product: {
+          title: d.title,
+          description: d.description,
+          imageUrls: vImages,
+          condition: "NEW",
+          quantity: row.qty,
+          aspects: { ...buildListingAspects(product, listingSections, null), [gp.aspect]: [row.value] },
+        },
+      }, LISTING_CREATE_CONFIRM_ACTIONS);
+      const r1 = readEbayStep("create_item", itemCall);
+      if (!r1.ok) failure = r1.error;
+      else stepsDone.push("create_item:" + row.sku);
+    }
+    if (!failure) {
+      const groupCall = await callListingCreateEbay(ctx, {
+        action: "create_item_group",
+        inventoryItemGroupKey: gp.group_key,
+        title: d.title,
+        description: d.description,
+        imageUrls: [...d.images],
+        aspects: buildListingAspects(product, listingSections, null),
+        variantSKUs: skus,
+        variesBy: { aspectsImageVariesBy: [gp.aspect], specifications: [{ name: gp.aspect, values: gp.included.map((r) => r.value) }] },
+        baseProductCode: d.code,
+      }, LISTING_CREATE_CONFIRM_ACTIONS);
+      const r2 = readEbayStep("create_item_group", groupCall);
+      if (!r2.ok) failure = r2.error;
+      else stepsDone.push("create_item_group");
+    }
+    if (!failure) {
+      const offerCall = await callListingCreateEbay(ctx, {
+        action: "create_group_offer",
+        inventoryItemGroupKey: gp.group_key,
+        categoryId,
+        priceCents: offerPriceCents,
+        variantSKUs: skus,
+        variantQuantities: Object.fromEntries(gp.included.map((r) => [r.sku, r.qty])),
+        baseProductCode: d.code,
+      }, LISTING_CREATE_CONFIRM_ACTIONS);
+      const r3 = readEbayStep("create_group_offer", offerCall);
+      if (!r3.ok) failure = r3.error;
+      else {
+        groupOfferIds = Array.isArray(r3.data?.offerIds) ? r3.data.offerIds.map((x: unknown) => String(x)) : [];
+        offerId = groupOfferIds[0] ?? null;
+        if (groupOfferIds.length !== gp.included.length) {
+          failure = "create_group_offer_failed: " + groupOfferIds.length + " offers for " + gp.included.length + " variants";
+        } else stepsDone.push("create_group_offer");
+      }
+    }
+  } else {
+    const product_: Record<string, unknown> = {
+      title: d.title,
+      imageUrls: [...d.images],
+      condition: "NEW",
+      quantity: qty,
+      aspects: buildListingAspects(product, listingSections, variantColor),
+    };
+    if (d.description) product_.description = d.description;
+    const itemCall = await callListingCreateEbay(ctx, { action: "create_item", sku: d.code, product: product_ }, LISTING_CREATE_CONFIRM_ACTIONS);
+    const itemRes = readStepResult("create_item", itemCall);
+    if (!itemRes.ok) failure = itemRes.error;
+    else stepsDone.push("create_item");
+    if (!failure) {
+      const offerCall = await callListingCreateEbay(ctx, {
+        action: "create_offer",
+        sku: d.code,
+        categoryId,
+        priceCents: offerPriceCents,
+        quantity: qty,
+      }, LISTING_CREATE_CONFIRM_ACTIONS);
+      const offerRes = readStepResult("create_offer", offerCall);
+      if (!offerRes.ok) failure = offerRes.error;
+      else {
+        stepsDone.push("create_offer");
+        offerId = offerRes.offerId;
+      }
+    }
+  }
+  base.ebay_call = true;
+
+  const afterText = {
+    route: wantRelist ? "relist" : isGroup ? "create_group" : "create",
+    sku: d.code,
+    price_cents: offerPriceCents,
+    ...(groupPlan
+      ? {
+        group_key: groupPlan.group_key,
+        group_aspect: groupPlan.aspect,
+        variants: groupPlan.included.map((r) => ({ variant_id: r.variant_id, value: r.value, sku: r.sku, qty: r.qty, images: r.images.length })),
+        excluded: groupPlan.excluded,
+        offer_ids: groupOfferIds,
+      }
+      : {}),
+    qty,
+    category_id: categoryId || null,
+    offer_id: offerId,
+    listing_id: listingId,
+    steps_done: stepsDone,
+    published: false,
+    undo: wantRelist ? "human (relisted listing is live)" : "listing_create_undo (discard_draft)",
+  };
+  const ids = { decision_id: decisionId, sku: d.code, product_id: productId, variant_id: variantId, lever: LISTING_CREATE_LEVER };
+
+  if (failure) {
+    const { error: logErr } = await service.from("brain_act_log").insert({
+      notification_id: notificationId,
+      act_type: LISTING_CREATE_ACT_TYPE,
+      product_id: productId,
+      variant_id: variantId,
+      sku: d.code,
+      lever: LISTING_CREATE_LEVER,
+      before_qty: 0,
+      after_qty: 0,
+      before_text: JSON.stringify({ ebay_status: product.ebay_status ?? null }),
+      after_text: JSON.stringify(afterText),
+      status: "failed",
+      error: failure.slice(0, 500),
+      created_by: userId,
+      decision_id: decisionId,
+    });
+    if (logErr) console.error(LOG_PREFIX, "listing_create_failed_row_insert_failed", logErr.message);
+    const killSwitchTripped = await tripAfterWriteFailures(service, LISTING_CREATE_CONFIRM_MODE, isLoggedRealWriteFailure(!logErr, failure));
+    let decisionTransitionError: string | null = null;
+    try {
+      await transitionDecision(service, decisionId, "failed", failure.slice(0, 2000));
+    } catch (e) {
+      decisionTransitionError = errMsg(e);
+    }
+    return refuseListingCreateAct(wantRelist ? "relist_failed" : "create_failed", base, {
+      ...ids,
+      detail: failure,
+      steps_done: stepsDone,
+      offer_id: offerId,
+      act_logged: !logErr,
+      kill_switch_tripped: killSwitchTripped,
+      cap,
+      ...(decisionTransitionError ? { decision_transition_error: decisionTransitionError } : {}),
+    });
+  }
+
+  // Draft created (or relisted). Bookkeeping is best-effort and reported.
+  const bookkeepingErrors: string[] = [];
+  const { data: applied, error: appliedErr } = await service
+    .from("brain_act_log")
+    .insert({
+      notification_id: notificationId,
+      act_type: LISTING_CREATE_ACT_TYPE,
+      product_id: productId,
+      variant_id: variantId,
+      sku: d.code,
+      lever: LISTING_CREATE_LEVER,
+      before_qty: 0,
+      after_qty: qty,
+      before_text: JSON.stringify({ ebay_status: product.ebay_status ?? null }),
+      after_text: JSON.stringify(afterText),
+      status: "applied",
+      created_by: userId,
+      decision_id: decisionId,
+    })
+    .select("id")
+    .maybeSingle();
+  if (appliedErr) bookkeepingErrors.push(`act_log_insert_failed: ${appliedErr.message}`);
+  const actLogId: string | null = applied?.id ?? null;
+  const { error: bellActErr } = await service
+    .from("brain_notifications")
+    .update({ acted_at: new Date().toISOString() })
+    .eq("id", notificationId)
+    .is("acted_at", null);
+  if (bellActErr) bookkeepingErrors.push(`bell_acted_failed: ${bellActErr.message}`);
+  let decisionStatus = "approved";
+  try {
+    await transitionDecision(service, decisionId, "acted", `listing_create_confirm: ${afterText.route} ${d.code} (${stepsDone.join(" + ")}); not published`, {
+      metrics_after: { ...afterText, act_log_id: actLogId, floor: floorView },
+    });
+    decisionStatus = "acted";
+  } catch (e) {
+    bookkeepingErrors.push(`decision_transition_failed: ${errMsg(e)}`);
+  }
+  if (bookkeepingErrors.length) console.error(LOG_PREFIX, "listing_create_bookkeeping", notificationId, bookkeepingErrors.join("; "));
+  console.log(LOG_PREFIX, LISTING_CREATE_CONFIRM_MODE, afterText.route, d.code, offerPriceCents, qty);
+  return json({
+    ok: true,
+    ...base,
+    ...ids,
+    steps_done: stepsDone,
+    offer_id: offerId,
+    listing_id: listingId,
+    act_log_id: actLogId,
+    decision_status: decisionStatus,
+    price_cents: offerPriceCents,
+    qty,
+    floor: floorView,
+    backorder,
+    is_test: isTest,
+    cap: { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) },
+    ...(bookkeepingErrors.length ? { bookkeeping_errors: bookkeepingErrors } : {}),
+  });
+}
+
+/** listing_create_undo: kill switch only, then discard_draft only. Refuses an active listing. */
+async function handleListingCreateUndo(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: LISTING_CREATE_UNDO_MODE, ebay_call: false };
+  const actLogId = typeof body?.act_log_id === "string" ? body.act_log_id.trim() : "";
+  if (!UUID_RE.test(actLogId)) return refuseListingCreateAct("invalid_act_log_id", base, {}, 400);
+  base.act_log_id = actLogId;
+
+  // 1) Kill switch only (acts_enabled). Unreadable settings refuse. No act-type flag, no cap.
+  const state = await loadGovernorState(service, new Date());
+  if (!state.settingsReadable || !state.settings) {
+    return refuseListingCreateAct("settings_unavailable", base, state.error ? { detail: state.error } : {});
+  }
+  if (state.settings.acts_enabled !== true) return refuseListingCreateAct("kill_switch_off", base);
+
+  // 2) The applied confirm row (create path only; a relist is live and is a human withdraw).
+  const { data: act, error: actErr } = await service
+    .from("brain_act_log")
+    .select("id, notification_id, act_type, product_id, variant_id, sku, status, undo_of, decision_id, after_text")
+    .eq("id", actLogId)
+    .maybeSingle();
+  if (actErr || !act) return refuseListingCreateAct("act_not_found", base, actErr ? { detail: actErr.message } : {});
+  if (act.act_type !== LISTING_CREATE_ACT_TYPE || act.undo_of) return refuseListingCreateAct("not_undoable", base, { act_type: act.act_type });
+  if (act.status === "undone") return refuseListingCreateAct("already_undone", base);
+  if (act.status !== "applied") return refuseListingCreateAct("not_undoable", base, { status: act.status });
+  // deno-lint-ignore no-explicit-any
+  let after: any = {};
+  try {
+    after = typeof act.after_text === "string" ? JSON.parse(act.after_text) : {};
+  } catch {
+    after = {};
+  }
+  if (after?.route !== "create" && after?.route !== "create_group") return refuseListingCreateAct("not_undoable", base, { route: after?.route ?? null });
+  const sku = String(act.sku || "").trim();
+  const productId = String(act.product_id || "");
+  if (!sku || !UUID_RE.test(productId)) return refuseListingCreateAct("not_undoable", base);
+  base.sku = sku;
+  const { data: priorUndos, error: priorErr } = await service
+    .from("brain_act_log")
+    .select("id")
+    .eq("undo_of", actLogId)
+    .eq("status", "applied")
+    .limit(1);
+  if (priorErr) return refuseListingCreateAct("act_not_found", base, { detail: priorErr.message });
+  if (priorUndos && priorUndos.length) return refuseListingCreateAct("already_undone", base);
+
+  // 3) The product must not be active (discard_draft refuses it too; a live listing is a human withdraw).
+  const { data: product, error: pErr } = await service
+    .from("products")
+    .select("id, code, ebay_status, ebay_offer_id")
+    .eq("id", productId)
+    .maybeSingle();
+  if (pErr) return refuseListingCreateAct("product_lookup_failed", base, { detail: pErr.message });
+  if (!product) return refuseListingCreateAct("product_not_found", base);
+  if (product.ebay_status === "active") return refuseListingCreateAct("undo_active_listing", base);
+  const productCode = typeof product.code === "string" && product.code.trim() ? product.code.trim() : sku;
+  const offerId = typeof after.offer_id === "string" && after.offer_id ? after.offer_id : (typeof product.ebay_offer_id === "string" ? product.ebay_offer_id : "");
+
+  // 4) Undo decision BEFORE the call (approved, lever relaunch). A failed decision write calls nothing.
+  let undoDecisionId: string;
+  try {
+    undoDecisionId = (await insertDecision(service, {
+      actor: "safe-act",
+      lever: LISTING_CREATE_LEVER,
+      usage_class: "light",
+      status: "approved",
+      sku,
+      platform: "ebay",
+      proposal: `Undo eBay draft ${sku} (discard_draft)`,
+      rationale: `listing_create_undo by ${userId}; original decision ${act.decision_id ?? "none"}, act ${actLogId}`,
+      metrics_before: { ebay_status: product.ebay_status ?? null, offer_id: offerId || null, undo_of: actLogId },
+      notification_id: act.notification_id ?? null,
+    })).id;
+  } catch (e) {
+    return refuseListingCreateAct("decision_log_failed", base, { detail: errMsg(e) });
+  }
+
+  // 5) discard_draft only.
+  const call = await callListingCreateEbay(ctx, {
+    action: "discard_draft",
+    productCode,
+    sku,
+    ...(offerId ? { offerId } : {}),
+    ...(after?.route === "create_group" && typeof after.group_key === "string" && after.group_key ? { inventoryItemGroupKey: after.group_key } : {}),
+  }, LISTING_CREATE_UNDO_ACTIONS);
+  base.ebay_call = true;
+  const data = call.data && typeof call.data === "object" ? call.data : null;
+  const discarded = !call.threw && call.httpStatus >= 200 && call.httpStatus < 300 && data?.success === true;
+  const discardError = discarded ? null : ("discard_draft_failed: " + (call.threw ?? `HTTP ${call.httpStatus} ${String(data?.error ?? "")}`)).slice(0, 400);
+
+  const { data: undoRow, error: undoLogErr } = await service
+    .from("brain_act_log")
+    .insert({
+      notification_id: act.notification_id ?? null,
+      act_type: LISTING_CREATE_UNDO_ACT_TYPE,
+      product_id: productId,
+      variant_id: act.variant_id ?? null,
+      sku,
+      lever: LISTING_CREATE_LEVER,
+      status: discarded ? "applied" : "failed",
+      undo_of: actLogId,
+      error: discardError,
+      created_by: userId,
+      decision_id: undoDecisionId,
+    })
+    .select("id")
+    .maybeSingle();
+  if (undoLogErr) console.error(LOG_PREFIX, "listing_create_undo_log_insert_failed", actLogId, undoLogErr.message);
+  const killSwitchTripped = discarded ? false : await tripAfterWriteFailures(service, LISTING_CREATE_UNDO_MODE, isLoggedRealWriteFailure(!undoLogErr, discardError));
+
+  let undoDecisionStatus: string | null = null;
+  try {
+    await transitionDecision(service, undoDecisionId, discarded ? "acted" : "failed", discarded ? `discard_draft removed ${sku}` : String(discardError));
+    undoDecisionStatus = discarded ? "acted" : "failed";
+  } catch (e) {
+    console.error(LOG_PREFIX, "listing_create_undo_decision_settle_failed", undoDecisionId, errMsg(e));
+  }
+  if (!discarded) {
+    return refuseListingCreateAct("discard_failed", base, {
+      detail: discardError,
+      undo_log_id: undoRow?.id ?? null,
+      logged: !undoLogErr,
+      decision_id: undoDecisionId,
+      decision_status: undoDecisionStatus,
+      kill_switch_tripped: killSwitchTripped,
+    });
+  }
+
+  // 6) Draft gone: original row -> undone; original decision acted -> reverted (only when it is acted).
+  const { data: marked, error: markErr } = await service
+    .from("brain_act_log")
+    .update({ status: "undone" })
+    .eq("id", actLogId)
+    .eq("status", "applied")
+    .select("id");
+  if (markErr) console.error(LOG_PREFIX, "listing_create_undo_mark_failed", actLogId, markErr.message);
+  const originalMarked = !markErr && Array.isArray(marked) && marked.length > 0;
+  let originalStatus: string | null = null;
+  let originalError: string | null = null;
+  if (act.decision_id && UUID_RE.test(String(act.decision_id))) {
+    try {
+      const { data: od, error: odErr } = await service.from("brain_decisions").select("id, status").eq("id", act.decision_id).maybeSingle();
+      if (odErr) throw new Error(odErr.message);
+      originalStatus = od ? String(od.status || "") : null;
+      if (originalStatus === "acted") {
+        await transitionDecision(service, act.decision_id, "reverted", `listing_create_undo: discard_draft removed ${sku} (act ${actLogId})`);
+        originalStatus = "reverted";
+      }
+    } catch (e) {
+      originalError = errMsg(e);
+    }
+  }
+  console.log(`${LOG_PREFIX} ${LISTING_CREATE_UNDO_MODE} ${actLogId} ${sku}`);
+  return json({
+    ok: true,
+    ...base,
+    undo_log_id: undoRow?.id ?? null,
+    logged: !undoLogErr,
+    original_marked_undone: originalMarked,
+    decision_id: undoDecisionId,
+    decision_status: undoDecisionStatus,
+    original_decision_id: act.decision_id ?? null,
+    original_decision_status: originalStatus,
+    original_decision_error: originalError,
+    lever: LISTING_CREATE_LEVER,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// brain/28-listing-creation-pipeline phase 9: listing_create_publish { act_log_id } (admin JWT).
+// The route runs awayGate FIRST (listing_create_publish is in AWAY_PRICE_ACTS since phase 8: away on ->
+// away_mode_price_refused, unreadable -> away_mode_unreadable). Then, fail closed: loadActGate("listing_create")
+// (settings readable, kill switch, act_type_enabled.listing_create exactly true, daily_caps.listing_create set
+// and not used up; publish counts against the same cap as confirm). The applied confirm row (create path,
+// offer id stored, not undone, not already published). The guard again: checkBrainPolicy, ebay_do_not_list
+// === false, checkSiteBackorderGuard (relist; flagged or unreadable refuses), landed cost + evaluatePriceFloor
+// (buildListingDraft at the confirm price), channel qty > 0. One approved decision (lever relaunch, usage_class
+// light) BEFORE the call, then ebay-manage-listing publish ONLY on the stored offer. Never withdraw, never
+// delete_item, never end. Undo after publish is a human withdraw on eBay (the decision note says so).
+// No experiment row, no windowFor.
+// ---------------------------------------------------------------------------
+
+const LISTING_CREATE_PUBLISH_MODE = "listing_create_publish";
+/** The only ebay-manage-listing action publish may send. */
+const LISTING_CREATE_PUBLISH_ACTIONS: readonly string[] = Object.freeze(["update_item", "publish", "publish_group"]);
+const LISTING_CREATE_PUBLISH_UNDO_NOTE =
+  "Undo after publish is a human withdraw on eBay (End listing). Brain never calls withdraw, delete_item or end.";
+
+const LISTING_CREATE_PUBLISH_REFUSAL_CODES = {
+  invalid_act_log_id: "act_log_id must be the applied listing_create confirm act uuid.",
+  act_not_found: "No act row with that id.",
+  not_publishable: "Only an applied listing_create draft (create path, offer id stored) can be published here.",
+  offer_missing: "The confirm row has no offer id, so nothing was published.",
+  already_published: "That draft was already published (or the product is active on eBay).",
+  product_lookup_failed: "Could not read the product, so nothing was published.",
+  product_not_found: "No product with that id.",
+  variant_lookup_failed: "Could not read the variant, so nothing was published.",
+  gallery_lookup_failed: "Could not read product_gallery_images, so nothing was published.",
+  bundle_rules_lookup_failed: "Could not read inventory_bundle_rules, so nothing was published.",
+  do_not_list: "ebay_do_not_list is not exactly false: this SKU is never published on eBay.",
+  backorder_blocked: "site_only_backorder is set or could not be read: KK site only, nothing was published.",
+  missing_landed_cost: "No landed cost (variant unit_cost_override_cents or products.unit_cost), so nothing was published.",
+  floor_refused: "evaluatePriceFloor refused this price, so nothing was published.",
+  draft_refused: "The draft no longer passes its checks (see refusals), so nothing was published.",
+  channel_qty_unavailable: "get_channel_sync_available_qty gave no positive qty, so nothing was published.",
+  decision_log_failed: "The publish decision could not be logged, so publish was not called.",
+  publish_failed: "eBay did not publish the offer. The draft stays offline; check it by hand.",
+} as const;
+
+type ListingCreatePublishRefusalCode = keyof typeof LISTING_CREATE_PUBLISH_REFUSAL_CODES;
+
+function refuseListingCreatePublish(
+  code: ListingCreatePublishRefusalCode,
+  base: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+  status = 200,
+): Response {
+  return refuse(code, LISTING_CREATE_PUBLISH_REFUSAL_CODES[code], { ...base, rows_written: 0, ...extra }, status);
+}
+
+/** listing_create_publish: act flag exactly true, guard re-checked, then publish on the confirm row's offer. Never withdraws. */
+async function handleListingCreatePublish(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: LISTING_CREATE_PUBLISH_MODE, published: false, ebay_call: false, undo: LISTING_CREATE_PUBLISH_UNDO_NOTE };
+  const actLogId = typeof body?.act_log_id === "string" ? body.act_log_id.trim() : "";
+  if (!UUID_RE.test(actLogId)) return refuseListingCreatePublish("invalid_act_log_id", base, {}, 400);
+  base.act_log_id = actLogId;
+
+  // 1) Seatbelts (plan 09): settings readable, kill switch, act_type_enabled.listing_create === true
+  //    (anything else refuses), daily_caps.listing_create configured and not reached. Unreadable refuses.
+  const gate = await loadActGate(service, LISTING_CREATE_ACT_TYPE);
+  if (!gate.ok) return refuse(gate.code, gate.reason, { ...base, rows_written: 0 });
+  const cap = gate.cap;
+
+  // 2) The applied confirm row: create path, offer id stored, not undone.
+  const { data: act, error: actErr } = await service
+    .from("brain_act_log")
+    .select("id, notification_id, act_type, product_id, variant_id, sku, status, undo_of, decision_id, after_text")
+    .eq("id", actLogId)
+    .maybeSingle();
+  if (actErr || !act) return refuseListingCreatePublish("act_not_found", base, actErr ? { detail: actErr.message } : {});
+  if (act.act_type !== LISTING_CREATE_ACT_TYPE || act.undo_of || act.status !== "applied") {
+    return refuseListingCreatePublish("not_publishable", base, { act_type: act.act_type, status: act.status });
+  }
+  // deno-lint-ignore no-explicit-any
+  let after: any = {};
+  try {
+    after = typeof act.after_text === "string" ? JSON.parse(act.after_text) : {};
+  } catch {
+    after = {};
+  }
+  const isGroup = after?.route === "create_group";
+  if (after?.route !== "create" && !isGroup) return refuseListingCreatePublish("not_publishable", base, { route: after?.route ?? null });
+  const groupKey = isGroup && typeof after.group_key === "string" ? after.group_key.trim() : "";
+  // deno-lint-ignore no-explicit-any
+  const groupRows: any[] = isGroup && Array.isArray(after.variants) ? after.variants : [];
+  if (isGroup && (!groupKey || groupRows.length < GROUP_MIN_VARIANTS)) {
+    return refuseListingCreatePublish("offer_missing", base, { detail: "variation group key or variants missing" });
+  }
+  base.group = isGroup;
+  const offerId = typeof after.offer_id === "string" ? after.offer_id.trim() : "";
+  if (!offerId) return refuseListingCreatePublish("offer_missing", base);
+  const sku = String(act.sku || "").trim();
+  const productId = String(act.product_id || "");
+  const variantId = String(act.variant_id || "");
+  if (!sku || !UUID_RE.test(productId) || !UUID_RE.test(variantId)) return refuseListingCreatePublish("not_publishable", base);
+  base.sku = sku;
+  base.offer_id = offerId;
+  const { data: priorPubs, error: priorErr } = await service
+    .from("brain_act_log")
+    .select("id")
+    .eq("act_type", LISTING_CREATE_ACT_TYPE)
+    .eq("product_id", productId)
+    .eq("status", "applied")
+    .ilike("after_text", '%"route":"publish"%')
+    .limit(1);
+  if (priorErr) return refuseListingCreatePublish("act_not_found", base, { detail: priorErr.message });
+  if (priorPubs && priorPubs.length) return refuseListingCreatePublish("already_published", base);
+
+  // 3) Product, variant, gallery, virtual_bundle rules (any read error refuses).
+  const { data: product, error: pErr } = await service.from("products").select("*").eq("id", productId).maybeSingle();
+  if (pErr) return refuseListingCreatePublish("product_lookup_failed", base, { detail: pErr.message });
+  if (!product) return refuseListingCreatePublish("product_not_found", base);
+  if (product.ebay_status === "active") return refuseListingCreatePublish("already_published", base, { ebay_status: product.ebay_status });
+  const { data: variant, error: vErr } = await service
+    .from("product_variants")
+    .select("id, product_id, is_active, unit_cost_override_cents")
+    .eq("id", variantId)
+    .maybeSingle();
+  if (vErr || !variant || variant.product_id !== productId) {
+    return refuseListingCreatePublish("variant_lookup_failed", base, vErr ? { detail: vErr.message } : {});
+  }
+  const g = await service.from("product_gallery_images").select("url, position, is_active").eq("product_id", productId);
+  if (g.error) return refuseListingCreatePublish("gallery_lookup_failed", base, { detail: g.error.message });
+  const gallery = Array.isArray(g.data) ? g.data : [];
+  const listingSections = await loadListingSections(service, productId);
+  const groupValues: string[] | null = isGroup ? groupRows.map((r) => String(r.value ?? "")) : null;
+  const r = await service
+    .from("inventory_bundle_rules")
+    .select("bundle_variant_id, component_variant_id, component_qty, rule_type, is_active")
+    .eq("bundle_variant_id", variantId)
+    .eq("rule_type", "virtual_bundle");
+  if (r.error) return refuseListingCreatePublish("bundle_rules_lookup_failed", base, { detail: r.error.message });
+  const bundleRules = Array.isArray(r.data) ? r.data : [];
+
+  // 4) The guard again. Policy (checkBrainPolicy, channel ebay): a block refuses with zero eBay calls.
+  const policy = await policyGuard(service, {
+    mode: LISTING_CREATE_PUBLISH_MODE,
+    actType: LISTING_CREATE_ACT_TYPE,
+    productIds: [productId],
+    sku,
+    isTest: false,
+  }, base);
+  if (policy.refusal) return policy.refusal;
+
+  // 5) Do-not-list: clear only when ebay_do_not_list === false.
+  if (product.ebay_do_not_list !== false) return refuseListingCreatePublish("do_not_list", base);
+
+  // 6) Site backorder guard (action relist). Flagged or unreadable refuses.
+  let backorderBlocked = true;
+  let backorder: Record<string, unknown>;
+  try {
+    const bo = await checkSiteBackorderGuard(service, { productId, action: "relist" });
+    backorderBlocked = !(bo.allowed === true && bo.flag === "clear");
+    backorder = { allowed: bo.allowed, flag: bo.flag, reason: bo.reason };
+  } catch (e) {
+    backorderBlocked = true;
+    backorder = { allowed: false, flag: "unreadable", reason: "refuse_relist_flag_unreadable", detail: errMsg(e) };
+  }
+  if (backorderBlocked) return refuseListingCreatePublish("backorder_blocked", base, { backorder });
+
+  // 7) Landed cost + evaluatePriceFloor at the confirm price (inside the pure builder). A refused floor blocks.
+  const priceCents = asInt(after.price_cents) ?? asInt(product.ebay_price_cents);
+  const adPctRaw = product.ebay_ad_rate_pct;
+  const adPct = adPctRaw === null || adPctRaw === undefined || adPctRaw === "" ? null : Number(adPctRaw);
+  const built = buildListingDraft({
+    product,
+    variant,
+    gallery,
+    bundleRules,
+    sections: listingSections,
+    variationValues: groupValues,
+    priceCents,
+    adRate: adPct !== null && Number.isFinite(adPct) ? adPct / 100 : null,
+    policy: policy.result,
+    backorderBlocked,
+  });
+  const floorView = built.floor
+    ? { reason: built.floor.reason, price: built.floor.price, profit: built.floor.profit, refused: built.floor.refused, flags: built.floor.flags }
+    : null;
+  if (built.refused || !built.draft) {
+    const draftCode: ListingCreatePublishRefusalCode = built.refusals.includes("missing_landed_cost")
+      ? "missing_landed_cost"
+      : built.refusals.includes("do_not_list")
+      ? "do_not_list"
+      : built.refusals.includes("backorder_blocked")
+      ? "backorder_blocked"
+      : built.refusals.includes("floor_refused")
+      ? "floor_refused"
+      : "draft_refused";
+    return refuseListingCreatePublish(draftCode, base, { refusals: built.refusals, floor: floorView });
+  }
+  const offerPriceCents = Math.round(built.draft.price * 100);
+
+  // 8) Channel qty for the one variant (null, error, or <= 0 refuses). Variation listing: every variant
+  //    in the confirmed group must still have qty > 0 (a group offer cannot publish at 0).
+  const variantQuantities: Record<string, number> = {};
+  let qty = 0;
+  if (isGroup) {
+    for (const r of groupRows) {
+      const gq = await service.rpc(BUNDLE_CREATE_QTY_RPC, { p_variant_id: String(r.variant_id) });
+      const n = gq.error || gq.data === null || gq.data === undefined || gq.data === "" ? NaN : Number(gq.data);
+      const vq = Number.isFinite(n) ? Math.trunc(n) : 0;
+      if (vq <= 0) {
+        return refuseListingCreatePublish("channel_qty_unavailable", base, { variant_sku: r.sku ?? null, detail: gq.error ? errMsg(gq.error.message ?? gq.error) : String(gq.data) });
+      }
+      variantQuantities[String(r.sku)] = vq;
+      qty += vq;
+    }
+  } else {
+  const q = await service.rpc(BUNDLE_CREATE_QTY_RPC, { p_variant_id: variantId });
+  const qtyNum = q.error || q.data === null || q.data === undefined || q.data === "" ? NaN : Number(q.data);
+  qty = Number.isFinite(qtyNum) ? Math.trunc(qtyNum) : 0;
+  if (qty <= 0) {
+    return refuseListingCreatePublish("channel_qty_unavailable", base, { detail: q.error ? errMsg(q.error.message ?? q.error) : String(q.data) });
+  }
+  }
+
+  // 9) Publish decision BEFORE the call (approved, lever relaunch). A failed decision write calls nothing.
+  let pubDecisionId: string;
+  try {
+    pubDecisionId = (await insertDecision(service, {
+      actor: "safe-act",
+      lever: LISTING_CREATE_LEVER,
+      usage_class: "light",
+      status: "approved",
+      sku,
+      platform: "ebay",
+      proposal: `Publish eBay draft ${sku} (offer ${offerId}) at ${offerPriceCents} cents`,
+      rationale: `listing_create_publish by ${userId}; confirm act ${actLogId}, confirm decision ${act.decision_id ?? "none"}. ${LISTING_CREATE_PUBLISH_UNDO_NOTE}`,
+      metrics_before: { ebay_status: product.ebay_status ?? null, offer_id: offerId, confirm_act_log_id: actLogId, price_cents: offerPriceCents, qty },
+      notification_id: act.notification_id ?? null,
+    })).id;
+  } catch (e) {
+    return refuseListingCreatePublish("decision_log_failed", base, { detail: errMsg(e) });
+  }
+  base.decision_id = pubDecisionId;
+
+  // 10) publish ONLY, on the stored offer.
+  // 10a) eBay needs a listing description (errorId 25016). Single SKU: update_item puts the built description
+  //      on the stored inventory item first. A variation group already carries it from create_item_group.
+  let pubError: string | null = null;
+  if (!isGroup && built.draft.description) {
+    let pubColor: string | null = null;
+    const vc = await service.from("product_variants").select("option_name, option_value").eq("id", variantId).maybeSingle();
+    if (!vc.error && vc.data && /colou?r/i.test(String(vc.data.option_name ?? "Color"))) pubColor = String(vc.data.option_value ?? "") || null;
+    const descCall = await callListingCreateEbay(ctx, {
+      action: "update_item",
+      sku,
+      product: { description: built.draft.description, aspects: buildListingAspects(product, listingSections, pubColor) },
+    }, LISTING_CREATE_PUBLISH_ACTIONS);
+    const dr = readEbayStep("update_item", descCall);
+    if (!dr.ok) pubError = dr.error;
+  }
+  // 10b) publish (single offer) or publish_group (publishByInventoryItemGroup) ONLY.
+  let listingId: string | null = null;
+  if (!pubError) {
+    const pubCall = isGroup
+      ? await callListingCreateEbay(ctx, {
+        action: "publish_group",
+        inventoryItemGroupKey: groupKey,
+        sku: typeof product.code === "string" && product.code ? product.code : sku,
+        ...(typeof after.category_id === "string" && after.category_id ? { categoryId: after.category_id } : {}),
+        priceCents: offerPriceCents,
+        variantQuantities,
+      }, LISTING_CREATE_PUBLISH_ACTIONS)
+      : await callListingCreateEbay(ctx, {
+        action: "publish",
+        offerId,
+        sku,
+        priceCents: offerPriceCents,
+        quantity: qty,
+      }, LISTING_CREATE_PUBLISH_ACTIONS);
+    const pr = readEbayStep(isGroup ? "publish_group" : "publish", pubCall);
+    if (pr.ok) listingId = typeof pr.data?.listingId === "string" && pr.data.listingId ? pr.data.listingId : null;
+    else pubError = pr.error;
+  }
+  base.ebay_call = true;
+  const failure = pubError;
+
+  const afterText = {
+    route: "publish",
+    sku,
+    offer_id: offerId,
+    group_key: groupKey || null,
+    variant_quantities: isGroup ? variantQuantities : null,
+    listing_id: listingId,
+    price_cents: offerPriceCents,
+    qty,
+    confirm_act_log_id: actLogId,
+    published: !failure,
+    undo: "human withdraw on eBay (Brain never calls withdraw)",
+  };
+  const { data: pubRow, error: pubLogErr } = await service
+    .from("brain_act_log")
+    .insert({
+      notification_id: act.notification_id ?? null,
+      act_type: LISTING_CREATE_ACT_TYPE,
+      product_id: productId,
+      variant_id: variantId,
+      sku,
+      lever: LISTING_CREATE_LEVER,
+      before_qty: 0,
+      after_qty: failure ? 0 : qty,
+      before_text: JSON.stringify({ ebay_status: product.ebay_status ?? null, offer_id: offerId }),
+      after_text: JSON.stringify(afterText),
+      status: failure ? "failed" : "applied",
+      error: failure ? failure.slice(0, 500) : null,
+      created_by: userId,
+      decision_id: pubDecisionId,
+    })
+    .select("id")
+    .maybeSingle();
+  if (pubLogErr) console.error(LOG_PREFIX, "listing_create_publish_log_insert_failed", actLogId, pubLogErr.message);
+  const killSwitchTripped = failure ? await tripAfterWriteFailures(service, LISTING_CREATE_PUBLISH_MODE, isLoggedRealWriteFailure(!pubLogErr, failure)) : false;
+
+  let decisionStatus: string | null = null;
+  try {
+    await transitionDecision(
+      service,
+      pubDecisionId,
+      failure ? "failed" : "acted",
+      failure ? String(failure).slice(0, 2000) : `listing_create_publish: ${sku} live (listing ${listingId ?? "unknown"}). ${LISTING_CREATE_PUBLISH_UNDO_NOTE}`,
+      failure ? undefined : { metrics_after: { ...afterText, act_log_id: pubRow?.id ?? null, floor: floorView } },
+    );
+    decisionStatus = failure ? "failed" : "acted";
+  } catch (e) {
+    console.error(LOG_PREFIX, "listing_create_publish_decision_settle_failed", pubDecisionId, errMsg(e));
+  }
+  if (failure) {
+    return refuseListingCreatePublish("publish_failed", base, {
+      detail: failure,
+      publish_log_id: pubRow?.id ?? null,
+      logged: !pubLogErr,
+      decision_status: decisionStatus,
+      kill_switch_tripped: killSwitchTripped,
+      cap,
+    });
+  }
+  console.log(LOG_PREFIX, LISTING_CREATE_PUBLISH_MODE, sku, offerId, listingId ?? "");
+  return json({
+    ok: true,
+    ...base,
+    published: true,
+    listing_id: listingId,
+    publish_log_id: pubRow?.id ?? null,
+    logged: !pubLogErr,
+    decision_status: decisionStatus,
+    lever: LISTING_CREATE_LEVER,
+    price_cents: offerPriceCents,
+    qty,
+    floor: floorView,
+    backorder,
+    cap: { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) },
   });
 }
 
@@ -5649,8 +7175,16 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "raise_undo"
     : body?.mode === "relist_preview"
     ? "relist_preview"
+    : body?.mode === "listing_create_preview"
+    ? "listing_create_preview"
+    : body?.mode === "listing_create_confirm"
+    ? "listing_create_confirm"
+    : body?.mode === "listing_create_undo"
+    ? "listing_create_undo"
+    : body?.mode === "listing_create_publish"
+    ? "listing_create_publish"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview").', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish").', {}, 400);
   if (mode === "settings_update") {
     // Not gated by the kill switch: this is how acts_enabled gets turned back on.
     return await handleSettingsUpdate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
@@ -5812,6 +7346,40 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
   }
   if (mode === "relist_preview") {
     return await handleRelistPreview(createClient(supabaseUrl, supabaseServiceKey), body);
+  }
+  if (mode === "listing_create_preview") {
+    // brain/28 phase 7: DB only. No eBay context is passed, so this mode cannot reach ebay-manage-listing.
+    // Not away-gated (preview sets no live price); the listing_create act-type flag is not checked here.
+    return await handleListingCreatePreview(createClient(supabaseUrl, supabaseServiceKey), body);
+  }
+  if (mode === "listing_create_confirm") {
+    // brain/28 phase 8: away gate FIRST (listing_create_confirm is in AWAY_PRICE_ACTS; away on or unreadable refuses).
+    const awayCreateRefusal = await awayGate(createClient(supabaseUrl, supabaseServiceKey), mode, null);
+    if (awayCreateRefusal) return awayCreateRefusal;
+    return await handleListingCreateConfirm(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
+  }
+  if (mode === "listing_create_undo") {
+    // brain/28 phase 8: not away-gated (discard_draft removes an offline draft). Kill switch only.
+    return await handleListingCreateUndo(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
+  }
+  if (mode === "listing_create_publish") {
+    // brain/28 phase 9: away gate FIRST (listing_create_publish is in AWAY_PRICE_ACTS; away on or unreadable refuses).
+    // Then act_type_enabled.listing_create exactly true, the guard again, and publish only. Never withdraw.
+    const awayPublishRefusal = await awayGate(createClient(supabaseUrl, supabaseServiceKey), mode, null);
+    if (awayPublishRefusal) return awayPublishRefusal;
+    return await handleListingCreatePublish(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
   }
   if (mode === "price_preview" || mode === "price_confirm" || mode === "price_auto" || mode === "price_undo") {
     // Plan 38 phase 11: away mode refuses price and ads acts before any other price check (fail closed).

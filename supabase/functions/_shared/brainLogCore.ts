@@ -92,6 +92,7 @@ export const THEME_LEVERS: Readonly<Record<string, string>> = Object.freeze({
   image_draft: "image", // brain/29 phase 7: image gap scan draft bell (propose only; no Apply, no upload)
   qty_raise: "qty", // brain/30 phase 6: eBay qty raise / relist proposal bell (stamps the decision only; no experiment)
   parcel_not_received: "restock_parcel", // brain/30 phase 6: approved parcel not received (propose only; no Confirm)
+  listing_create: "relaunch", // brain/28 phase 7: listing create preview bell (decision lever relaunch; no experiment, no canonicalLever)
 });
 
 /** Pulse theme -> decision lever. Anything unknown (or missing) -> "other". */

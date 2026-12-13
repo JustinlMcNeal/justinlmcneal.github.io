@@ -59,7 +59,7 @@ export type AwayCode = (typeof AWAY_CODES)[number];
 /** Levers that count as ads acts (refused while away). */
 export const AWAY_ADS_LEVERS: readonly string[] = Object.freeze(["ebay_ads", "amazon_ads", "ads"]);
 /** Act modes / act types that count as price acts (refused while away). */
-export const AWAY_PRICE_ACTS: readonly string[] = Object.freeze(["price_preview", "price_confirm", "price_undo", "price_auto", "ebay_price_act"]);
+export const AWAY_PRICE_ACTS: readonly string[] = Object.freeze(["price_preview", "price_confirm", "price_undo", "price_auto", "ebay_price_act", "listing_create_confirm", "listing_create_publish"]);
 
 const FLAG_KEY_RE = /^[a-z0-9_]{1,64}$/;
 

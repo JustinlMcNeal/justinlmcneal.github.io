@@ -29,6 +29,7 @@ export type PulseItem = {
     | "image_draft"
     | "qty_raise"
     | "parcel_not_received"
+    | "listing_create"
     | "other";
   severity: PulseSeverity;
   sku?: string;
