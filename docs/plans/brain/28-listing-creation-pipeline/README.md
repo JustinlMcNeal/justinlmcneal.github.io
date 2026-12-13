@@ -45,6 +45,56 @@ Checked against the repo, plans 14, 25, 38, and 39, and the DO-NOT-LIST, ORG, US
 | Plan 39 | Preflight required for `listing_create` once 39 is Done. |
 | Checked, unchanged | Prefix `20270215` free; `evaluatePriceFloor` and `siteBackorderGuard.ts` exist; 14, 15, 16, 17 Done; 27 pending; live create and publish stay gated (phases 13, 14). |
 
+## Phase 1 findings (2026-12-13)
+
+| Check | Finding |
+|---|---|
+| Depends | Plans 14 (Done 2026-12-08), 15, 16, 17 (Done 2026-12-09), and 27 (Done 2026-12-10) are Done. Order 27, 29, 30 is complete (29 and 30 Done 2026-12-13). No other Active plan edits `brain-safe-act`, `brainPulseUtils.ts`, `brainLogCore.ts`, or `products.html` (plan 20 edits none). |
+| Shared modules | `_shared/brainPolicy.ts` exports `checkBrainPolicy`; `_shared/brainPriceFloor.ts` exports `evaluatePriceFloor`; `_shared/siteBackorderGuard.ts` exists. |
+| Create path | `ebay-manage-listing` actions `create_item` (sets `ebay_status = draft`), `create_offer`, and `publish` (sets `ebay_status = active`). Read only; not edited. |
+| Undo | `discard_draft` refuses when `products.ebay_status = active` ("Refusing to discard an active eBay listing. Use End instead."). |
+| Landed cost | `product_variants.unit_cost_override_cents`, else `products.unit_cost`. |
+| Relist | `_shared/ebayRelistFromProduct.ts` proceeds only when `relist_action = ready_to_relist`; anything else returns that action as the error (default `manual_review`). |
+| Do-not-list helper | `loadEbayDoNotListProductIds` returns an empty set on a read error, and `isEbayDoNotListProductCode` returns false on error, so both fail open. This plan does not call them and refuses unless `ebay_do_not_list === false`. |
+| Price | `evaluatePriceFloor` is the only price check. No fee constants are copied here. |
+| Function entries | 101 function folders under `supabase/functions/` with an `index.ts` (not counting `_shared`). This plan adds none. |
+| Migration prefix | No `supabase/migrations/20270215*` file. Neighbors `20270214*` (plan 27) and `20270216*` (plan 29) are in use; other plans mention `20270215` only as plan 28's reservation. |
+| Indexes | `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md` show Active. **Auto-chain:** on, **Auto-run-gated:** off. |
+
+## Phase 2 decisions (2026-12-13)
+
+| Lock | Decision |
+|---|---|
+| Function | No new edge function. Function count stays 101. |
+| Modes | `listing_create_preview`, `listing_create_confirm`, `listing_create_undo`, `listing_create_publish` live on `brain-safe-act` (admin JWT, no cron secret). |
+| Act type | `act_type_enabled.listing_create` stays false (unset counts as false) until phase 13 sets it true through `settings_update`. Phase 14 sets it false again after the one publish. |
+| Flag gate | Plan 09's gate refuses when `act_type_enabled[actType] !== true`. Preview is DB only, so it runs with the flag false: it checks the kill switch (`acts_enabled`), policy, do-not-list, and backorder, but not the act-type flag. Confirm and publish need the flag exactly true. Undo (`discard_draft`) checks the kill switch only, so a draft can always be removed. |
+| Cap | Plan 09 refuses `daily_cap_unconfigured` with no fallback. Phase 13 sets `daily_caps.listing_create = 1` in the same `settings_update` that turns the flag on. Phase 14 keeps it at 1. Confirm and publish count against it. Preview and undo do not. |
+| Preview | Makes no eBay call. It writes one decision (`proposed`) and one bell. |
+| Publish | Separate mode and separate confirm. Confirm stops after `create_item` and `create_offer`. No auto-publish. |
+| Site | No new API. A product that is sellable on the site counts as listed on the site. |
+| Usage | Usage class `light` on every decision. Publish is a gated act, not a cron. |
+| Lever | Decision lever is `relaunch` (`THEME_LEVERS.listing_create = "relaunch"`). No experiment row. Do not call `windowFor`. |
+
+## Phase 11 mount (2026-12-13)
+
+| Item | Note |
+|---|---|
+| Mount | `pages/admin/products.html` has `<div id="listingDraftMount">` in the product modal (after `aiFillMount`) and one inline module script that calls `mountListingDraft` from `js/admin/products/listingDraft.js` with `state.editing.product.id` when the modal loads a saved product. Catalog markup is otherwise unchanged. |
+| Push | A push of `pages/admin/products.html` goes live on main (GitHub Pages). This plan does not push it; the mount stays local until Justin pushes it himself. |
+| Flag | The panel only calls `brain-safe-act` modes. Confirm and publish still refuse while `act_type_enabled.listing_create` is false. |
+
+## Phase 12 apply (2026-12-13)
+
+| Check | Result |
+|---|---|
+| Config | `supabase/config.toml` unchanged; function count stays 101. |
+| View | `20270215_v_brain_listing_coverage.sql` applied via `brain-exec-sql.mjs`. `reloptions` = `security_invoker=true`. |
+| Grants | `authenticated` SELECT; `service_role` and `postgres` full; `anon` absent. |
+| Deploy | `brain-safe-act` deployed (p7, p8, p9 selftests exit 0 first). |
+| Unauth | `invoke-brain-pulse.mjs --fn brain-safe-act --unauth-check` -> 401. |
+| Flag | `act_type_enabled.listing_create` absent (null) = false. No push. |
+
 ## Not this plan
 
 - Rewriting a live title (plan 14) or generating photos (plan 29).
@@ -100,7 +150,7 @@ Checked against the repo, plans 14, 25, 38, and 39, and the DO-NOT-LIST, ORG, US
 
 ## Shared files
 
-Edits `supabase/functions/brain-safe-act/index.ts`, `supabase/functions/_shared/brainPulseUtils.ts` (`PulseItem`), `supabase/functions/_shared/brainLogCore.ts` (`THEME_LEVERS`), and `pages/admin/products.html` (one mount). Adds `_shared/brainListingDraft.ts` and `js/admin/products/listingDraft.js`. Calls `ebay-manage-listing` (`create_item`, `create_offer`, `publish`, `discard_draft`) and, when `relist_action` is `ready_to_relist`, `relist-ebay-from-product`. Does not edit those functions, `js/shared/adminNav.js`, `brain-ebay-pulse`, `brainPulseSensors.ts`, `ebay-manage-ads`, or `amazonAuthUtils.ts`.
+Edits `supabase/functions/brain-safe-act/index.ts`, `supabase/functions/_shared/brainPulseUtils.ts` (`PulseItem`), `supabase/functions/_shared/brainLogCore.ts` (`THEME_LEVERS`), and `pages/admin/products.html` (one mount). Adds `_shared/brainListingCreateDraft.ts` and `js/admin/products/listingDraft.js`. Calls `ebay-manage-listing` (`create_item`, `create_offer`, `publish`, `discard_draft`) and, when `relist_action` is `ready_to_relist`, `relist-ebay-from-product`. Does not edit those functions, `js/shared/adminNav.js`, `brain-ebay-pulse`, `brainPulseSensors.ts`, `ebay-manage-ads`, or `amazonAuthUtils.ts`.
 
 ## Parallel chats
 
@@ -142,3 +192,10 @@ The map's depends are 14, 15, and 27, and the gate is marketplace writes. This R
 ## Inspiration
 
 Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#28-listing-creation-pipeline`](../INSPIRATION.md#28-listing-creation-pipeline). Sources: [`../inspiration/`](../inspiration/).
+
+**Reopened and fixed 2026-12-13 (owner: reopen brain/28 phase 6):** phase 6 had overwritten plan 14's `_shared/brainListingDraft.ts`. Plan 14's file was restored from HEAD, and the phase 6 draft builder now lives in `_shared/brainListingCreateDraft.ts`. `brain-safe-act` (phase 7 preview) and the p6/p7 selftests import the new file. Phase 6 stays Done.
+
+## Phase 9 notes (2026-12-13)
+
+- `listing_create_publish { act_log_id }` lives on `brain-safe-act`: away gate first, then `loadActGate("listing_create")` (flag exactly true), then policy, do-not-list, backorder, landed cost, and `evaluatePriceFloor` again, then `publish` only on the confirm row's offer. Never `withdraw`. The decision note says undo after publish is a human withdraw.
+- Publish counts against `daily_caps.listing_create`, like confirm. With the cap at 1, a confirm and a publish on the same Eastern day refuses the publish (`daily_cap_reached`). Phase 14 needs the cap at 2 for that day, or publish the next day.

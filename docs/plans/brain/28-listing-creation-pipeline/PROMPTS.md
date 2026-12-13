@@ -93,7 +93,7 @@ Do KK brain/listing-creation-pipeline phase 6.
 
 Read: INTAKE.md; PHASES phase 6; brainPolicy.ts; brainPriceFloor.ts; siteBackorderGuard.ts.
 
-Do: Add supabase/functions/_shared/brainListingDraft.ts. Require code and landed cost. Get the price only by calling evaluatePriceFloor. A refused result blocks the draft. Take the policy result and a backorderBlocked boolean from the caller. A policy block or backorderBlocked true refuses the eBay draft. Do not import siteBackorderGuard.ts (brain-safe-act calls it). Attach bundle variants only where rule_type = 'virtual_bundle'. Image order per INTAKE.md. No fetch to eBay and no read of EBAY_FULFILLMENT_POLICY_ID. Do not paste 0.1325 or 0.40 into this file. Do not import ebayDoNotList.ts.
+Do: Add supabase/functions/_shared/brainListingCreateDraft.ts. Require code and landed cost. Get the price only by calling evaluatePriceFloor. A refused result blocks the draft. Take the policy result and a backorderBlocked boolean from the caller. A policy block or backorderBlocked true refuses the eBay draft. Do not import siteBackorderGuard.ts (brain-safe-act calls it). Attach bundle variants only where rule_type = 'virtual_bundle'. Image order per INTAKE.md. No fetch to eBay and no read of EBAY_FULFILLMENT_POLICY_ID. Do not paste 0.1325 or 0.40 into this file. Do not import ebayDoNotList.ts.
 
 Exit when: `node scripts/brain/28-listing-creation-pipeline-p6-selftest.mjs` exits 0; a refused floor blocks the draft; phase 6 is Done.
 Do not: call create_item; edit ebay-manage-listing; do another phase.
@@ -109,9 +109,9 @@ Pure module under test: zero Deno, zero URL imports, zero node: imports. Do not 
 ```text
 Do KK brain/listing-creation-pipeline phase 7. SOLO.
 
-Read: README; PHASES phase 7; brain-safe-act/index.ts; brainListingDraft.ts; brainLog.ts; brainPulseUtils.ts PulseItem theme union; brainLogCore.ts THEME_LEVERS.
+Read: README; PHASES phase 7; brain-safe-act/index.ts; brainListingCreateDraft.ts; brainLog.ts; brainPulseUtils.ts PulseItem theme union; brainLogCore.ts THEME_LEVERS.
 
-Do: Add mode listing_create_preview. Admin JWT. Database only: decision status proposed, lever relaunch, usage_class light, and one bell theme listing_create severity action with decision_id, dedupe_key, and before/after in the payload. Add listing_create to PulseItem["theme"] and THEME_LEVERS.listing_create = "relaunch" in brainLogCore.ts. Do not pass listing_create to canonicalLever. Do not call windowFor. Do not insert a brain_experiments row. Call siteBackorderGuard in this mode and pass backorderBlocked into the builder. A true flag or a read error refuses the draft. Refuse unless ebay_do_not_list is exactly false. Do not import an eBay client. Do not import siteBackorderGuard into brainListingDraft.ts. Do not turn the act type on. Do not edit adminNav.js.
+Do: Add mode listing_create_preview. Admin JWT. Database only: decision status proposed, lever relaunch, usage_class light, and one bell theme listing_create severity action with decision_id, dedupe_key, and before/after in the payload. Add listing_create to PulseItem["theme"] and THEME_LEVERS.listing_create = "relaunch" in brainLogCore.ts. Do not pass listing_create to canonicalLever. Do not call windowFor. Do not insert a brain_experiments row. Call siteBackorderGuard in this mode and pass backorderBlocked into the builder. A true flag or a read error refuses the draft. Refuse unless ebay_do_not_list is exactly false. Do not import an eBay client. Do not import siteBackorderGuard into brainListingCreateDraft.ts. Do not turn the act type on. Do not edit adminNav.js.
 
 Exit when: `node scripts/brain/28-listing-creation-pipeline-p7-selftest.mjs` exits 0; preview has no eBay client import; phase 7 is Done.
 Do not: deploy; call create_item; do another phase.
