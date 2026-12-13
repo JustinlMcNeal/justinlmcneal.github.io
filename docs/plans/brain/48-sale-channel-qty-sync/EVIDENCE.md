@@ -35,3 +35,18 @@ Owner approval t176u (auto-run-gated on). Run by Smojo from DESKTOP-OBNQ0IS. No 
 | Partial for Amazon dry run | 0 jobs partial in the last hour |
 | v_sale_channel_sync_health (service role) | pending 0, processing 0, stale 0, stuck 0, failed 0, dead_total 1 (2026-08 legacy), dead_today 0, succeeded_today 1, partial_today 0, raises_today 1, lowers_today 0, drift_enqueued_today 1, raise_cap 50, acts_enabled true |
 
+
+## Phase 8 - push + close (2026-12-13, ~5:05 PM ET)
+
+Owner approval t176u (auto-run-gated on). Run by Smojo from DESKTOP-OBNQ0IS. Scoped push from a temp worktree off origin/main (a16e08f), no force.
+
+| Check | Result |
+|---|---|
+| Code commit on main | 87857eb (a16e08f..87857eb), 22 files, nothing else |
+| Worker on main vs deployed v21 | 7/7 worker files (process-sale-channel-sync-queue/index.ts, saleChannelSyncCore/Types/Orchestrator/EbayTarget/AmazonTarget.ts, saleSyncQueue.ts) hash-equal to the deployed working tree; all last edited before the 21:52 UTC deploy |
+| JS selftest in worktree | node scripts/brain/48-sale-channel-qty-sync-selftest.mjs exit 0 |
+| Docs commit | Plan 48 README/PHASES/EVIDENCE plus only the plan 48 row in docs/plans/README.md, docs/plans/brain/README.md, docs/plans/roadmap.md (other plans' local edits kept out) |
+
+**Pushed files (code commit):** supabase/migrations/20270233_sale_channel_qty_sync.sql; scripts/supabase/brain-sale-channel-qty-sync-{check,rollback,selftest}.sql; scripts/brain/48-sale-channel-qty-sync-selftest.mjs; supabase/functions/_shared/saleChannelSync{Core,Types,Orchestrator,EbayTarget,AmazonTarget}.ts; supabase/functions/_shared/saleSyncQueue.ts; supabase/functions/process-sale-channel-sync-queue/index.ts; supabase/SETUP_SALE_CHANNEL_SYNC_CRON.sql; scripts/supabase/{schedule-sale-channel-sync-cron,restore-pg-cron-jobs,recover-after-pool-exhaustion}.mjs; js/admin/brain/crewAutomations.js; docs/ops/sale-channel-qty-sync.md; docs/plans/brain/48-sale-channel-qty-sync/{README,PHASES,PROMPTS,EVIDENCE}.md.
+
+**Pushed files (docs commit):** docs/plans/brain/48-sale-channel-qty-sync/{README,PHASES,EVIDENCE}.md; docs/plans/README.md; docs/plans/brain/README.md; docs/plans/roadmap.md.

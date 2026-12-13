@@ -50,6 +50,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/39-brain-evals/`](brain/39-brain-evals/) | Not started | Golden cases, decision-quality score, pre-flight for new acts |
 | [`brain/40-brain-end-game/`](brain/40-brain-end-game/) | Not started | Brain complete: the whole end game accepted |
 | [`brain/41-crew-specialist-bots/`](brain/41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialist bots under Smojo: KK Support and KK Content/Marketing (drafts only) |
+| [`brain/48-sale-channel-qty-sync/`](brain/48-sale-channel-qty-sync/) | Done (2026-12-13) | Automatic quantity sync: sale/cancel/drift pushes current sellable stock, lowers first, capped auto-raise, no Confirm |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 

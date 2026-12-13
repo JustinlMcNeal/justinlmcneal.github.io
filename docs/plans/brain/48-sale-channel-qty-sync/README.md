@@ -4,9 +4,9 @@
 
 **Done when:** Each push reads current sellable quantity at send time and skips a listing that already matches; one variant has at most one processing job and superseded pending jobs collapse; lowers (and zero-stock) run before raises and are never capped; raises obey do-not-list, site-only backorder, the kill switch and a daily raise cap; a failed eBay write retries and a paused Amazon dry run no longer leaves an otherwise successful push `partial`; a processing job stuck 15 minutes returns to pending; a dead job or an old pending job writes one health note per Eastern day; a drift scan enqueues fixes for eBay quantity that disagrees with sellable stock; the worker runs every 2 minutes; live proofs sit in `EVIDENCE.md`; every PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-13)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 6, 7, 8
 
