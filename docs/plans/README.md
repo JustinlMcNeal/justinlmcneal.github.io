@@ -36,9 +36,9 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/25-profit-sot-audit/`](brain/25-profit-sot-audit/) | Done (2026-12-09) | Audit the Orders-page profit number, drift check, gate tracker feed |
 | [`brain/26-analytics-views/`](brain/26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
 | [`brain/27-policy-guard/`](brain/27-policy-guard/) | Done (2026-12-10) | Policy packs as data; policy_warning runs before every write |
-| [`brain/28-listing-creation-pipeline/`](brain/28-listing-creation-pipeline/) | Not started | List-everywhere drafts from an admin product |
+| [`brain/28-listing-creation-pipeline/`](brain/28-listing-creation-pipeline/) | Active | List-everywhere drafts from an admin product |
 | [`brain/29-image-pipeline/`](brain/29-image-pipeline/) | Done (2026-12-13) | Improved photos with before/after approval and undo (creative decision) |
-| [`brain/30-restock-raise-acts/`](brain/30-restock-raise-acts/) | Active | Confirmed raise of eBay qty after parcels arrive |
+| [`brain/30-restock-raise-acts/`](brain/30-restock-raise-acts/) | Done (2026-12-13) | Confirmed raise of eBay qty after parcels arrive |
 | [`brain/31-parcel-automation/`](brain/31-parcel-automation/) | Not started | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
 | [`brain/32-seasonal-engine/`](brain/32-seasonal-engine/) | Not started | Season calendar, themed parcels, seasonal tilt |
 | [`brain/33-market-intel/`](brain/33-market-intel/) | Not started | Approved-source comps and demand signals (ban-risk safe) |

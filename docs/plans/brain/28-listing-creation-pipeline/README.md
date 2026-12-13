@@ -4,9 +4,9 @@
 
 **Done when:** A coverage view answers "listed everywhere?" per SKU; a draft refuses when landed cost is missing, when `evaluatePriceFloor` refuses, or when do-not-list or `site_only_backorder` blocks eBay; theme `listing_create` is on `PulseItem` and `THEME_LEVERS`; one gated smoke creates an eBay draft via `create_item` and `create_offer` and then removes it with `discard_draft`; a second gated smoke publishes one owner-picked SKU and then sets the act flag false; the decision log has both acts; no new edge function was added.
 
-**Status:** Not started
+**Status:** Active
 
-**Auto-chain:** off
+**Auto-chain:** on
 
 **Gated phases:** 12, 13, 14
 

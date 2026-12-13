@@ -4,9 +4,9 @@
 
 **Done when:** A view lists raise candidates; `brain-safe-act` can preview, confirm, and undo act type `ebay_qty_raise` (undo row `ebay_qty_raise_undo`) and the old lower confirm still returns `raise_not_allowed` when the target is above cache; `ebay_qty_raise` and `ebay_relist` are false in `brain_settings` after the smoke; one Justin-picked listing was raised and undone on live eBay; a do-not-list preview and an ended-listing preview did not call `relist-ebay-from-product`; `EVIDENCE.md` has the act ids.
 
-**Status:** Active
+**Status:** Done (2026-12-13)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 12, 13, 14
 
@@ -14,7 +14,7 @@
 
 Phase 12 applies SQL, deploys, and pushes admin files to main. Phase 13 raises live eBay qty. Standing go does not cover those writes, so Auto-run-gated stays off.
 
-**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../04-safe-acts/`](../04-safe-acts/) · [`../09-trust-and-seatbelts/`](../09-trust-and-seatbelts/) · [`../13-restock-parcel/`](../13-restock-parcel/) · [`../17-site-pod/`](../17-site-pod/) · [`../27-policy-guard/`](../27-policy-guard/) · [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
+**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`RUNBOOK.md`](RUNBOOK.md) · [`PHONE.md`](PHONE.md) · [`EVIDENCE.md`](EVIDENCE.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../04-safe-acts/`](../04-safe-acts/) · [`../09-trust-and-seatbelts/`](../09-trust-and-seatbelts/) · [`../13-restock-parcel/`](../13-restock-parcel/) · [`../17-site-pod/`](../17-site-pod/) · [`../27-policy-guard/`](../27-policy-guard/) · [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
 
 ## Why
 
