@@ -27,6 +27,8 @@ export type PulseItem = {
     | "advisor"
     | "policy_warning"
     | "image_draft"
+    | "qty_raise"
+    | "parcel_not_received"
     | "other";
   severity: PulseSeverity;
   sku?: string;

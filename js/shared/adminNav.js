@@ -128,6 +128,7 @@ const BELL_THEME_PAGES = {
   site_coupon: '/pages/admin/brain.html#site',
   site_review: '/pages/admin/brain.html#site',
   site_cta: '/pages/admin/brain.html#site',
+  qty_raise: '/pages/admin/qty-raise.html',
 };
 
 const LISTING_THEME = 'listing_draft';

@@ -30,6 +30,7 @@ export const NON_WRITE_FAILURE_PREFIXES = ["no_op:", "dry_run:", "live_patch_dis
 /** Undo rows count against (and are gated by) the act family they reverse. */
 export const ACT_FAMILY_OF: Readonly<Record<string, string>> = Object.freeze({
   ebay_qty_undo: "ebay_qty_lower",
+  ebay_qty_raise_undo: "ebay_qty_raise", // brain/30 phase 6: raise undo counts on the raise family (never ebay_qty_undo)
 });
 
 export const GATE_CODES = [

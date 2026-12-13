@@ -102,6 +102,9 @@
 // Every refusal returns { ok:false, error, reason }. Lookup errors fail closed.
 // brain/29-image-pipeline phase 11: modes image_decide / image_preview / image_confirm / image_undo (act type
 // ebay_image_set, lever image; rules in _shared/brainImageAct.ts). See the section above handle().
+// brain/30-restock-raise-acts phase 6: modes raise_preview / raise_confirm / raise_undo / relist_preview (act type
+// ebay_qty_raise, undo ebay_qty_raise_undo; rules in _shared/brainQtyRaise.ts). See the section after handleUndo.
+// The old lower confirm stays lower-only and still returns raise_not_allowed.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { createServiceClient, EBAY_API, getAccessToken } from "../_shared/ebayUtils.ts";
@@ -126,7 +129,7 @@ import {
   tripKillSwitchOnStreak,
   validateAndMergeSettingsPatch,
 } from "../_shared/brainGovernor.ts";
-import { canMove, type DecisionInsert, type DecisionStatus, isStatus } from "../_shared/brainLogCore.ts";
+import { canMove, type DecisionInsert, type DecisionStatus, isStatus, leverForTheme } from "../_shared/brainLogCore.ts";
 import { easternDateKey } from "../_shared/brainGovernorCore.ts";
 import { checkEbayAction, loadListingGuardRow } from "../_shared/brainListingGuard.ts";
 import { activateExperiment, proposeExperiment } from "../_shared/brainExperiment.ts";
@@ -265,6 +268,19 @@ import {
 } from "../_shared/brainImageAct.ts";
 import { planImageExperimentForSku } from "../_shared/brainImageExperiment.ts";
 import {
+  checkDoNotList,
+  decideQtyRaise,
+  expectedBackorderAction,
+  isEndedStatus,
+  normalizeStatus,
+  QTY_RAISE_REFUSAL_CODES,
+  type QtyRaiseCode,
+  type QtyRaiseOutcome,
+  RAISE_ACT_TYPE,
+  RAISE_UNDO_ACT_TYPE,
+} from "../_shared/brainQtyRaise.ts";
+import { checkSiteBackorderGuard } from "../_shared/siteBackorderGuard.ts";
+import {
   loadEbayVariationChildCandidate,
   validateVariationChildCandidateForQty,
 } from "../_shared/ebayVariationChildCandidateLoaders.ts";
@@ -279,7 +295,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -1288,6 +1304,1024 @@ async function handleUndo(
     decision_error: decision.error,
     kill_switch_tripped: killSwitchTripped,
     cap: { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) },
+  });
+}
+
+// ---------------------------------------------------------------
+// brain/30-restock-raise-acts phase 6: raise_preview / raise_confirm / raise_undo / relist_preview.
+// New modes only. The old lower confirm above still returns raise_not_allowed when the target is above cache.
+// Act type ebay_qty_raise; undo act type ebay_qty_raise_undo (family ebay_qty_raise via ACT_FAMILY_OF,
+// never ebay_qty_undo). Rules live in _shared/brainQtyRaise.ts (decideQtyRaise).
+//   raise_preview { product_id, variant_id, is_test? }  DB-only: policy, seatbelt gate, recompute sellable and
+//     route, do-not-list (only === false clears), backorder guard (qty_set, currentQty + targetQty), then one
+//     proposed decision + one qty_raise bell (before / after, decision_id, idempotent dedupe_key). No eBay call.
+//   raise_confirm { notification_id }  qty_raise bell. Never trusts the bell qty: re-runs policy, gate
+//     (acts_enabled + ebay_qty_raise + daily cap), recompute, do-not-list, backorder guard, live patch env, one
+//     live read (sellable <= live -> already_matched, no write), approves the decision (a failed decision write
+//     does not patch), then ONE sync-ebay-inventory-quantity call for one variant (update_qty, variantIds,
+//     limit 1; variation_child_update_qty with explicit quantity for a variation child).
+//   raise_undo { act_log_id }  one applied ebay_qty_raise act under 7 days: live qty must still equal after_qty,
+//     an undo decision is written before the patch, then processEbayQuantityPatches back to before_qty and one
+//     ebay_qty_raise_undo row.
+//   relist_preview { product_id, variant_id, is_test? }  ended listing (copy of ENDED_STATUSES) -> proposed decision
+//     + propose-only qty_raise bell (kind relist_proposal, can_confirm false). Never calls a relist function.
+// No away gate on these modes. No experiment row and no experiment window (qty has no window token).
+
+/** Request / plumbing refusals of the raise modes (README "Raise request refusals" table). */
+const RAISE_REQUEST_REFUSAL_CODES = {
+  invalid_product_id: "product_id must be a products uuid.",
+  invalid_variant_id: "variant_id must be a product_variants uuid.",
+  invalid_notification_id: "notification_id must be a qty_raise bell uuid.",
+  invalid_act_log_id: "act_log_id must be a brain_act_log uuid.",
+  product_not_found: "The product does not exist.",
+  variant_not_found: "That variant has no eBay channel row.",
+  notification_not_found: "That bell item does not exist (or could not be read).",
+  not_qty_raise: "Only qty_raise bell items can be confirmed here.",
+  notification_dismissed: "This bell item was dismissed.",
+  listing_not_active: "The eBay listing is not active and not ended.",
+  not_ended: "relist_preview needs an ended listing.",
+  not_eligible: "The variant is not eligible for a one-variant qty push.",
+  bell_write_failed: "The qty_raise bell could not be written.",
+  ebay_not_connected: "Could not get an eBay token; nothing written.",
+  sync_failed: "The qty sync did not apply the raise.",
+  act_not_found: "That act log row does not exist (or could not be read).",
+  not_undoable: "Only applied ebay_qty_raise acts can be undone here.",
+  already_undone: "This raise was already undone.",
+  undo_window_expired: "Raises can only be undone within 7 days.",
+  undo_failed: "eBay qty was not restored.",
+} as const;
+
+type RaiseRefusalCode = QtyRaiseCode | keyof typeof RAISE_REQUEST_REFUSAL_CODES;
+
+function refuseRaise(
+  code: RaiseRefusalCode,
+  reason: string,
+  base: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+  status = 200,
+): Response {
+  return refuse(code, reason, { ...base, rows_written: 0, ...extra }, status);
+}
+
+/** Gate codes come from checkActGate (GATE_CODES); every one is a README refusal code. */
+function raiseGateCode(code: string): RaiseRefusalCode {
+  return (code in QTY_RAISE_REFUSAL_CODES ? code : "settings_unavailable") as RaiseRefusalCode;
+}
+
+type RaiseLine = {
+  productId: string;
+  variantId: string;
+  productCode: string;
+  sku: string | null;
+  status: string;
+  route: Route | null;
+  offerId: string | null;
+  liveQty: number | null;
+  sellableQty: number | null;
+  virtualBundle: boolean;
+  decision: QtyRaiseOutcome;
+  backorder: { allowed: boolean; flag: string; reason: string };
+};
+
+type RaiseLineResult =
+  | { ok: true; line: RaiseLine }
+  | { ok: false; code: RaiseRefusalCode; reason: string; detail?: string };
+
+/**
+ * Recompute one variant from admin stock and the eBay qty cache (never a bell payload), then run the pure raise
+ * rules. DB-only: no eBay call. Every lookup error fails closed with a README code.
+ */
+async function loadRaiseLine(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  productId: string,
+  variantId: string,
+): Promise<RaiseLineResult> {
+  // Do-not-list straight from products (never the empty-on-error helper).
+  const { data: product, error: prodErr } = await service
+    .from("products")
+    .select("id, code, ebay_do_not_list")
+    .eq("id", productId)
+    .maybeSingle();
+  if (prodErr) return { ok: false, code: "do_not_list_lookup_failed", reason: QTY_RAISE_REFUSAL_CODES.do_not_list_lookup_failed, detail: prodErr.message };
+  if (!product) return { ok: false, code: "product_not_found", reason: RAISE_REQUEST_REFUSAL_CODES.product_not_found };
+  const dnl = checkDoNotList(product.ebay_do_not_list, false);
+  if (dnl && dnl.outcome === "refuse") return { ok: false, code: dnl.code, reason: QTY_RAISE_REFUSAL_CODES[dnl.code], detail: dnl.detail };
+  const productCode = String(product.code || "");
+
+  const { data: row, error: rowErr } = await service
+    .from("v_inventory_channel_sync_candidates")
+    .select(CHANNEL_COLUMNS)
+    .eq("product_id", productId)
+    .eq("variant_id", variantId)
+    .maybeSingle();
+  if (rowErr) return { ok: false, code: "sellable_unknown", reason: QTY_RAISE_REFUSAL_CODES.sellable_unknown, detail: rowErr.message };
+  if (!row) return { ok: false, code: "variant_not_found", reason: RAISE_REQUEST_REFUSAL_CODES.variant_not_found };
+  const r = row as ChannelRow;
+  const status = normalizeStatus(r.ebay_listing_status);
+  const sellableRaw = asInt(r.available_qty_nonneg);
+  const sellableQty = sellableRaw === null ? null : Math.max(0, sellableRaw);
+  let sku: string | null = r.ebay_cache_sku || r.ebay_sku || r.internal_sku || null;
+
+  // Virtual bundle: refuse when a virtual_bundle rule exists and live deduction is off. Lookup error fails closed.
+  let virtualBundle = false;
+  let liveDeductionEnabled: boolean | null = null;
+  const { data: ruleData, error: ruleErr } = await service
+    .from("inventory_bundle_rules")
+    .select("bundle_variant_id")
+    .eq("bundle_variant_id", variantId)
+    .eq("rule_type", "virtual_bundle")
+    .eq("is_active", true);
+  if (ruleErr) return { ok: false, code: "live_deduction_off", reason: QTY_RAISE_REFUSAL_CODES.live_deduction_off, detail: `bundle_rule_lookup_failed: ${ruleErr.message}` };
+  if (Array.isArray(ruleData) && ruleData.length > 0) {
+    virtualBundle = true;
+    const { data: ded, error: dedErr } = await service.rpc("is_bundle_live_deduction_enabled", { p_bundle_variant_id: variantId });
+    if (dedErr) return { ok: false, code: "live_deduction_off", reason: QTY_RAISE_REFUSAL_CODES.live_deduction_off, detail: `bundle_live_deduction_lookup_failed: ${dedErr.message}` };
+    liveDeductionEnabled = ded === true;
+  }
+
+  let route: Route | null = null;
+  let offerId: string | null = null;
+  let liveQty: number | null = asInt(r.ebay_current_qty);
+  const ended = isEndedStatus(status);
+  if (!ended) {
+    if (status !== "active") {
+      return { ok: false, code: "listing_not_active", reason: `eBay listing is ${status || "unknown"}, not active or ended.` };
+    }
+    const isVariationGroup = Boolean(r.ebay_item_group_key) && Number(r.product_active_variant_count || 0) > 1;
+    if (isVariationGroup) {
+      let candidate: Awaited<ReturnType<typeof loadEbayVariationChildCandidate>>;
+      try {
+        candidate = await loadEbayVariationChildCandidate({ supabase: service, productId, variantId });
+      } catch (e) {
+        return { ok: false, code: "live_qty_unreadable", reason: QTY_RAISE_REFUSAL_CODES.live_qty_unreadable, detail: errMsg(e) };
+      }
+      const validation = validateVariationChildCandidateForQty(candidate);
+      if (!candidate || !validation.ok || validation.state !== "variation_update_qty") {
+        return { ok: false, code: "not_eligible", reason: `variation_state_${validation.state} (${validation.reason})` };
+      }
+      if (!candidate.child_offer_id) return { ok: false, code: "not_eligible", reason: "missing_child_offer_id" };
+      route = "variation_child_update_qty";
+      offerId = String(candidate.child_offer_id);
+      liveQty = asInt(candidate.ebay_child_qty);
+      sku = candidate.cache_ebay_sku || candidate.expected_ebay_sku || sku;
+    } else {
+      if (Number(r.product_active_variant_count || 0) > 1) {
+        return { ok: false, code: "not_eligible", reason: "multi_variant_without_item_group (per-variant push is ambiguous)" };
+      }
+      let eligible: Awaited<ReturnType<typeof loadEbaySyncCandidates>>;
+      try {
+        eligible = await loadEbaySyncCandidates(service, { variantIds: [variantId], limit: 1 });
+      } catch (e) {
+        return { ok: false, code: "live_qty_unreadable", reason: QTY_RAISE_REFUSAL_CODES.live_qty_unreadable, detail: errMsg(e) };
+      }
+      const match = (eligible || []).find((c) => String(c.variant_id) === variantId);
+      if (!match) return { ok: false, code: "not_eligible", reason: "not_eligible_for_qty_sync (missing offer/listing id)" };
+      route = "update_qty";
+      offerId = match.ebay_offer_id ? String(match.ebay_offer_id) : null;
+      sku = String(match.ebay_sku || match.internal_sku || sku || "") || null;
+      if (!offerId) return { ok: false, code: "not_eligible", reason: "missing_offer_id" };
+    }
+  }
+
+  // Site-only backorder guard: qty_set with current + target on a raise, relist on an ended listing.
+  const backorderAction = expectedBackorderAction(status);
+  const guard = await checkSiteBackorderGuard(service, {
+    productId,
+    action: backorderAction,
+    currentQty: liveQty,
+    targetQty: sellableQty,
+  });
+  const decision = decideQtyRaise({
+    listingStatus: status,
+    liveQty,
+    sellableQty,
+    ebayDoNotList: product.ebay_do_not_list,
+    doNotListLookupFailed: false,
+    backorderAction,
+    backorderDecision: { allowed: guard.allowed, flag: guard.flag, reason: guard.reason },
+    hasVirtualBundleRule: virtualBundle,
+    liveDeductionEnabled,
+  });
+  return {
+    ok: true,
+    line: {
+      productId,
+      variantId,
+      productCode,
+      sku,
+      status,
+      route,
+      offerId,
+      liveQty,
+      sellableQty,
+      virtualBundle,
+      decision,
+      backorder: { allowed: guard.allowed, flag: guard.flag, reason: guard.reason },
+    },
+  };
+}
+
+function raiseLineView(l: RaiseLine): Record<string, unknown> {
+  return {
+    product_id: l.productId,
+    variant_id: l.variantId,
+    product_code: l.productCode,
+    sku: l.sku,
+    listing_status: l.status,
+    route: l.route,
+    before_qty: l.liveQty,
+    sellable_qty: l.sellableQty,
+    virtual_bundle: l.virtualBundle,
+    backorder: l.backorder,
+  };
+}
+
+/** Refuse a recomputed line whose pure decision is not the one this mode needs. */
+function refuseRaiseDecision(d: QtyRaiseOutcome, base: Record<string, unknown>, extra: Record<string, unknown>): Response {
+  if (d.outcome === "refuse") return refuseRaise(d.code, QTY_RAISE_REFUSAL_CODES[d.code], base, { ...extra, detail: d.detail });
+  if (d.outcome === "relist_proposal") {
+    return refuseRaise("ended_relist_proposal", QTY_RAISE_REFUSAL_CODES.ended_relist_proposal + " Use relist_preview.", base, extra);
+  }
+  return refuseRaise("already_matched", QTY_RAISE_REFUSAL_CODES.already_matched, base, extra);
+}
+
+type RaiseBellRow = {
+  dedupe_key: string;
+  theme: string;
+  severity: string;
+  sku: string | null;
+  title: string;
+  detail: string;
+  propose: string;
+  payload: Record<string, unknown>;
+  created_for_date: string;
+};
+
+type RaiseBellWrite =
+  | { ok: true; notificationId: string; decisionId: string; bellCreated: boolean }
+  | { ok: false; code: RaiseRefusalCode; reason: string; detail: string };
+
+/** Decision first (proposed, idempotent dedupe_key), then the bell carrying decision_id. A failed decision write writes no bell. */
+async function writeRaiseBell(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  bell: RaiseBellRow,
+  decision: DecisionInsert,
+): Promise<RaiseBellWrite> {
+  let decisionId: string;
+  try {
+    decisionId = (await insertDecision(service, decision)).id;
+  } catch (e) {
+    return { ok: false, code: "decision_log_failed", reason: QTY_RAISE_REFUSAL_CODES.decision_log_failed, detail: errMsg(e) };
+  }
+  const up = await service
+    .from("brain_notifications")
+    .upsert({ ...bell, decision_id: decisionId }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+    .select("id");
+  if (up.error) return { ok: false, code: "bell_write_failed", reason: RAISE_REQUEST_REFUSAL_CODES.bell_write_failed, detail: up.error.message };
+  const got = Array.isArray(up.data) ? up.data : [];
+  if (got.length > 0) return { ok: true, notificationId: got[0].id, decisionId, bellCreated: true };
+  const { data: existing, error: exErr } = await service
+    .from("brain_notifications")
+    .select("id, decision_id")
+    .eq("dedupe_key", bell.dedupe_key)
+    .maybeSingle();
+  if (exErr || !existing) {
+    return { ok: false, code: "bell_write_failed", reason: RAISE_REQUEST_REFUSAL_CODES.bell_write_failed, detail: exErr?.message ?? "bell missing after upsert" };
+  }
+  if (!existing.decision_id) {
+    const { error: linkErr } = await service
+      .from("brain_notifications")
+      .update({ decision_id: decisionId })
+      .eq("id", existing.id)
+      .is("decision_id", null);
+    if (linkErr) return { ok: false, code: "bell_write_failed", reason: RAISE_REQUEST_REFUSAL_CODES.bell_write_failed, detail: linkErr.message };
+    return { ok: true, notificationId: existing.id, decisionId, bellCreated: false };
+  }
+  return { ok: true, notificationId: existing.id, decisionId: existing.decision_id, bellCreated: false };
+}
+
+function readRaiseIds(body: unknown): { productId: string; variantId: string } {
+  const b = body && typeof body === "object" ? body as Record<string, unknown> : {};
+  return {
+    productId: typeof b.product_id === "string" ? b.product_id.trim() : "",
+    variantId: typeof b.variant_id === "string" ? b.variant_id.trim() : "",
+  };
+}
+
+/** raise_preview: DB-only. Policy, gate, recompute, then one proposed decision + one qty_raise bell. */
+async function handleRaisePreview(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "raise_preview", ebay_call: false };
+  const { productId, variantId } = readRaiseIds(body);
+  if (!UUID_RE.test(productId)) return refuseRaise("invalid_product_id", RAISE_REQUEST_REFUSAL_CODES.invalid_product_id, base, {}, 400);
+  if (!UUID_RE.test(variantId)) return refuseRaise("invalid_variant_id", RAISE_REQUEST_REFUSAL_CODES.invalid_variant_id, base, {}, 400);
+  base.product_id = productId;
+  base.variant_id = variantId;
+  const isTest = body?.is_test === true;
+
+  // Policy guard first (raise is not policy-exempt). A block refuses this SKU and writes zero rows.
+  const policy = await policyGuard(service, { mode: "raise_preview", actType: RAISE_ACT_TYPE, productIds: [productId], isTest }, base);
+  if (policy.refusal) return policy.refusal;
+
+  // Seatbelt gate on family ebay_qty_raise (fail closed on unreadable settings).
+  const gate = await loadActGate(service, RAISE_ACT_TYPE);
+  if (!gate.ok) return refuseRaise(raiseGateCode(gate.code), gate.reason, base);
+
+  const loaded = await loadRaiseLine(service, productId, variantId);
+  if (!loaded.ok) return refuseRaise(loaded.code, loaded.reason, base, loaded.detail ? { detail: loaded.detail } : {});
+  const l = loaded.line;
+  const view = raiseLineView(l);
+  if (l.decision.outcome !== "raise") return refuseRaiseDecision(l.decision, base, { line: view, cap: gate.cap });
+  const beforeQty = l.decision.beforeQty;
+  const afterQty = l.decision.targetQty;
+
+  const etDate = easternDateKey(new Date());
+  const dedupeKey = `${etDate}${isTest ? "-smoke" : ""}:qty-raise-${variantId}-to-${afterQty}`;
+  const label = l.sku || l.productCode || variantId;
+  const title = `Raise eBay qty ${label}: ${beforeQty} -> ${afterQty}`;
+  const detail = `Admin sellable is ${afterQty}; eBay shows ${beforeQty}. One listing, one variant.`;
+  const propose = `Confirm to raise ${label} on eBay from ${beforeQty} to ${afterQty} (never above sellable). Undo restores ${beforeQty}.`;
+  const payload: Record<string, unknown> = {
+    kind: "qty_raise",
+    act_type: RAISE_ACT_TYPE,
+    product_id: productId,
+    variant_id: variantId,
+    product_code: l.productCode,
+    sku: l.sku,
+    route: l.route,
+    before_qty: beforeQty,
+    after_qty: afterQty,
+    can_confirm: true,
+    is_test: isTest,
+  };
+  const write = await writeRaiseBell(service, {
+    dedupe_key: dedupeKey,
+    theme: "qty_raise",
+    severity: "action",
+    sku: l.sku,
+    title,
+    detail,
+    propose,
+    payload,
+    created_for_date: etDate,
+  }, {
+    actor: "safe-act",
+    lever: leverForTheme("qty_raise"),
+    usage_class: "light",
+    status: "proposed",
+    sku: l.sku,
+    platform: "ebay",
+    proposal: propose,
+    rationale: detail,
+    metrics_before: { ebay_qty: beforeQty, sellable_qty: afterQty },
+    dedupe_key: dedupeKey,
+    issue_key: `qty-raise-${variantId}`,
+    is_test: isTest,
+  });
+  if (!write.ok) return refuseRaise(write.code, write.reason, base, { detail: write.detail, line: view });
+  return json({
+    ok: true,
+    ...base,
+    notification_id: write.notificationId,
+    decision_id: write.decisionId,
+    bell_created: write.bellCreated,
+    dedupe_key: dedupeKey,
+    sku: l.sku,
+    route: l.route,
+    before_qty: beforeQty,
+    after_qty: afterQty,
+    line: view,
+    cap: gate.cap,
+    policy: policySummary(policy.result),
+    is_test: isTest,
+  });
+}
+
+/** raise_confirm: every check re-runs (fail closed), then ONE one-variant sync call. */
+async function handleRaiseConfirm(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "raise_confirm" };
+  const notificationId = typeof body?.notification_id === "string" ? body.notification_id.trim() : "";
+  if (!UUID_RE.test(notificationId)) {
+    return refuseRaise("invalid_notification_id", RAISE_REQUEST_REFUSAL_CODES.invalid_notification_id, base, {}, 400);
+  }
+  base.notification_id = notificationId;
+
+  // 1) The bell: identifiers only. Its before/after are never trusted.
+  const { data: note, error: noteErr } = await service
+    .from("brain_notifications")
+    .select("id, dedupe_key, theme, dismissed_at, acted_at, decision_id, payload")
+    .eq("id", notificationId)
+    .maybeSingle();
+  if (noteErr || !note) {
+    return refuseRaise("notification_not_found", RAISE_REQUEST_REFUSAL_CODES.notification_not_found, base, noteErr ? { detail: noteErr.message } : {});
+  }
+  if (note.theme !== "qty_raise") return refuseRaise("not_qty_raise", RAISE_REQUEST_REFUSAL_CODES.not_qty_raise, base);
+  if (note.dismissed_at) return refuseRaise("notification_dismissed", RAISE_REQUEST_REFUSAL_CODES.notification_dismissed, base);
+  const { productId, variantId } = readRaiseIds(note.payload);
+  if (!UUID_RE.test(productId)) return refuseRaise("invalid_product_id", RAISE_REQUEST_REFUSAL_CODES.invalid_product_id, base);
+  if (!UUID_RE.test(variantId)) return refuseRaise("invalid_variant_id", RAISE_REQUEST_REFUSAL_CODES.invalid_variant_id, base);
+  base.product_id = productId;
+  base.variant_id = variantId;
+
+  // 2) Policy guard re-runs on confirm (raise is not policy-exempt).
+  const policy = await policyGuard(service, { mode: "raise_confirm", actType: RAISE_ACT_TYPE, productIds: [productId] }, base);
+  if (policy.refusal) return policy.refusal;
+
+  // 3) Seatbelts: acts_enabled, ebay_qty_raise flag, daily cap (fail closed). One listing per confirm.
+  const gate = await loadActGate(service, RAISE_ACT_TYPE);
+  if (!gate.ok) return refuseRaise(raiseGateCode(gate.code), gate.reason, base);
+  const cap = gate.cap;
+  if (cap.remaining < 1) return refuseRaise("daily_cap_reached", QTY_RAISE_REFUSAL_CODES.daily_cap_reached, base, { cap });
+
+  // 4) Recompute sellable and route (plan 04 rule), do-not-list, virtual bundle and backorder guard.
+  const loaded = await loadRaiseLine(service, productId, variantId);
+  if (!loaded.ok) return refuseRaise(loaded.code, loaded.reason, base, { cap, ...(loaded.detail ? { detail: loaded.detail } : {}) });
+  const l = loaded.line;
+  const view = raiseLineView(l);
+  if (l.decision.outcome !== "raise") return refuseRaiseDecision(l.decision, base, { line: view, cap });
+  const target = l.decision.targetQty;
+  if (!l.route || !l.offerId) return refuseRaise("not_eligible", RAISE_REQUEST_REFUSAL_CODES.not_eligible, base, { line: view, cap });
+
+  // 5) Live patch switch (never printed).
+  if (Deno.env.get("EBAY_ENABLE_LIVE_QUANTITY_PATCH") !== "true") {
+    return refuseRaise("live_patch_disabled", QTY_RAISE_REFUSAL_CODES.live_patch_disabled, base, { line: view, cap });
+  }
+
+  let accessToken: string;
+  try {
+    accessToken = await getAccessToken(createServiceClient());
+  } catch (e) {
+    return refuseRaise("ebay_not_connected", RAISE_REQUEST_REFUSAL_CODES.ebay_not_connected, base, { detail: errMsg(e), cap }, 503);
+  }
+
+  // 6) One read-only live read. Sellable at or below live -> already_matched, no write.
+  const beforeReadAt = new Date().toISOString();
+  const live = await readLiveOfferQty(accessToken, l.offerId);
+  if (!live.ok) return refuseRaise("live_qty_unreadable", QTY_RAISE_REFUSAL_CODES.live_qty_unreadable, base, { detail: live.reason, line: view, cap });
+  if (target <= live.qty) {
+    return refuseRaise("already_matched", QTY_RAISE_REFUSAL_CODES.already_matched, base, { live_qty: live.qty, sellable_qty: target, line: view, cap });
+  }
+
+  // 7) Decision: the bell's decision must move to approved BEFORE the write. Any failure -> no patch.
+  const decisionId = typeof note.decision_id === "string" && UUID_RE.test(note.decision_id) ? note.decision_id : "";
+  let decisionMetricsBefore: Record<string, unknown> = {};
+  try {
+    if (!decisionId) throw new Error("bell has no decision_id");
+    const { data: dRow, error: dErr } = await service
+      .from("brain_decisions")
+      .select("id, status, metrics_before")
+      .eq("id", decisionId)
+      .maybeSingle();
+    if (dErr) throw new Error(`decision_read_failed: ${dErr.message}`);
+    if (!dRow) throw new Error(`decision ${decisionId} not found`);
+    if (!isStatus(dRow.status) || !decisionCanApprove(dRow.status)) {
+      throw new Error(`decision ${decisionId} is ${String(dRow.status)}; cannot move to approved`);
+    }
+    if (dRow.metrics_before && typeof dRow.metrics_before === "object" && !Array.isArray(dRow.metrics_before)) {
+      decisionMetricsBefore = dRow.metrics_before as Record<string, unknown>;
+    }
+    if (dRow.status !== "approved") {
+      await transitionDecision(service, decisionId, "approved", `raise_confirm by ${userId}`);
+    }
+  } catch (e) {
+    console.error(LOG_PREFIX, "raise_decision_log_failed", notificationId, errMsg(e));
+    return refuseRaise("decision_log_failed", QTY_RAISE_REFUSAL_CODES.decision_log_failed, base, { detail: errMsg(e), line: view, cap });
+  }
+
+  // 8) ONE sync call for one variant (never productIds, which can push siblings).
+  const syncContext = {
+    triggerSource: "brain_safe_act_raise",
+    triggerReferenceType: "brain_notification",
+    triggerReferenceId: notificationId,
+    orchestrationId: `brain_decision:${decisionId}`,
+  };
+  const syncBody = l.route === "variation_child_update_qty"
+    ? { mode: "variation_child_update_qty", productId, variantId, quantity: target, preview: false, syncContext }
+    : { mode: "update_qty", variantIds: [variantId], limit: 1, preview: false, syncContext };
+  // deno-lint-ignore no-explicit-any
+  let data: any = null;
+  let httpStatus = 0;
+  let syncThrew: string | null = null;
+  try {
+    const resp = await fetch(`${ctx.supabaseUrl}/functions/v1/${SYNC_FN}`, {
+      method: "POST",
+      headers: { Authorization: ctx.authHeader, apikey: ctx.supabaseAnonKey, "Content-Type": "application/json" },
+      body: JSON.stringify(syncBody),
+    });
+    httpStatus = resp.status;
+    data = await resp.json().catch(() => null);
+  } catch (e) {
+    syncThrew = `sync_call_failed: ${errMsg(e)}`;
+  }
+  const runId = typeof data?.runId === "string" ? data.runId : null;
+  let status: "applied" | "no_op" | "failed" = "failed";
+  let reason = "";
+  let afterQty: number = target;
+  let writeAttempted = true;
+  if (syncThrew) {
+    reason = syncThrew;
+  } else if (l.route === "variation_child_update_qty") {
+    const s = String(data?.status || "");
+    const ref = String(data?.responseRef || "");
+    if (s === "success" && !ref.startsWith("live_already_matched")) {
+      status = "applied";
+      reason = "raised";
+    } else if (s === "success" || s === "skipped") {
+      status = "no_op";
+      reason = `no_op: ${data?.message || "eBay child qty already matched"}`;
+      afterQty = live.qty;
+    } else if (s === "dry_run") {
+      reason = "dry_run: live eBay qty patch is disabled";
+      writeAttempted = false;
+    } else {
+      reason = `${s || `http_${httpStatus}`}: ${data?.error || data?.errorCode || data?.message || "variation sync did not apply"}`;
+    }
+  } else if (data?.error === "live_patch_disabled") {
+    reason = "live_patch_disabled: live eBay qty patch is off";
+    writeAttempted = false;
+  } else if (!data || data.ok !== true) {
+    reason = `sync_failed_http_${httpStatus}: ${data?.error || data?.message || "no response"}`;
+  } else if (data.preview === true) {
+    reason = "dry_run: sync ran as preview";
+    writeAttempted = false;
+  } else {
+    // deno-lint-ignore no-explicit-any
+    const r = (Array.isArray(data.results) ? data.results : []).find((x: any) => String(x?.variantId) === variantId);
+    if (!r) {
+      reason = `no_sync_result: ${data.message || "variant was not an eligible update_qty candidate"}`;
+    } else if (r.status === "success" && !String(r.responseRef || "").startsWith("live_already_matched") && r.responseRef !== "preview") {
+      status = "applied";
+      reason = "raised";
+      const pushed = asInt(r.targetQty);
+      if (pushed !== null && pushed !== target) {
+        afterQty = pushed;
+        reason = `raised (sellable changed during act: pushed ${pushed}, checked ${target})`;
+      }
+    } else if (r.status === "success" || r.status === "skipped") {
+      status = "no_op";
+      reason = `no_op: ${r.responseRef || r.error || "already matched"}`;
+      afterQty = live.qty;
+    } else {
+      reason = `failed: ${r.error || r.errorCode || "eBay update failed"}`;
+    }
+  }
+
+  // 9) ONE read-only post-write read-back.
+  let verify: LineVerify | null = null;
+  if (writeAttempted) {
+    const want = status === "applied" ? afterQty : target;
+    const readAt = new Date().toISOString();
+    const back = await readLiveOfferQty(accessToken, l.offerId);
+    if (back.ok && back.qty === want) {
+      verify = { result: "recheck", targetQty: want, observedQty: back.qty, readAt, readError: null };
+      if (status !== "applied" && live.qty < want) {
+        status = "applied";
+        reason = `raised (${reason || "sync reported no success"}; post-write read confirmed ${want})`;
+        afterQty = want;
+      }
+    } else if (back.ok) {
+      verify = { result: "mismatch", targetQty: want, observedQty: back.qty, readAt, readError: null };
+    } else if (status === "applied") {
+      verify = { result: "patch_ok", targetQty: want, observedQty: null, readAt, readError: back.reason };
+    } else {
+      verify = { result: "inconclusive", targetQty: want, observedQty: null, readAt, readError: back.reason };
+    }
+    try {
+      await recordSnapshot(service, decisionId, "act_before", { ebay_qty: live.qty, sellable_qty: target, read_at: beforeReadAt }, "live_read", { sku: l.sku, platform: "ebay" });
+      await recordSnapshot(service, decisionId, "act_after", {
+        ebay_qty: verify.observedQty,
+        target_qty: verify.targetQty,
+        read_at: verify.readAt,
+        ...(verify.readError ? { read_error: verify.readError } : {}),
+      }, verify.result === "patch_ok" ? "patch_ok" : verify.result === "inconclusive" ? "read_failed" : "live_read", { sku: l.sku, platform: "ebay" });
+    } catch (e) {
+      console.error(LOG_PREFIX, "raise_snapshot_failed", variantId, errMsg(e));
+    }
+  }
+
+  // 10) One act row (ebay_qty_raise). The write already happened, so a log error is reported, not thrown.
+  const rowStatus = status === "applied" ? "applied" : "failed";
+  const rowError = status === "applied" ? null : reason;
+  const { data: actRow, error: logErr } = await service
+    .from("brain_act_log")
+    .insert({
+      notification_id: notificationId,
+      act_type: RAISE_ACT_TYPE,
+      product_id: productId,
+      variant_id: variantId,
+      sku: l.sku,
+      before_qty: live.qty,
+      after_qty: status === "applied" ? afterQty : live.qty,
+      sync_run_id: runId && UUID_RE.test(runId) ? runId : null,
+      status: rowStatus,
+      error: rowError,
+      created_by: userId,
+      decision_id: decisionId,
+    })
+    .select("id")
+    .maybeSingle();
+  if (logErr) console.error(LOG_PREFIX, "raise_act_log_insert_failed", variantId, logErr.message);
+  const sawRealWriteFailure = rowStatus === "failed" && isLoggedRealWriteFailure(!logErr, rowError);
+  const killSwitchTripped = await tripAfterWriteFailures(service, "safe_act_raise_confirm", sawRealWriteFailure);
+
+  const outcome: ActOutcome = {
+    variantId,
+    sku: l.sku,
+    status,
+    beforeQty: live.qty,
+    afterQty: status === "applied" ? afterQty : live.qty,
+    syncRunId: runId,
+    reason,
+    logged: !logErr,
+    verify,
+  };
+  const decision = await settleDecisionAfterConfirm(service, decisionId, [outcome], decisionMetricsBefore);
+
+  if (status === "applied" && !note.acted_at) {
+    const { error: actedErr } = await service
+      .from("brain_notifications")
+      .update({ acted_at: new Date().toISOString() })
+      .eq("id", notificationId)
+      .is("acted_at", null);
+    if (actedErr) console.warn(LOG_PREFIX, "raise_acted_at_update_failed", actedErr.message);
+  }
+  console.log(`${LOG_PREFIX} raise_confirm ${l.sku || variantId} ${live.qty}->${afterQty} ${status}`);
+  const out = {
+    ...base,
+    act_log_id: actRow?.id ?? null,
+    sku: l.sku,
+    route: l.route,
+    before_qty: live.qty,
+    after_qty: status === "applied" ? afterQty : live.qty,
+    status,
+    reason,
+    sync_run_id: runId,
+    logged: !logErr,
+    verify: verify
+      ? { result: verify.result, target_qty: verify.targetQty, observed_qty: verify.observedQty, read_error: verify.readError }
+      : null,
+    decision_id: decisionId,
+    decision_status: decision.status,
+    decision_note: decision.note,
+    decision_error: decision.error,
+    kill_switch_tripped: killSwitchTripped,
+    cap: { ...cap, used: cap.used + (status === "applied" ? 1 : 0), remaining: Math.max(0, cap.remaining - (status === "applied" ? 1 : 0)) },
+  };
+  if (status !== "applied") return json({ ok: false, error: "sync_failed", ...out });
+  return json({ ok: true, ...out });
+}
+
+/** Original raise decision: acted -> reverted after its one applied raise row is undone. Best-effort. */
+async function settleRaiseDecisionAfterUndo(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  decisionId: string,
+  actLogId: string,
+): Promise<{ status: string | null; error: string | null }> {
+  try {
+    const { data: dRow, error: dErr } = await service.from("brain_decisions").select("id, status").eq("id", decisionId).maybeSingle();
+    if (dErr) throw new Error(`decision_read_failed: ${dErr.message}`);
+    if (!dRow) throw new Error(`decision ${decisionId} not found`);
+    if (dRow.status !== "acted") return { status: String(dRow.status || ""), error: null };
+    await transitionDecision(service, decisionId, "reverted", `raise_undo: ${actLogId} undone`);
+    return { status: "reverted", error: null };
+  } catch (e) {
+    console.error(LOG_PREFIX, "raise_undo_decision_update_failed", decisionId, errMsg(e));
+    return { status: null, error: errMsg(e) };
+  }
+}
+
+/** raise_undo: restore before_qty for one applied ebay_qty_raise act via processEbayQuantityPatches. */
+async function handleRaiseUndo(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  userId: string,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "raise_undo" };
+  const actLogId = typeof body?.act_log_id === "string" ? body.act_log_id.trim() : "";
+  if (!UUID_RE.test(actLogId)) return refuseRaise("invalid_act_log_id", RAISE_REQUEST_REFUSAL_CODES.invalid_act_log_id, base, {}, 400);
+  base.act_log_id = actLogId;
+
+  const { data: rowData, error: rowErr } = await service
+    .from("brain_act_log")
+    .select("id, notification_id, act_type, product_id, variant_id, sku, before_qty, after_qty, status, undo_of, created_at, decision_id")
+    .eq("id", actLogId)
+    .maybeSingle();
+  if (rowErr || !rowData) {
+    return refuseRaise("act_not_found", RAISE_REQUEST_REFUSAL_CODES.act_not_found, base, rowErr ? { detail: rowErr.message } : {});
+  }
+  const act = rowData as ActLogRow;
+  if (act.act_type !== RAISE_ACT_TYPE || act.undo_of) return refuseRaise("not_undoable", RAISE_REQUEST_REFUSAL_CODES.not_undoable, base, { act_type: act.act_type });
+  if (act.status === "undone") return refuseRaise("already_undone", RAISE_REQUEST_REFUSAL_CODES.already_undone, base);
+  if (act.status !== "applied") return refuseRaise("not_undoable", RAISE_REQUEST_REFUSAL_CODES.not_undoable, base, { status: act.status });
+  const createdMs = Date.parse(String(act.created_at || ""));
+  if (!Number.isFinite(createdMs) || Date.now() - createdMs >= UNDO_WINDOW_MS) {
+    return refuseRaise("undo_window_expired", RAISE_REQUEST_REFUSAL_CODES.undo_window_expired, base);
+  }
+  const beforeQty = asInt(act.before_qty);
+  const afterQty = asInt(act.after_qty);
+  const productId = String(act.product_id || "");
+  const variantId = String(act.variant_id || "");
+  const loggedSku = String(act.sku || "").trim();
+  if (beforeQty === null || afterQty === null || beforeQty < 0 || beforeQty >= afterQty || !UUID_RE.test(productId) || !UUID_RE.test(variantId) || !loggedSku) {
+    return refuseRaise("not_undoable", "The act row has no usable before/after qty, product, variant or SKU.", base);
+  }
+
+  const { data: priorUndos, error: priorErr } = await service
+    .from("brain_act_log")
+    .select("id")
+    .eq("undo_of", actLogId)
+    .eq("status", "applied")
+    .limit(1);
+  if (priorErr) return refuseRaise("act_not_found", "Could not check for an earlier undo; refusing.", base, { detail: priorErr.message });
+  if (priorUndos && priorUndos.length) return refuseRaise("already_undone", RAISE_REQUEST_REFUSAL_CODES.already_undone, base);
+
+  // Seatbelts on family ebay_qty_raise (undo counts against the same family). No away gate.
+  const gate = await loadActGate(service, RAISE_UNDO_ACT_TYPE);
+  if (!gate.ok) return refuseRaise(raiseGateCode(gate.code), gate.reason, base);
+  const cap = gate.cap;
+
+  let target: UndoTarget;
+  try {
+    target = await resolveUndoTarget(service, productId, variantId, loggedSku);
+  } catch (e) {
+    return refuseRaise("live_qty_unreadable", QTY_RAISE_REFUSAL_CODES.live_qty_unreadable, base, { detail: errMsg(e), cap });
+  }
+  if (!target.ok) return refuseRaise("not_eligible", target.reason, base, { detail: target.error, cap });
+
+  if (Deno.env.get("EBAY_ENABLE_LIVE_QUANTITY_PATCH") !== "true") {
+    return refuseRaise("live_patch_disabled", QTY_RAISE_REFUSAL_CODES.live_patch_disabled, base, { cap });
+  }
+  let accessToken: string;
+  try {
+    accessToken = await getAccessToken(createServiceClient());
+  } catch (e) {
+    return refuseRaise("ebay_not_connected", RAISE_REQUEST_REFUSAL_CODES.ebay_not_connected, base, { detail: errMsg(e), cap }, 503);
+  }
+
+  // Live qty must still equal the raise's after_qty (a sale or a plan 48 sync changed it -> undo by hand).
+  const live = await readLiveOfferQty(accessToken, target.offerId);
+  if (!live.ok) return refuseRaise("live_qty_unreadable", QTY_RAISE_REFUSAL_CODES.live_qty_unreadable, base, { detail: live.reason, cap });
+  if (live.qty !== afterQty) {
+    return refuseRaise("live_qty_changed", `Live eBay qty is ${live.qty}, not the raise's after qty ${afterQty}; undo by hand.`, base, { live_qty: live.qty, cap });
+  }
+
+  // Undo decision BEFORE the patch (approved: Justin's tap). A failed decision write does not patch.
+  let undoDecisionId: string;
+  try {
+    undoDecisionId = (await insertDecision(service, {
+      actor: "safe-act",
+      lever: leverForTheme("qty_raise"),
+      usage_class: "light",
+      status: "approved",
+      sku: target.sku,
+      platform: "ebay",
+      proposal: `Undo raise ${actLogId}: ${afterQty} -> ${beforeQty}`,
+      rationale: `raise_undo by ${userId}; original decision ${act.decision_id ?? "none"}`,
+      metrics_before: { ebay_qty: live.qty, target_qty: beforeQty, undo_of: actLogId },
+      notification_id: act.notification_id ?? null,
+    })).id;
+  } catch (e) {
+    return refuseRaise("decision_log_failed", QTY_RAISE_REFUSAL_CODES.decision_log_failed, base, { detail: errMsg(e), cap });
+  }
+
+  const now = new Date().toISOString();
+  const run = await createInventorySyncRun(service, {
+    channel: "ebay",
+    mode: "push",
+    requestedBy: userId,
+    candidateCount: 1,
+    notes: `brain-safe-act raise_undo of ${actLogId}`,
+    triggerSource: "brain_safe_act_raise_undo",
+    triggerReferenceType: "brain_act_log",
+    triggerReferenceId: actLogId,
+  });
+  const runId = run?.id ? String(run.id) : null;
+  const item: EbayQuantityPatchItem = {
+    variantId,
+    productId,
+    ebaySku: target.sku,
+    offerId: target.offerId,
+    listingId: target.listingId,
+    targetQty: beforeQty,
+    previousQty: live.qty,
+  };
+  let patchStatus: "success" | "failed" | "skipped" = "failed";
+  let patchError = "";
+  try {
+    const { results, summary } = await processEbayQuantityPatches({ client: service, accessToken, items: [item], preview: false, now });
+    const r = results[0];
+    patchStatus = r?.status ?? "failed";
+    patchError = r?.error || (r ? "" : "no_patch_result");
+    if (runId) {
+      if (r) {
+        await logInventorySyncResult(service, {
+          runId,
+          variantId,
+          productId,
+          sellerSku: target.sku,
+          marketplaceId: "EBAY_US",
+          ebayOfferId: target.offerId,
+          ebayListingId: target.listingId,
+          previousQty: live.qty,
+          targetQty: beforeQty,
+          status: r.status,
+          action: "set_quantity",
+          errorCode: r.errorCode ?? null,
+          errorMessage: r.error ?? null,
+          responseRef: r.responseRef ?? null,
+        });
+      }
+      await finalizeInventorySyncRun(service, runId, summary, now);
+    }
+  } catch (e) {
+    patchStatus = "failed";
+    patchError = `patch_error: ${errMsg(e)}`;
+    if (runId) await finalizeInventorySyncRun(service, runId, { succeeded: 0, failed: 1, skipped: 0 }, now);
+  }
+  const restored = patchStatus === "success";
+  const { data: undoRow, error: undoLogErr } = await service
+    .from("brain_act_log")
+    .insert({
+      notification_id: act.notification_id,
+      act_type: RAISE_UNDO_ACT_TYPE,
+      product_id: productId,
+      variant_id: variantId,
+      sku: target.sku,
+      before_qty: live.qty,
+      after_qty: restored ? beforeQty : live.qty,
+      sync_run_id: runId && UUID_RE.test(runId) ? runId : null,
+      status: restored ? "applied" : "failed",
+      undo_of: actLogId,
+      error: restored ? null : (patchError || `patch_${patchStatus}`),
+      created_by: userId,
+      decision_id: undoDecisionId,
+    })
+    .select("id")
+    .maybeSingle();
+  if (undoLogErr) console.error(LOG_PREFIX, "raise_undo_log_insert_failed", actLogId, undoLogErr.message);
+  const undoLoggedFailure = !restored && isLoggedRealWriteFailure(!undoLogErr, patchError || `patch_${patchStatus}`);
+  const killSwitchTripped = await tripAfterWriteFailures(service, "safe_act_raise_undo", undoLoggedFailure);
+
+  let undoDecisionStatus: string | null = null;
+  try {
+    await transitionDecision(service, undoDecisionId, restored ? "acted" : "failed", restored ? `restored ${beforeQty}` : (patchError || patchStatus));
+    undoDecisionStatus = restored ? "acted" : "failed";
+  } catch (e) {
+    console.error(LOG_PREFIX, "raise_undo_decision_settle_failed", undoDecisionId, errMsg(e));
+  }
+
+  if (!restored) {
+    return refuseRaise("undo_failed", `${RAISE_REQUEST_REFUSAL_CODES.undo_failed} ${patchError || patchStatus}`, base, {
+      undo_log_id: undoRow?.id ?? null,
+      logged: !undoLogErr,
+      sync_run_id: runId,
+      decision_id: undoDecisionId,
+      decision_status: undoDecisionStatus,
+      kill_switch_tripped: killSwitchTripped,
+      cap,
+    });
+  }
+  const { data: marked, error: markErr } = await service
+    .from("brain_act_log")
+    .update({ status: "undone" })
+    .eq("id", actLogId)
+    .eq("status", "applied")
+    .select("id");
+  if (markErr) console.error(LOG_PREFIX, "raise_undo_mark_failed", actLogId, markErr.message);
+  const originalMarked = !markErr && Array.isArray(marked) && marked.length > 0;
+  const original = act.decision_id && originalMarked
+    ? await settleRaiseDecisionAfterUndo(service, act.decision_id, actLogId)
+    : { status: null, error: null };
+  console.log(`${LOG_PREFIX} raise_undo ${actLogId} ${target.sku} ${live.qty}->${beforeQty}`);
+  return json({
+    ok: true,
+    ...base,
+    undo_log_id: undoRow?.id ?? null,
+    sku: target.sku,
+    route: target.route,
+    from_qty: live.qty,
+    restored_qty: beforeQty,
+    sync_run_id: runId,
+    logged: !undoLogErr,
+    original_marked_undone: originalMarked,
+    decision_id: undoDecisionId,
+    decision_status: undoDecisionStatus,
+    original_decision_id: act.decision_id ?? null,
+    original_decision_status: original.status,
+    original_decision_error: original.error,
+    kill_switch_tripped: killSwitchTripped,
+    cap: { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) },
+  });
+}
+
+/** relist_preview: ended listing -> proposed decision + propose-only bell. Never calls a relist function. */
+async function handleRelistPreview(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+): Promise<Response> {
+  const base: Record<string, unknown> = { mode: "relist_preview", ebay_call: false, relist_call: false };
+  const { productId, variantId } = readRaiseIds(body);
+  if (!UUID_RE.test(productId)) return refuseRaise("invalid_product_id", RAISE_REQUEST_REFUSAL_CODES.invalid_product_id, base, {}, 400);
+  if (!UUID_RE.test(variantId)) return refuseRaise("invalid_variant_id", RAISE_REQUEST_REFUSAL_CODES.invalid_variant_id, base, {}, 400);
+  base.product_id = productId;
+  base.variant_id = variantId;
+  const isTest = body?.is_test === true;
+
+  const policy = await policyGuard(service, { mode: "relist_preview", actType: RAISE_ACT_TYPE, productIds: [productId], isTest }, base);
+  if (policy.refusal) return policy.refusal;
+
+  // Settings must be readable and acts_enabled true (fail closed). The ebay_relist flag is not needed: this is a proposal.
+  const state = await loadGovernorState(service, new Date());
+  if (!state.settingsReadable || !state.settings) {
+    return refuseRaise("settings_unavailable", QTY_RAISE_REFUSAL_CODES.settings_unavailable, base, state.error ? { detail: state.error } : {});
+  }
+  if (state.settings.acts_enabled !== true) return refuseRaise("kill_switch_off", QTY_RAISE_REFUSAL_CODES.kill_switch_off, base);
+
+  const loaded = await loadRaiseLine(service, productId, variantId);
+  if (!loaded.ok) return refuseRaise(loaded.code, loaded.reason, base, loaded.detail ? { detail: loaded.detail } : {});
+  const l = loaded.line;
+  const view = raiseLineView(l);
+  if (l.decision.outcome === "refuse") {
+    return refuseRaise(l.decision.code, QTY_RAISE_REFUSAL_CODES[l.decision.code], base, { detail: l.decision.detail, line: view });
+  }
+  if (l.decision.outcome !== "relist_proposal") return refuseRaise("not_ended", RAISE_REQUEST_REFUSAL_CODES.not_ended, base, { line: view });
+  const targetQty = l.decision.targetQty;
+
+  const etDate = easternDateKey(new Date());
+  const dedupeKey = `${etDate}${isTest ? "-smoke" : ""}:relist-proposal-${variantId}`;
+  const label = l.sku || l.productCode || variantId;
+  const title = `Relist proposal ${label}: listing is ${l.status}, sellable ${targetQty}`;
+  const detail = `eBay listing is ${l.status}; admin sellable is ${targetQty}. Proposal only: nothing is relisted from here.`;
+  const propose = `Relist ${label} by hand at qty ${targetQty} or leave it ended. ebay_relist stays off.`;
+  const write = await writeRaiseBell(service, {
+    dedupe_key: dedupeKey,
+    theme: "qty_raise",
+    severity: "info",
+    sku: l.sku,
+    title,
+    detail,
+    propose,
+    payload: {
+      kind: "relist_proposal",
+      code: "ended_relist_proposal",
+      product_id: productId,
+      variant_id: variantId,
+      product_code: l.productCode,
+      sku: l.sku,
+      listing_status: l.status,
+      target_qty: targetQty,
+      can_confirm: false,
+      relist_allowed: false,
+      is_test: isTest,
+    },
+    created_for_date: etDate,
+  }, {
+    actor: "safe-act",
+    lever: "relist",
+    usage_class: "light",
+    status: "proposed",
+    sku: l.sku,
+    platform: "ebay",
+    proposal: propose,
+    rationale: detail,
+    metrics_before: { listing_status: l.status, sellable_qty: targetQty },
+    dedupe_key: dedupeKey,
+    issue_key: `relist-proposal-${variantId}`,
+    is_test: isTest,
+  });
+  if (!write.ok) return refuseRaise(write.code, write.reason, base, { detail: write.detail, line: view });
+  return json({
+    ok: true,
+    ...base,
+    code: "ended_relist_proposal",
+    notification_id: write.notificationId,
+    decision_id: write.decisionId,
+    bell_created: write.bellCreated,
+    dedupe_key: dedupeKey,
+    sku: l.sku,
+    listing_status: l.status,
+    target_qty: targetQty,
+    line: view,
+    policy: policySummary(policy.result),
+    is_test: isTest,
   });
 }
 
@@ -4607,8 +5641,16 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "image_confirm"
     : body?.mode === "image_undo"
     ? "image_undo"
+    : body?.mode === "raise_preview"
+    ? "raise_preview"
+    : body?.mode === "raise_confirm"
+    ? "raise_confirm"
+    : body?.mode === "raise_undo"
+    ? "raise_undo"
+    : body?.mode === "relist_preview"
+    ? "relist_preview"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo").', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview").', {}, 400);
   if (mode === "settings_update") {
     // Not gated by the kill switch: this is how acts_enabled gets turned back on.
     return await handleSettingsUpdate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
@@ -4663,6 +5705,10 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
         supabaseAnonKey,
         authHeader,
       });
+    }
+    // brain/30 phase 6: an ebay_qty_raise act goes to raise_undo (no away gate; own family ebay_qty_raise).
+    if (!undoTypeErr && undoTypeRow?.act_type === RAISE_ACT_TYPE) {
+      return await handleRaiseUndo(undoService, body, admin.userId);
     }
     if (!undoTypeErr && undoTypeRow?.act_type === LISTING_ACT_TYPE) {
       return await handleListingUndo(undoService, body, admin.userId, {
@@ -4748,6 +5794,24 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
       supabaseAnonKey,
       authHeader,
     });
+  }
+  // brain/30 phase 6: raise modes. No away gate (light qty acts, one tap each). raise_preview and
+  // relist_preview get no eBay context, so they cannot reach the qty sync or a relist function.
+  if (mode === "raise_preview") {
+    return await handleRaisePreview(createClient(supabaseUrl, supabaseServiceKey), body);
+  }
+  if (mode === "raise_confirm") {
+    return await handleRaiseConfirm(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+    });
+  }
+  if (mode === "raise_undo") {
+    return await handleRaiseUndo(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
+  }
+  if (mode === "relist_preview") {
+    return await handleRelistPreview(createClient(supabaseUrl, supabaseServiceKey), body);
   }
   if (mode === "price_preview" || mode === "price_confirm" || mode === "price_auto" || mode === "price_undo") {
     // Plan 38 phase 11: away mode refuses price and ads acts before any other price check (fail closed).

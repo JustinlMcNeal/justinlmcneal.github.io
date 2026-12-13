@@ -119,6 +119,35 @@ Repo check against live `brain-safe-act`, sync candidates view, plan 29 image pa
 | `live_qty_changed` / `live_qty_unreadable` | Undo / confirm live read. |
 | `decision_log_failed` | Failed decision write → no patch. |
 
+Gate codes come from `checkActGate` (`GATE_CODES` in `brainGovernorCore.ts`); every one is in the table above.
+
+### Raise request refusals (phase 6, `RAISE_REQUEST_REFUSAL_CODES` in `brain-safe-act`)
+
+Request and plumbing refusals of the raise modes. Every raise-mode refusal goes through `refuseRaise` with a code from the table above or this one; the phase 6 self-test locks both tables to the code.
+
+| Code | When |
+|---|---|
+| `invalid_product_id` | `product_id` is not a uuid (preview modes, or the bell payload on confirm). |
+| `invalid_variant_id` | `variant_id` is not a uuid. |
+| `invalid_notification_id` | `raise_confirm` without a bell uuid. |
+| `invalid_act_log_id` | `raise_undo` without an act log uuid. |
+| `product_not_found` | Product row missing. |
+| `variant_not_found` | No `v_inventory_channel_sync_candidates` row for that product + variant. |
+| `notification_not_found` | Bell missing or unreadable. |
+| `not_qty_raise` | Bell theme is not `qty_raise`. |
+| `notification_dismissed` | Bell was dismissed. |
+| `listing_not_active` | Listing status is neither `active` nor in the ended set. |
+| `not_ended` | `relist_preview` on a listing that is not ended. |
+| `not_eligible` | Not a one-variant push (variation state, multi-variant without group, missing offer id) or undo target unresolved. |
+| `bell_write_failed` | Bell upsert / read-back / link failed after the decision write. |
+| `ebay_not_connected` | No eBay token; nothing written. |
+| `sync_failed` | `raise_confirm` called the sync but the raise did not apply (row logged `failed`). |
+| `act_not_found` | Act row missing or unreadable (or the earlier-undo lookup failed). |
+| `not_undoable` | Not an applied `ebay_qty_raise` row, an undo row, or no usable before/after. |
+| `already_undone` | Row already undone, or an applied undo exists. |
+| `undo_window_expired` | Raise is 7 days old or more. |
+| `undo_failed` | `processEbayQuantityPatches` did not restore `before_qty` (row logged `failed`). |
+
 ## Constraints
 
 - `receive_parcel_import_inventory` sets `inventory_received_at`. Parcel `status` values are draft, needs_review, ready_to_approve, approved, voided, error. There is no `received` status and no tracking column (migration `20260818_create_parcel_imports.sql`).
@@ -203,6 +232,10 @@ Up to 3 chats. Not beside plan 13 if that plan is still editing `brain-ebay-puls
 | Knobs | Act cap → `daily_caps.ebay_qty_raise`; scan bells → `QTY_RAISE_SCAN_DAILY_BELL_CAP=5`; gap → `PARCEL_RECEIVE_GAP_DAYS=2` |
 
 Phase 1 still records the live `[functions.*]` count and any drift from the table above.
+
+**Phase 1 confirmed 2026-12-13 (live repo + DB read):** deps 04/09/13/17/27 all Done; `brain_settings` singleton present (1 row, `acts_enabled` true, no `ebay_qty_raise` / `ebay_relist` keys yet); `brainLog.ts`, `siteBackorderGuard.ts` (actions `relist`/`qty_set`/`end`, states flagged/clear/unreadable), `brainPolicy.ts` exist; lower confirm still returns `raise_not_allowed` on `afterQty > cacheQty` and `afterQty > childQty` (brain-safe-act ~L779/L812); sync call routes `update_qty` (`variantIds`, `limit: 1`) / `variation_child_update_qty` (explicit `quantity`); undo via `processEbayQuantityPatches`; `ENDED_STATUSES` private at `inventoryEbaySyncUtils.ts` L24 = ended/out_of_stock/withdrawn/inactive; `loadEbayDoNotListProductIds` returns empty Set on error (fail-open); `POLICY_EXEMPT_ACT_TYPES` = ebay_qty_lower, ebay_qty_undo only; `ACT_FAMILY_OF` has only `ebay_qty_undo → ebay_qty_lower`; `parcel_imports` has `status`, `approved_at`, `inventory_received_at`, no tracking column; `products.site_only_backorder` + `ebay_do_not_list` present; `v_ebay_listing_workspace.sold_qty_30d` present; `v_inventory_channel_sync_candidates` has no `rule_type` and no `code` column (keys `product_id`/`variant_id`, qty `available_qty_nonneg`); no `supabase/migrations/20270217*` (latest 20270216b); `[functions.*]` in config.toml = **18**.
+
+**Drift:** `daily_caps.ebay_qty_lower` is **10000** live, not 10. Phase 3 still copies the live lower cap as locked; Justin can tighten `daily_caps.ebay_qty_raise` later via `settings_update`.
 
 ## Inspiration
 

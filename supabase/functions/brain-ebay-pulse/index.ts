@@ -105,6 +105,31 @@ import {
   type ScanProductRow,
   type ScanWorkspaceRow,
 } from "../_shared/brainImageGapScan.ts";
+import {
+  buildParcelGapScanRows,
+  buildQtyRaiseScanRows,
+  filterNewQtyRaise,
+  isRelationMissingError,
+  qtyRaiseDoNotListCleared,
+  qtyRaiseScanDedupeKey,
+  QTY_RAISE_SCAN_MODE,
+  QTY_RAISE_THEME,
+  QTY_RAISE_VIEW,
+  QTY_RAISE_VIEW_COLS,
+  rankQtyRaiseCandidates,
+  remainingQtyRaiseSlots,
+  type QtyRaiseViewRow,
+} from "../_shared/brainQtyRaiseScan.ts";
+import { QTY_RAISE_SCAN_DAILY_BELL_CAP } from "../_shared/brainQtyRaise.ts";
+import {
+  PARCEL_APPROVED_STATUS,
+  PARCEL_IMPORT_GAP_COLS,
+  PARCEL_NOT_RECEIVED_THEME,
+  PARCEL_RECEIVE_GAP_VIEW,
+  selectParcelReceiveGaps,
+  type ParcelImportGapRow,
+  type ParcelReceiveGapViewRow,
+} from "../_shared/brainParcelReceiveGap.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
@@ -117,7 +142,8 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "profit_drift" = light class (brain/25-profit-sot-audit phase 8): same auth as store, runs before sensors, no new cron. */
 /** "policy_ingest" = light class (brain/27-policy-guard phase 10): same auth as store, runs before sensors, never on a cron. */
 /** "image_gap_scan" = light class (brain/29-image-pipeline phase 7): same auth as store, runs before sensors, propose-only image_draft bells (max 3/day). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | SiteActMode | TrialMode;
+/** "qty_raise_scan" = light class (brain/30-restock-raise-acts phase 9): same auth as store, runs before sensors, propose-only qty_raise (max QTY_RAISE_SCAN_DAILY_BELL_CAP/day) + parcel_not_received bells. */
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | SiteActMode | TrialMode;
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -852,6 +878,200 @@ async function runImageGapScan(service: SupabaseClient, opts: { dryRun: boolean 
   };
 }
 
+// ---------------------------------------------------------------
+// brain/30-restock-raise-acts phase 9 — mode "qty_raise_scan" (LIGHT). Same auth as store.
+// Clone of the image_gap_scan shape. Two propose-only parts, no Confirm write here:
+//   qty_raise: reads v_brain_qty_raise_candidates, ranks by sold_30d (pure brainQtyRaiseScan.ts).
+//     Per candidate: checkBrainPolicy FIRST (block = skip), then its own products.ebay_do_not_list
+//     lookup (refuse unless === false; error refuses), then a proposed decision (lever qty) via
+//     brainLog insertDecision, then one qty_raise bell carrying decision_id. Decision failure => no
+//     bell. At most QTY_RAISE_SCAN_DAILY_BELL_CAP qty_raise bells per ET day (counts today's bells).
+//   parcel_not_received: plan 31 view when it exists, else approved parcel_imports with
+//     inventory_received_at null past PARCEL_RECEIVE_GAP_DAYS (pure brainParcelReceiveGap.ts).
+//     Decision (lever restock_parcel) then bell; no Confirm, never receives stock, no carrier call.
+// Bells dedupe per day on dedupe_key. Nothing found => zero rows. Never calls eBay, never pushes.
+// ---------------------------------------------------------------
+
+type QtyRaiseScanSkip = { key: string; reason: string; detail?: string };
+type QtyRaiseScanPart = {
+  ok: boolean;
+  error?: string;
+  detail?: string;
+  candidates: number;
+  already_today: number;
+  proposed: Array<{ key: string; dedupe_key: string; decision_id: string | null; bell_written: boolean }>;
+  written: number;
+  skipped: QtyRaiseScanSkip[];
+};
+
+function emptyScanPart(): QtyRaiseScanPart {
+  return { ok: true, candidates: 0, already_today: 0, proposed: [], written: 0, skipped: [] };
+}
+
+async function runQtyRaiseScan(service: SupabaseClient, opts: { dryRun: boolean }): Promise<{ http: number; body: Record<string, unknown> }> {
+  const etDate = easternDateKey();
+  const base = { mode: QTY_RAISE_SCAN_MODE, dry_run: opts.dryRun, et_date: etDate, cap: QTY_RAISE_SCAN_DAILY_BELL_CAP };
+
+  // ---------- part 1: qty_raise ----------
+  const raise = emptyScanPart();
+  qtyRaise: {
+    const viewRead = await service.from(QTY_RAISE_VIEW).select(QTY_RAISE_VIEW_COLS);
+    if (viewRead.error) {
+      raise.ok = false;
+      raise.error = "qty_raise_view_read_failed";
+      raise.detail = viewRead.error.message;
+      break qtyRaise;
+    }
+    const ranked = rankQtyRaiseCandidates((viewRead.data || []) as QtyRaiseViewRow[]);
+    raise.candidates = ranked.length;
+    if (!ranked.length) break qtyRaise;
+
+    // Today's qty_raise bells: count toward the cap and make re-runs idempotent. Read error => zero writes.
+    const todayRead = await service.from("brain_notifications").select("dedupe_key")
+      .eq("theme", QTY_RAISE_THEME).eq("created_for_date", etDate);
+    if (todayRead.error) {
+      raise.ok = false;
+      raise.error = "qty_raise_today_read_failed";
+      raise.detail = todayRead.error.message;
+      break qtyRaise;
+    }
+    const todayKeys = ((todayRead.data || []) as { dedupe_key: string }[]).map((r) => r.dedupe_key);
+    raise.already_today = todayKeys.length;
+    let slots = remainingQtyRaiseSlots(todayKeys.length);
+    const fresh = filterNewQtyRaise(ranked, todayKeys, etDate);
+
+    for (const c of fresh) {
+      if (slots <= 0) break;
+      // 1) Policy guard FIRST (channel ebay). Block => skip.
+      let policy: BrainPolicyResult;
+      try {
+        policy = await checkBrainPolicy({ sb: service, channel: "ebay", productId: c.product_id, text: null });
+      } catch (e) {
+        raise.skipped.push({ key: c.sku, reason: "policy_check_failed", detail: errMsg(e) });
+        continue;
+      }
+      if (!policy.allowed) {
+        raise.skipped.push({ key: c.sku, reason: "policy_blocked", detail: policy.refusal ?? "" });
+        continue;
+      }
+      // 2) Do-not-list: own lookup; refuse unless products.ebay_do_not_list === false (null / error refuses).
+      const dnl = await service.from("products").select("id, ebay_do_not_list").eq("id", c.product_id).maybeSingle();
+      if (!qtyRaiseDoNotListCleared(dnl)) {
+        raise.skipped.push({ key: c.sku, reason: dnl.error ? "do_not_list_lookup_failed" : "do_not_list_not_cleared" });
+        continue;
+      }
+      const rows = buildQtyRaiseScanRows(c, etDate);
+      if (opts.dryRun) {
+        raise.proposed.push({ key: c.sku, dedupe_key: qtyRaiseScanDedupeKey(c.variant_id, etDate), decision_id: null, bell_written: false });
+        slots--;
+        continue;
+      }
+      // 3) Decision (status proposed, lever qty) through brainLog. Failure => no bell.
+      let decisionId: string;
+      try {
+        const res = await insertDecision(service, rows.decision);
+        decisionId = res.id;
+      } catch (e) {
+        raise.skipped.push({ key: c.sku, reason: "decision_failed", detail: errMsg(e) });
+        continue;
+      }
+      // 4) One qty_raise bell, idempotent on dedupe_key (qty_raise:<variant_id>:<YYYY-MM-DD>).
+      const { data: bellData, error: bellErr } = await service
+        .from("brain_notifications")
+        .upsert({ ...rows.bell, decision_id: decisionId }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+        .select("dedupe_key");
+      if (bellErr) {
+        raise.skipped.push({ key: c.sku, reason: "bell_failed", detail: bellErr.message });
+        continue;
+      }
+      const n = (bellData || []).length;
+      raise.written += n;
+      slots--;
+      raise.proposed.push({ key: c.sku, dedupe_key: rows.bell.dedupe_key, decision_id: decisionId, bell_written: n > 0 });
+    }
+  }
+
+  // ---------- part 2: parcel_not_received ----------
+  const parcel = emptyScanPart();
+  parcelGap: {
+    // Plan 31 view wins when it exists. Missing relation => approved-rule fallback; any other error => unknown => no rows.
+    const viewRead = await service.from(PARCEL_RECEIVE_GAP_VIEW).select("*");
+    let viewExists: boolean | null = null;
+    if (!viewRead.error) viewExists = true;
+    else if (isRelationMissingError(viewRead.error)) viewExists = false;
+    let importsRead: { data: unknown; error: { message: string } | null } | null = null;
+    if (viewExists === false) {
+      importsRead = await service.from("parcel_imports").select(PARCEL_IMPORT_GAP_COLS)
+        .eq("status", PARCEL_APPROVED_STATUS).is("inventory_received_at", null);
+    }
+    const sel = selectParcelReceiveGaps({
+      viewExists,
+      view: viewExists === true ? { rows: (viewRead.data || []) as ParcelReceiveGapViewRow[], error: null } : null,
+      imports: importsRead ? { rows: (importsRead.data || []) as ParcelImportGapRow[], error: importsRead.error } : null,
+      now: new Date(),
+    });
+    if (sel.error) {
+      parcel.ok = false;
+      parcel.error = "parcel_gap_" + sel.error;
+      parcel.detail = viewExists === null ? viewRead.error?.message : importsRead?.error?.message;
+      break parcelGap;
+    }
+    parcel.candidates = sel.gaps.length;
+    if (!sel.gaps.length) break parcelGap;
+
+    const todayRead = await service.from("brain_notifications").select("dedupe_key")
+      .eq("theme", PARCEL_NOT_RECEIVED_THEME).eq("created_for_date", etDate);
+    if (todayRead.error) {
+      parcel.ok = false;
+      parcel.error = "parcel_gap_today_read_failed";
+      parcel.detail = todayRead.error.message;
+      break parcelGap;
+    }
+    const have = new Set(((todayRead.data || []) as { dedupe_key: string }[]).map((r) => r.dedupe_key));
+    parcel.already_today = have.size;
+
+    for (const g of sel.gaps) {
+      const rows = buildParcelGapScanRows(g, etDate);
+      if (have.has(rows.bell.dedupe_key)) continue;
+      if (opts.dryRun) {
+        parcel.proposed.push({ key: g.parcel_id, dedupe_key: rows.bell.dedupe_key, decision_id: null, bell_written: false });
+        continue;
+      }
+      let decisionId: string;
+      try {
+        const res = await insertDecision(service, rows.decision);
+        decisionId = res.id;
+      } catch (e) {
+        parcel.skipped.push({ key: g.parcel_id, reason: "decision_failed", detail: errMsg(e) });
+        continue;
+      }
+      const { data: bellData, error: bellErr } = await service
+        .from("brain_notifications")
+        .upsert({ ...rows.bell, decision_id: decisionId }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+        .select("dedupe_key");
+      if (bellErr) {
+        parcel.skipped.push({ key: g.parcel_id, reason: "bell_failed", detail: bellErr.message });
+        continue;
+      }
+      const n = (bellData || []).length;
+      parcel.written += n;
+      parcel.proposed.push({ key: g.parcel_id, dedupe_key: rows.bell.dedupe_key, decision_id: decisionId, bell_written: n > 0 });
+    }
+  }
+
+  const ok = raise.ok && parcel.ok;
+  return {
+    http: ok ? 200 : 500,
+    body: {
+      ok,
+      ...base,
+      qty_raise: { ...raise, would_write: opts.dryRun ? raise.proposed.length : undefined },
+      parcel_not_received: { ...parcel, would_write: opts.dryRun ? parcel.proposed.length : undefined },
+      written: raise.written + parcel.written,
+    },
+  };
+}
+
 // BEGIN brain/19-new-item-sourcing phase 6 — trial modes (LIGHT)
 // trial_preview / trial_save / trial_reject. Branch BEFORE runAllSensors. No outbound HTTP:
 // only this project's DB (service client). Cron is refused; admin JWT or the exact service key only.
@@ -1186,6 +1406,8 @@ Deno.serve(async (req) => {
       ? "policy_ingest"
       : body?.mode === "image_gap_scan"
       ? "image_gap_scan"
+      : body?.mode === "qty_raise_scan"
+      ? "qty_raise_scan"
       : isTrialMode(body?.mode)
       ? body.mode
       : isSiteActMode(body?.mode)
@@ -1535,6 +1757,13 @@ Deno.serve(async (req) => {
   // Dispatches BEFORE runAllSensors. dry_run => zero writes; nothing found => zero rows.
   if (mode === "image_gap_scan") {
     const res = await runImageGapScan(service, { dryRun });
+    return json(res.body, res.http);
+  }
+
+  // brain/30-restock-raise-acts phase 9 — qty_raise_scan (light). Same auth as store (cron secret or admin).
+  // Dispatches BEFORE runAllSensors. dry_run => zero writes; nothing found => zero rows. Never calls eBay.
+  if (mode === "qty_raise_scan") {
+    const res = await runQtyRaiseScan(service, { dryRun });
     return json(res.body, res.http);
   }
 
