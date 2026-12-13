@@ -1,0 +1,31 @@
+{
+  "at": "2026-12-13T16:41:43.548Z",
+  "request": {
+    "is_test": true,
+    "job_id": "dd2dd9df-63a8-478c-840e-5f2ba9673102",
+    "mode": "image_confirm"
+  },
+  "status": 200,
+  "response": {
+    "ok": true,
+    "mode": "image_confirm",
+    "job_id": "dd2dd9df-63a8-478c-840e-5f2ba9673102",
+    "decision_id": "df4947d9-e62c-437c-ace0-ca62480870c9",
+    "sku": "KK-0069",
+    "lever": "image",
+    "before_count": 3,
+    "after_count": 3,
+    "act_log_id": "ae8dd363-a065-443b-a7af-234c430280d8",
+    "decision_status": "acted",
+    "experiment_id": "7f0b3091-516a-43a1-ab0c-a0b0843e0264",
+    "window_days": 10,
+    "cap": {
+      "used": 1,
+      "limit": 2,
+      "remaining": 1,
+      "family": "ebay_image_set",
+      "global_cap": null,
+      "global_used": null
+    }
+  }
+}

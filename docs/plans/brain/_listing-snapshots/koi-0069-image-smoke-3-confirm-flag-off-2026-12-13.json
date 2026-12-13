@@ -1,0 +1,17 @@
+{
+  "at": "2026-12-13T16:40:44.497Z",
+  "request": {
+    "is_test": true,
+    "job_id": "dd2dd9df-63a8-478c-840e-5f2ba9673102",
+    "mode": "image_confirm"
+  },
+  "status": 200,
+  "response": {
+    "ok": false,
+    "error": "image_set_disabled",
+    "reason": "act_type_enabled.ebay_image_set is not true (missing flag fails closed).",
+    "mode": "image_confirm",
+    "job_id": "dd2dd9df-63a8-478c-840e-5f2ba9673102",
+    "cap": null
+  }
+}

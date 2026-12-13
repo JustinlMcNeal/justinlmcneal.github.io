@@ -1,0 +1,31 @@
+{
+  "at": "2026-12-13T16:40:35.712Z",
+  "request": {
+    "is_test": true,
+    "job_id": "dd2dd9df-63a8-478c-840e-5f2ba9673102",
+    "mode": "image_preview"
+  },
+  "status": 200,
+  "response": {
+    "ok": true,
+    "mode": "image_preview",
+    "job_id": "dd2dd9df-63a8-478c-840e-5f2ba9673102",
+    "sku": "KK-0069",
+    "product_id": "1feb4051-1991-483d-96cd-29f48ae0cce1",
+    "before_urls": [
+      "https://yxdzvzscufkvewecvagq.supabase.co/storage/v1/object/public/products/gallery/1794358167779-kk-0069-1.jpg",
+      "https://yxdzvzscufkvewecvagq.supabase.co/storage/v1/object/public/products/gallery/1794358168569-kk-0069-2.jpg",
+      "https://yxdzvzscufkvewecvagq.supabase.co/storage/v1/object/public/products/gallery/1794358169079-kk-0069-3.jpg"
+    ],
+    "after_urls": [
+      "https://yxdzvzscufkvewecvagq.supabase.co/storage/v1/object/public/products/gallery/1796939919691-kk-0069-main-1600.jpg",
+      "https://yxdzvzscufkvewecvagq.supabase.co/storage/v1/object/public/products/gallery/1794358169079-kk-0069-3.jpg",
+      "https://yxdzvzscufkvewecvagq.supabase.co/storage/v1/object/public/products/gallery/1794358168569-kk-0069-2.jpg"
+    ],
+    "before_count": 3,
+    "after_count": 3,
+    "rule_refusals": [],
+    "ebay_call": false,
+    "is_test": true
+  }
+}

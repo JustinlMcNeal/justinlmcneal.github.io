@@ -1,0 +1,124 @@
+{
+  "takenAt": "2026-12-13T16:39:59.571Z",
+  "KK-0069": {
+    "item": {
+      "success": true,
+      "item": {
+        "sku": "KK-0069",
+        "locale": "en_US",
+        "product": {
+          "title": "Red Koi Fish Good Luck Coin Gold Lucky Token Feng Shui Lottery Scratcher Gift",
+          "aspects": {
+            "Brand": [
+              "Unbranded"
+            ],
+            "Circulated/Uncirculated": [
+              "Uncirculated"
+            ],
+            "Type": [
+              "Accessory"
+            ],
+            "Department": [
+              "Unisex Adults"
+            ],
+            "Theme": [
+              "Good Luck",
+              "Koi Fish"
+            ],
+            "MPN": [
+              "KK-0069"
+            ],
+            "Country/Region of Manufacture": [
+              "China"
+            ],
+            "Country of Origin": [
+              "China"
+            ]
+          },
+          "description": "<div style=\"max-width:680px;margin:12px auto;font-family:Arial, Helvetica, sans-serif;color:#222;background:#f8f9fa;padding:18px;border-radius:12px;\"><div style=\"background: linear-gradient(135deg,#ff9ec9,#8ec5ff); color:#fff; padding:18px; border-radius:10px; text-align:center\"><div style=\"font-size:22px;font-weight:700\">Karry Kraze</div><div style=\"font-size:14px;opacity:0.95;margin-top:6px\">Streetwear Meets Cute — Accessories That Stand Out</div></div><div style=\"background:#ffffff; border-radius:10px; padding:16px; margin-top:14px; border:1px solid #eef2f7\"><div style=\"font-size:22px;font-weight:700;margin-bottom:6px\">Koi Fish Good Luck Coin</div><div style=\"font-size:14px;color:#555;margin-bottom:12px\">Two red koi swim across a gold-tone coin stamped GOOD LUCK — a classic symbol of luck, perseverance and prosperity.</div><ul style=\"padding-left:18px;margin:0;color:#333\"><li style=\"margin:8px 0\">🐟 Two red koi fish in raised relief with color print and GOOD LUCK lettering</li><li style=\"margin:8px 0\">🐘 Reverse: lucky elephant, horseshoe and 777 with a good fortune blessing</li><li style=\"margin:8px 0\">🍀 Koi symbolize luck, perseverance and prosperity</li><li style=\"margin:8px 0\">👛 Gold-tone, pocket-sized token for wallets, desks or altars</li><li style=\"margin:8px 0\">🎁 Thoughtful gift for new beginnings, exams, birthdays or the holidays</li></ul><hr style=\"border:0;height:1px;background:#f0f4ff;margin:14px 0;border-radius:2px\"><div style=\"font-size:16px;font-weight:700;margin-bottom:8px\">Style It Your Way</div><div style=\"font-size:14px;color:#444;line-height:1.5\">Carry it in your wallet for luck<br>Set it on your desk or altar<br>Gift it with a card for a new chapter<br>Add it to a coin or token collection</div><div style=\"margin-top:14px;padding:12px;background:#f8faff;border:1px solid #eef3ff;border-radius:8px\"><div style=\"font-weight:700\">Why You'll Love It</div><div style=\"font-size:14px;color:#444\">Bright color, bold relief and real meaning behind the design — it looks great and makes a memorable gift.</div></div><div style=\"margin-top:14px;font-size:14px;color:#444\"><b>Care:</b> Wipe with a soft dry cloth. Avoid water and harsh cleaners to protect the color print.</div></div><hr style=\"border:0;height:1px;background:#eef2f7;margin:16px 0\"><div style=\"background:#f0f4ff;padding:12px;border-radius:10px;border:1px solid #e6eefc\"><div style=\"font-size:15px;font-weight:700;margin-bottom:8px\">Shop With Confidence</div><div style=\"font-size:14px;color:#444\">New item, shipped from the USA. Carefully packaged by our team to arrive in perfect condition. Message us anytime — we're happy to answer questions.</div></div></div>",
+          "imageUrls": [
+            "https://yxdzvzscufkvewecvagq.supabase.co/storage/v1/object/public/products/gallery/1796939919691-kk-0069-main-1600.jpg",
+            "https://yxdzvzscufkvewecvagq.supabase.co/storage/v1/object/public/products/gallery/1794358168569-kk-0069-2.jpg",
+            "https://yxdzvzscufkvewecvagq.supabase.co/storage/v1/object/public/products/gallery/1794358169079-kk-0069-3.jpg"
+          ]
+        },
+        "condition": "NEW",
+        "packageWeightAndSize": {
+          "dimensions": {
+            "width": 4,
+            "length": 6,
+            "height": 1,
+            "unit": "INCH"
+          },
+          "weight": {
+            "value": 2,
+            "unit": "OUNCE"
+          },
+          "shippingIrregular": false
+        },
+        "availability": {
+          "shipToLocationAvailability": {
+            "quantity": 10,
+            "allocationByFormat": {
+              "auction": 0,
+              "fixedPrice": 10
+            }
+          }
+        }
+      }
+    },
+    "offers": {
+      "success": true,
+      "total": 1,
+      "size": 1,
+      "href": "/sell/inventory/v1/offer?offset=0&limit=20",
+      "limit": 20,
+      "offers": [
+        {
+          "offerId": "353223067011",
+          "sku": "KK-0069",
+          "marketplaceId": "EBAY_US",
+          "format": "FIXED_PRICE",
+          "availableQuantity": 10,
+          "pricingSummary": {
+            "price": {
+              "value": "12.99",
+              "currency": "USD"
+            }
+          },
+          "listingPolicies": {
+            "eBayPlusIfEligible": false,
+            "bestOfferTerms": {
+              "bestOfferEnabled": true,
+              "autoAcceptPrice": {
+                "value": "10.99",
+                "currency": "USD"
+              },
+              "autoDeclinePrice": {
+                "value": "9.99",
+                "currency": "USD"
+              }
+            }
+          },
+          "storeCategoryNames": [
+            "Accessories"
+          ],
+          "categoryId": "175662",
+          "merchantLocationKey": "default",
+          "tax": {
+            "applyTax": false
+          },
+          "listing": {
+            "listingId": "377636107901",
+            "listingStatus": "OUT_OF_STOCK",
+            "soldQuantity": 0
+          },
+          "status": "PUBLISHED",
+          "listingDuration": "GTC",
+          "includeCatalogProductDetails": true,
+          "hideBuyerDetails": false
+        }
+      ]
+    }
+  }
+}

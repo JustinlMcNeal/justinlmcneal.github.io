@@ -1,0 +1,18 @@
+{
+  "at": "2026-12-13T16:41:09.560Z",
+  "request": {
+    "is_test": true,
+    "job_id": "dd2dd9df-63a8-478c-840e-5f2ba9673102",
+    "mode": "image_confirm"
+  },
+  "status": 200,
+  "response": {
+    "ok": false,
+    "error": "gate_refused",
+    "reason": "The seatbelt gate (daily cap / kill switch) refused this act.",
+    "mode": "image_confirm",
+    "job_id": "dd2dd9df-63a8-478c-840e-5f2ba9673102",
+    "detail": "daily_cap_unconfigured: No valid daily cap is set for ebay_image_set.",
+    "cap": null
+  }
+}
