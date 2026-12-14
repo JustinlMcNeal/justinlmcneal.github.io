@@ -1,14 +1,26 @@
--- Schedule ebay-sync-finances to run daily at 6 AM UTC
--- (After ebay-sync-orders which runs every 2 hours)
--- Pulls last 30 days of transactions, deduplicates against existing expenses
+-- Plan 47 (brain/47-ebay-order-finance-sync phase 5): ebay-sync-finances daily catch-up (cron 97).
+--   ebay-sync-finances-daily   20 6 * * *   body {"days_back":90,"trigger":"catchup"}   timeout 120000
+-- Moved from 0 6 * * * so it never starts in the same minute as the 2-hour order cron (96).
+-- Finance also runs after every successful order sync (trigger after_orders, days_back 30).
+-- NOT RUN here. Scheduled only in gated phase 6. Replace <SUPABASE_SERVICE_ROLE_KEY> only in the
+-- SQL editor; never paste the real value into this file or a chat.
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT jobid FROM cron.job WHERE jobname = 'ebay-sync-finances-daily' LOOP
+    PERFORM cron.unschedule(r.jobid);
+  END LOOP;
+END $$;
+
 SELECT cron.schedule(
   'ebay-sync-finances-daily',
-  '0 6 * * *',
+  '20 6 * * *',
   $$
   SELECT net.http_post(
     url := 'https://yxdzvzscufkvewecvagq.supabase.co/functions/v1/ebay-sync-finances',
     headers := '{"Authorization":"Bearer <SUPABASE_SERVICE_ROLE_KEY>","Content-Type":"application/json"}'::jsonb,
-    body := '{"days_back":30}'::jsonb
+    body := '{"days_back":90,"trigger":"catchup"}'::jsonb,
+    timeout_milliseconds := 120000
   );
   $$
 );

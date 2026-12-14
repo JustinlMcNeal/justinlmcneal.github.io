@@ -98,21 +98,25 @@ const jobs = [
     `${PROJECT_URL}/functions/v1/refresh-tokens`,
     hObj,
   ),
+  // Plan 47: order reconcile (cron 96), timeout 120000.
   httpPostJob(
     "ebay-sync-orders-every-2h",
     "0 */2 * * *",
     `${PROJECT_URL}/functions/v1/ebay-sync-orders`,
     hObj,
     `'{"days_back": 3}'::jsonb`,
+    120000,
   ),
   // Amazon crons intentionally omitted while SP-API is paused.
   // Re-enable with: node scripts/supabase/resume-amazon-crons.mjs
+  // Plan 47: finance catch-up (cron 97) at 06:20 UTC, 90 days, off the order cron minute.
   httpPostJob(
     "ebay-sync-finances-daily",
-    "0 6 * * *",
+    "20 6 * * *",
     `${PROJECT_URL}/functions/v1/ebay-sync-finances`,
     hObj,
-    `'{"days_back": 30}'::jsonb`,
+    `'{"days_back":90,"trigger":"catchup"}'::jsonb`,
+    120000,
   ),
   httpPostJob(
     "analytics-aggregate-daily",

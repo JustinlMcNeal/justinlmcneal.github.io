@@ -1,4 +1,6 @@
 // Phase 10O/10P — eBay cancel-aware fulfillment + observation updates + 061C.1 sale release.
+// Plan 47 phase 4: existing-order refresh of fulfillment status, tracking, carrier, service and
+// shipped_at (never label_cost_cents on an existing shipment) and missing-line insert (only if absent).
 
 import { upsertEbayCancelObservations } from "./marketplaceObservationSync.ts";
 import { applyEbaySaleReleasesAfterCancel } from "./marketplaceSaleRelease.ts";
@@ -7,6 +9,14 @@ import {
   ProductVariantHint,
   repairEbayLineItemVariants,
 } from "./ebayOrderVariantResolve.ts";
+import {
+  buildExistingShipmentPatch,
+  type EbayFulfillmentLike,
+  type ExistingShipmentRow,
+  needsFulfillmentFetch,
+} from "./ebaySyncCore.ts";
+
+export type { EbayFulfillmentLike };
 
 // deno-lint-ignore no-explicit-any
 type DbClient = any;
@@ -145,12 +155,32 @@ export type EbayExistingOrderUpdateResult = {
   refundUpdated: boolean;
   fulfillmentUpdated: boolean;
   variantsRepaired: number;
+  /** Plan 47: tracking / carrier / service / shipped_at changed on the shipment. */
+  trackingUpdated: boolean;
+  /** Plan 47: line_items_raw rows inserted because they were absent. */
+  linesInserted: number;
+  /** Plan 47: inserted lines with no product match. */
+  linesUnmatched: number;
+  /** Plan 47: anything on the order changed (status, tracking, refund, lines, variants). */
+  changed: boolean;
 };
+
+/** Map eBay order state to fulfillment_shipments.label_status. */
+export function ebayLabelStatus(order: Record<string, unknown>): string {
+  if (isEbayOrderCanceled(order)) return "cancelled";
+  const st = String(order.orderFulfillmentStatus || "");
+  if (st === "FULFILLED") return "shipped";
+  if (st === "IN_PROGRESS") return "label_purchased";
+  return "pending";
+}
 
 /**
  * When an eBay order already exists, align fulfillment status + cancel observations (10O rules).
  * Also repairs line variant labels when rows still store legacyVariationId.
  * Writes orders_raw.refund_* when eBay reports FULLY/PARTIALLY_REFUNDED or refund rows.
+ * Plan 47: refreshes tracking / carrier / service / shipped_at (via opts.fetchFulfillments),
+ * never writes label_cost_cents on an existing shipment, and inserts missing lines
+ * (via opts.buildLineRow) only when absent.
  */
 export async function updateExistingEbayOrderFromApi(
   supabase: DbClient,
@@ -159,6 +189,13 @@ export async function updateExistingEbayOrderFromApi(
     syncSource?: "order_sync" | "webhook" | "finance_sync" | "admin_backfill";
     resolveProductCode?: (title: string) => string | null;
     variantHints?: ProductVariantHint[];
+    /** Plan 47: fetch eBay shipping fulfillments for tracking refresh (with retries). */
+    fetchFulfillments?: (orderId: string) => Promise<EbayFulfillmentLike[]>;
+    /** Plan 47: build a line_items_raw row for a line that is absent. */
+    buildLineRow?: (
+      sessionId: string,
+      item: Record<string, unknown>,
+    ) => { row: Record<string, unknown>; matched: boolean };
   },
 ): Promise<EbayExistingOrderUpdateResult> {
   const orderId = String(order.orderId || "");
@@ -179,24 +216,110 @@ export async function updateExistingEbayOrderFromApi(
       refundUpdated: false,
       fulfillmentUpdated: false,
       variantsRepaired: 0,
+      trackingUpdated: false,
+      linesInserted: 0,
+      linesUnmatched: 0,
+      changed: false,
     };
   }
 
   const sessionId = String(existing.stripe_checkout_session_id || defaultSessionId);
   const orderFulfillmentStatus = String(order.orderFulfillmentStatus || "");
-  let labelStatus = "pending";
-  if (isCanceled) labelStatus = "cancelled";
-  else if (orderFulfillmentStatus === "FULFILLED") labelStatus = "shipped";
-  else if (orderFulfillmentStatus === "IN_PROGRESS") labelStatus = "label_purchased";
+  const labelStatus = ebayLabelStatus(order);
+  const notes = isCanceled
+    ? `eBay order canceled (${String((order.cancelStatus as Record<string, unknown>)?.cancelState || "CANCELED")})`
+    : `eBay order ${orderId}, fulfillment status: ${orderFulfillmentStatus || "UNKNOWN"}`;
 
-  await supabase.from("fulfillment_shipments").upsert({
-    stripe_checkout_session_id: sessionId,
-    kk_order_id: `EBAY-${orderId}`,
-    label_status: labelStatus,
-    notes: isCanceled
-      ? `eBay order canceled (${String((order.cancelStatus as Record<string, unknown>)?.cancelState || "CANCELED")})`
-      : `eBay order ${orderId}, fulfillment status: ${orderFulfillmentStatus || "UNKNOWN"}`,
-  }, { onConflict: "stripe_checkout_session_id" });
+  // Plan 47: read the shipment first so label_cost_cents is never written on an existing row.
+  const { data: shipRow, error: shipReadErr } = await supabase
+    .from("fulfillment_shipments")
+    .select("label_status, tracking_number, carrier, service, shipped_at")
+    .eq("stripe_checkout_session_id", sessionId)
+    .maybeSingle();
+  if (shipReadErr) console.error("[ebay-order-update] shipment read failed:", shipReadErr.message);
+  const shipment = (shipRow ?? null) as ExistingShipmentRow | null;
+
+  let ff: EbayFulfillmentLike | null = null;
+  if (!isCanceled && opts?.fetchFulfillments && needsFulfillmentFetch(shipment, labelStatus)) {
+    try {
+      const list = await opts.fetchFulfillments(orderId);
+      ff = list.find((f) => String(f?.shipmentTrackingNumber ?? "").trim()) ?? list[0] ?? null;
+    } catch (err) {
+      console.warn("[ebay-order-update] fulfillment fetch failed:", err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  let fulfillmentUpdated = false;
+  let trackingUpdated = false;
+  if (shipment) {
+    const { patch, statusChanged, trackingChanged } = buildExistingShipmentPatch(shipment, labelStatus, ff);
+    if (Object.keys(patch).length > 0) {
+      patch.notes = notes;
+      const { error } = await supabase
+        .from("fulfillment_shipments")
+        .update(patch)
+        .eq("stripe_checkout_session_id", sessionId);
+      if (error) {
+        console.error("[ebay-order-update] shipment update failed:", error.message);
+      } else {
+        fulfillmentUpdated = statusChanged || trackingChanged;
+        trackingUpdated = trackingChanged;
+      }
+    }
+  } else if (!shipReadErr) {
+    // No shipment yet: insert one (new row, so a 0 label cost placeholder is fine; finance sets it).
+    const row: Record<string, unknown> = {
+      stripe_checkout_session_id: sessionId,
+      kk_order_id: `EBAY-${orderId}`,
+      label_status: labelStatus,
+      label_cost_cents: 0,
+      carrier: ff?.shippingCarrierCode || "eBay",
+      service: ff?.shippingServiceCode || "eBay Shipping",
+      tracking_number: ff?.shipmentTrackingNumber || null,
+      notes,
+    };
+    if (ff?.shippedDate) row.shipped_at = ff.shippedDate;
+    else if (labelStatus === "shipped") row.shipped_at = order.creationDate as string;
+    const { error } = await supabase.from("fulfillment_shipments").insert(row);
+    if (error) console.error("[ebay-order-update] shipment insert failed:", error.message);
+    else {
+      fulfillmentUpdated = true;
+      trackingUpdated = !!ff?.shipmentTrackingNumber;
+    }
+  }
+
+  // Plan 47: insert lines that are absent (never touch existing lines here).
+  let linesInserted = 0;
+  let linesUnmatched = 0;
+  if (opts?.buildLineRow) {
+    try {
+      const lineItems = (order.lineItems as Record<string, unknown>[]) || [];
+      const ids = lineItems.map((li) => `ebay_li_${String(li.lineItemId || "").trim()}`).filter((id) => id !== "ebay_li_");
+      if (ids.length) {
+        const { data: present, error: presErr } = await supabase
+          .from("line_items_raw")
+          .select("stripe_line_item_id")
+          .eq("stripe_checkout_session_id", sessionId)
+          .in("stripe_line_item_id", ids);
+        if (presErr) throw new Error(presErr.message);
+        const have = new Set(((present || []) as { stripe_line_item_id: string }[]).map((r) => r.stripe_line_item_id));
+        for (const item of lineItems) {
+          const lid = String(item.lineItemId || "").trim();
+          if (!lid || have.has(`ebay_li_${lid}`)) continue;
+          const { row, matched } = opts.buildLineRow(sessionId, item);
+          const { error } = await supabase.from("line_items_raw").insert(row);
+          if (error) {
+            console.error("[ebay-order-update] missing line insert failed:", error.message);
+            continue;
+          }
+          linesInserted++;
+          if (!matched) linesUnmatched++;
+        }
+      }
+    } catch (err) {
+      console.error("[ebay-order-update] missing line check failed:", err instanceof Error ? err.message : String(err));
+    }
+  }
 
   let variantsRepaired = 0;
   try {
@@ -232,7 +355,11 @@ export async function updateExistingEbayOrderFromApi(
     sessionId,
     canceled: isCanceled,
     refundUpdated,
-    fulfillmentUpdated: true,
+    fulfillmentUpdated,
     variantsRepaired,
+    trackingUpdated,
+    linesInserted,
+    linesUnmatched,
+    changed: fulfillmentUpdated || trackingUpdated || refundUpdated || linesInserted > 0 || variantsRepaired > 0,
   };
 }

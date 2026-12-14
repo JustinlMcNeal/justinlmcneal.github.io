@@ -390,6 +390,7 @@
                 ✕ Disconnect
               </button>
             </div>
+            <p class="mt-2 text-xs text-gray-400">Auto: orders poll every 5 minutes and reconcile every 2 hours; finance runs after order syncs and daily at 06:20 UTC (90-day catch-up). Sync Finances pulls 90 days.</p>
             <div id="ebaySyncStatus" class="mt-2 text-xs text-gray-400"></div>
           </div>
         </div>
@@ -838,11 +839,26 @@
       window.location.href = authUrl;
     });
 
-    // Sync Orders button
+    // Plan 47: eBay sync buttons call admin-checked Edge functions with the signed-in session
+    // access token (never an empty bearer). Both functions verify admin server-side, so these two
+    // buttons are not behind PRIVILEGED_ADMIN_ACTIONS_DISABLED.
+    async function ebaySyncHeaders() {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token || "";
+      if (!accessToken) throw new Error("Admin session required. Sign in again.");
+      return { "Authorization": `Bearer ${accessToken}`, "Content-Type": "application/json" };
+    }
+
+    function ebaySyncErrorText(resp, data) {
+      if (resp.status === 409 || data?.error === "sync_in_progress") return "A sync is already running. Try again in a few minutes.";
+      if (resp.status === 401 || resp.status === 403) return "Admin session required. Sign in again.";
+      return data?.error || `Sync failed (${resp.status})`;
+    }
+
+    // Sync Orders button (manual full sync, days_back 30; finance follows automatically)
     document.getElementById("btnSyncEbayOrders")?.addEventListener("click", async () => {
       const btn = document.getElementById("btnSyncEbayOrders");
       const status = document.getElementById("ebaySyncStatus");
-      if (PRIVILEGED_ADMIN_ACTIONS_DISABLED) { showPrivilegedAdminDisabled(status); return; }
 
       btn.disabled = true;
       btn.textContent = "Syncing...";
@@ -851,15 +867,18 @@
       try {
         const resp = await fetch(`${SUPABASE_URL}/functions/v1/ebay-sync-orders`, {
           method: "POST",
-          headers: { "Authorization": `Bearer ${""}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ days_back: 30 }),
+          headers: await ebaySyncHeaders(),
+          body: JSON.stringify({ days_back: 30, trigger: "manual" }),
         });
-        const data = await resp.json();
-        if (data.success) {
-          status.textContent = `✅ Synced ${data.synced} new orders (${data.skipped} already existed)`;
+        let data = {};
+        try { data = await resp.json(); } catch { /* non-JSON */ }
+        if (resp.ok && data.success) {
+          const fin = data.follow_on_finance;
+          const finNote = fin?.run ? (fin.ok ? " · finance synced" : " · finance sync failed (orders kept)") : "";
+          status.textContent = `✅ Synced ${data.synced ?? 0} orders, ${data.changed ?? 0} changed${finNote}`;
           checkEbayConnection();
         } else {
-          status.textContent = "❌ " + (data.error || "Sync failed");
+          status.textContent = "❌ " + ebaySyncErrorText(resp, data);
         }
       } catch (e) { status.textContent = "❌ Error: " + e.message; }
       finally { btn.disabled = false; btn.textContent = "🔄 Sync Orders"; }
@@ -869,7 +888,6 @@
     document.getElementById("btnSyncEbayFinances")?.addEventListener("click", async () => {
       const btn = document.getElementById("btnSyncEbayFinances");
       const status = document.getElementById("ebaySyncStatus");
-      if (PRIVILEGED_ADMIN_ACTIONS_DISABLED) { showPrivilegedAdminDisabled(status); return; }
 
       btn.disabled = true;
       btn.textContent = "Syncing...";
@@ -878,18 +896,20 @@
       try {
         const resp = await fetch(`${SUPABASE_URL}/functions/v1/ebay-sync-finances`, {
           method: "POST",
-          headers: { "Authorization": `Bearer ${""}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ days_back: 90 }),
+          headers: await ebaySyncHeaders(),
+          body: JSON.stringify({ days_back: 90, trigger: "manual" }),
         });
-        const data = await resp.json();
-        if (data.success) {
+        let data = {};
+        try { data = await resp.json(); } catch { /* non-JSON */ }
+        if (resp.ok && data.success) {
           const parts = [];
           if (data.fee_months_inserted) parts.push(`${data.fee_months_inserted} fee months`);
           if (data.non_sale_charges_inserted) parts.push(`${data.non_sale_charges_inserted} charges`);
+          if (data.fee_months_updated) parts.push(`${data.fee_months_updated} fee months updated`);
           if (data.label_costs_updated) parts.push(`${data.label_costs_updated} label costs`);
-          status.textContent = `✅ ${data.transactions_processed} transactions processed` + (parts.length ? ` — ${parts.join(", ")}` : "");
+          status.textContent = `✅ ${data.transactions_processed ?? 0} transactions processed` + (parts.length ? ` — ${parts.join(", ")}` : "");
         } else {
-          status.textContent = "❌ " + (data.error || "Sync failed");
+          status.textContent = "❌ " + ebaySyncErrorText(resp, data);
         }
       } catch (e) { status.textContent = "❌ Error: " + e.message; }
       finally { btn.disabled = false; btn.textContent = "💰 Sync Finances"; }

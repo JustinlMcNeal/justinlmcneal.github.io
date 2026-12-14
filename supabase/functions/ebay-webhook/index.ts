@@ -236,9 +236,11 @@ async function insertEbayOrder(
     notes: `eBay webhook order ${orderId}`,
   };
 
+  // Plan 47: insert only when absent, so an existing shipment keeps its label_cost_cents
+  // (and status / tracking); finance and order sync own later label and tracking updates.
   const { error: shipErr } = await supabase
     .from("fulfillment_shipments")
-    .upsert(shipmentRow, { onConflict: "stripe_checkout_session_id" });
+    .upsert(shipmentRow, { onConflict: "stripe_checkout_session_id", ignoreDuplicates: true });
 
   if (shipErr) {
     console.error(`[ebay-webhook] Shipment upsert error for ${orderId}:`, shipErr.message);

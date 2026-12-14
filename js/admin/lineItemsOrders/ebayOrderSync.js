@@ -1,5 +1,12 @@
 // /js/admin/lineItemsOrders/ebayOrderSync.js
 // Pull eBay orders via Fulfillment API (ebay-sync-orders edge function).
+// Plan 47: a 5-minute poll (orders created or modified in the last 6 hours) and the 2-hour
+// reconcile run automatically; finance (ebay-sync-finances) follows a successful order sync.
+// This manual button runs a full sync (days_back 30) with the signed-in admin session.
+
+/** Short catalog text for the automatic eBay order + finance schedule. */
+export const EBAY_SYNC_SCHEDULE_NOTE =
+  "Auto: orders poll every 5 min + reconcile every 2h; finance follows order syncs (daily 06:20 UTC catch-up).";
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "/js/config/env.js";
@@ -19,7 +26,7 @@ export async function syncEbayOrders({ daysBack = 30 } = {}) {
       "Content-Type": "application/json",
       apikey: SUPABASE_ANON_KEY,
     },
-    body: JSON.stringify({ days_back: daysBack }),
+    body: JSON.stringify({ days_back: daysBack, trigger: "manual" }),
   });
 
   let data;
@@ -29,11 +36,21 @@ export async function syncEbayOrders({ daysBack = 30 } = {}) {
     throw new Error(`eBay sync failed (${resp.status})`);
   }
 
+  if (resp.status === 409 || data?.error === "sync_in_progress") {
+    throw new Error("An eBay order sync is already running. Try again in a few minutes.");
+  }
   if (!resp.ok || !data?.success) {
     throw new Error(data?.error || `eBay sync failed (${resp.status})`);
   }
 
   return data;
+}
+
+/** Follow-on finance summary from the order sync response. */
+function financeNote(result) {
+  const fin = result?.follow_on_finance;
+  if (!fin?.run) return "";
+  return fin.ok ? " Finance synced after orders." : " Finance sync failed (orders kept; retries on the next run).";
 }
 
 export function wireEbayOrderSync({ buttonEl, setStatus, onSynced } = {}) {
@@ -53,7 +70,7 @@ export function wireEbayOrderSync({ buttonEl, setStatus, onSynced } = {}) {
       setStatus?.(
         `eBay sync done: ${result.synced ?? 0} new, ${result.updated ?? 0} updated` +
           (result.variantsRepaired ? `, ${result.variantsRepaired} variants fixed` : "") +
-          ` (${result.skipped ?? 0} skipped).${matchNote} Cron still runs every 2h.`,
+          ` (${result.skipped ?? 0} skipped).${matchNote}${financeNote(result)} ${EBAY_SYNC_SCHEDULE_NOTE}`,
       );
       onSynced?.(result);
     } catch (err) {
