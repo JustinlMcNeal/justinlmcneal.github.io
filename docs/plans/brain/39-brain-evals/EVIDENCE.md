@@ -21,3 +21,7 @@ Zero eBay calls, zero marketplace writes, no flag changed, no git push, no secre
 
 Script: `node scripts/brain/39-brain-evals-live.mjs` (exit 0). Admin JWT minted with generateLink + verifyOtp and signed out in `finally`.
 
+
+## Phase 6 push (2026-12-14)
+
+Scoped push from a temp worktree off origin/main, no force: commit a9fa7a2 (20 files: 3 migrations, 2 SQL scripts, GOLDEN.json, replay/selftest/live scripts, brainEvalCore.ts, brain-safe-act and brain-ebay-pulse index.ts, runbook, plan 39 docs, 3 index rows). Plan 39 Done.
