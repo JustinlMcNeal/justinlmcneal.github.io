@@ -41,3 +41,15 @@ Owner approval t179u (Auto-run-gated on, live title revisions approved). Run by 
 | Nightly dry run (flag on) | ok true, gate ok, eligible 9, would_write 3 (KK-0071, KK-0073, KK-0069 titles), written 0, failures 0 |
 | Note | `ebay-manage-listing` still trusts any JWT whose payload says `service_role` without checking the signature (old behavior, not changed here). Worth hardening later. |
 
+## Phase 8 - push + close (2026-12-13, ~9:50 PM ET)
+
+Owner approval t179u (Auto-run-gated on). Run by Smojo from DESKTOP-OBNQ0IS. Scoped push from a temp worktree off origin/main (c95d32e), no force. No marketplace write, no secrets printed. Selftests (core, p4, p5) exit 0 in the worktree; node --check crewAutomations.js passes.
+
+| Check | Result |
+|---|---|
+| Code commit | 5af8124 (c95d32e..5af8124 on main) |
+| Files pushed (26) | supabase/migrations/20270234_listing_text_optimizer.sql; scripts/supabase/brain-listing-text-optimizer-selftest.sql, -check.sql, -rollback.sql; supabase/functions/_shared/listingTextOptimize.ts, listingTextOptimizeCore.ts, listingTextOptimizeNightly.ts; supabase/functions/brain-safe-act/index.ts; supabase/functions/brain-ebay-pulse/index.ts; supabase/functions/ebay-manage-listing/index.ts; scripts/brain/49-listing-text-optimizer-selftest.mjs, -p4-selftest.mjs, -p5-selftest.mjs; supabase/SETUP_LISTING_TEXT_OPTIMIZE_CRON.sql; scripts/supabase/schedule-listing-text-optimize-cron.mjs; supabase/SETUP_EBAY_SYNC_CRON.sql; supabase/SETUP_EBAY_FINANCES_CRON.sql; js/admin/brain/crewAutomations.js; docs/ops/listing-text-optimizer.md; plan 49 README, PHASES, PROMPTS, EVIDENCE; docs/plans/README.md, docs/plans/brain/README.md, docs/plans/roadmap.md (plan 49 row only, inserted into the origin/main version) |
+| Shared files checked | brain-safe-act, brain-ebay-pulse and ebay-manage-listing diffs vs origin/main contain only plan 49 changes; crewAutomations.js diff is only the plan 49 row (status running) |
+| Not pushed | products.html, listingDraft.js, .vscode/settings.json, docs/todoPersonal.md, other plans uncommitted edits |
+| Status | README Done (2026-12-13), Auto-chain off; three index rows Done (2026-12-13) |
+| Docs commit | this EVIDENCE section and PHASES phase 8 Done, pushed as a follow-up docs commit |
