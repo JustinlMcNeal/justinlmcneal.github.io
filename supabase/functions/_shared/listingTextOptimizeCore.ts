@@ -299,9 +299,66 @@ export interface ValidationInput {
   championFingerprint?: string | null;
   /** True only when the listing really ships free. */
   freeShipping?: boolean | null;
+  /** Current live title (hardening: added-brand rule). Falls back to liveText. */
+  liveTitle?: unknown;
 }
 
 export type ValidationResult = { ok: true; text: string; fingerprint: string } | { ok: false; reason: string; detail?: string };
+// ---------------------------------------------------------------------------
+// Post-close hardening (2026-12-13): a draft may not ADD a brand or licensed term
+// that the current live title does not already contain, and may never pair
+// "genuine" / "authentic" / "original" with a brand.
+// ---------------------------------------------------------------------------
+
+const BRAND_TERMS: Array<[string, RegExp]> = [
+  ["apple", /\bapple\b/], ["iphone", /\biphones?\b/], ["ipad", /\bipads?\b/], ["airtag", /\bair ?tags?\b/],
+  ["airpods", /\bair ?pods?\b/], ["macbook", /\bmac ?books?\b/], ["apple watch", /\bapple watch\b/], ["magsafe", /\bmagsafe\b/],
+  ["samsung", /\bsamsung\b/], ["galaxy", /\bgalaxy (s|z|a|buds|watch)\b/], ["google pixel", /\bpixel \d|\bgoogle pixel\b/],
+  ["nintendo", /\bnintendo\b|\bswitch oled\b/], ["playstation", /\bplaystation\b|\bps5\b|\bps4\b/], ["xbox", /\bxbox\b/],
+  ["lego", /\blego\b/], ["stanley", /\bstanley cup\b|\bstanley tumbler\b/], ["nike", /\bnike\b/], ["adidas", /\badidas\b/],
+  ["rolex", /\brolex\b/], ["crocs", /\bcrocs\b/], ["labubu", /\blabubu\b/], ["pokemon", /\bpokemon\b|\bpikachu\b/],
+  ["disney", /\bdisney\b|\bmickey\b|\bminnie mouse\b/], ["sanrio", /\bsanrio\b|\bkuromi\b|\bmy melody\b|\bcinnamoroll\b/],
+  ["hello kitty", /\bhello kitty\b/], ["marvel", /\bmarvel\b|\bavengers?\b|\bspider-? ?man\b/],
+  ["demon slayer", /\bdemon slayer\b|\bkimetsu\b/], ["naruto", /\bnaruto\b/], ["jujutsu", /\bjujutsu\b/],
+  ["one piece", /\bone piece\b/], ["dragon ball", /\bdragon ?ball\b/], ["ghibli", /\bghibli\b|\btotoro\b/], ["star wars", /\bstar wars\b/],
+  ["harry potter", /\bharry potter\b/], ["snoopy", /\bsnoopy\b/],
+];
+const CAR_BRAND_LIST = ["bmw", "mercedes", "mercedes-benz", "audi", "porsche", "ferrari", "lamborghini", "tesla", "toyota", "honda",
+  "ford", "chevrolet", "chevy", "nissan", "jeep", "dodge", "subaru", "volkswagen", "vw", "lexus", "maserati", "bugatti", "mclaren",
+  "bentley", "rolls royce", "rolls-royce", "jaguar", "land rover", "mazda", "hyundai", "kia", "cadillac", "amg"];
+const CLAIM_WORDS = /\b(genuine|authentic|original|oem)\b/;
+
+function brandNorm(s: unknown): string {
+  return String(s ?? "").replace(/<[^>]*>/g, " ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9' -]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Brand / licensed terms present in a text, as canonical names. */
+export function brandTermsIn(text: unknown): string[] {
+  const n = brandNorm(text);
+  const out: string[] = [];
+  if (!n) return out;
+  for (const [term, re] of BRAND_TERMS) if (re.test(n) && !out.includes(term)) out.push(term);
+  for (const c of CAR_BRAND_LIST) {
+    const re = new RegExp("\\b" + c.replace(/[-]/g, "[- ]?") + "\\b");
+    if (re.test(n) && !out.includes("car:" + c)) out.push("car:" + c);
+  }
+  return out;
+}
+
+/**
+ * Added-brand rule. Returns the offending term, or null.
+ * - any brand / licensed term in the draft that is not in the current live title -> "added:<term>"
+ * - a claim word (genuine, authentic, original, oem) together with any brand term -> "claim_with_brand:<term>"
+ */
+export function findAddedBrand(draft: unknown, liveTitle: unknown): string | null {
+  const inDraft = brandTermsIn(draft);
+  if (inDraft.length === 0) return null;
+  if (CLAIM_WORDS.test(brandNorm(draft))) return "claim_with_brand:" + inDraft[0];
+  const inLive = brandTermsIn(liveTitle);
+  for (const term of inDraft) if (!inLive.includes(term)) return "added:" + term;
+  return null;
+}
 
 /** Words of a text (letters/digits), original case kept. */
 function wordsOf(text: string): string[] {
@@ -385,6 +442,8 @@ export function validateDraft(input: ValidationInput): ValidationResult {
   if (deny) return { ok: false, reason: "deny_list_wording", detail: deny };
   const ip = matchIpRisk(text.replace(/<[^>]*>/g, " "));
   if (ip.risk) return { ok: false, reason: "ip_risk", detail: String(ip.term) };
+  const addedBrand = findAddedBrand(text, input.liveTitle ?? input.liveText ?? "");
+  if (addedBrand) return { ok: false, reason: "ip_risk", detail: addedBrand };
   const stuffed = findStuffing(lever, text);
   if (stuffed) return { ok: false, reason: "keyword_stuffing", detail: stuffed };
   const caps = findAllCaps(text);

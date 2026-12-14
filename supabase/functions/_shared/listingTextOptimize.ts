@@ -654,6 +654,7 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
     lever,
     draft: draftText,
     liveText: beforeText,
+    liveTitle: live.title,
     facts: briefFacts(brief),
     lostFingerprints: lostFps,
     championFingerprint: champ?.champion_fingerprint ?? null,

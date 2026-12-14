@@ -53,3 +53,18 @@ Owner approval t179u (Auto-run-gated on). Run by Smojo from DESKTOP-OBNQ0IS. Sco
 | Not pushed | products.html, listingDraft.js, .vscode/settings.json, docs/todoPersonal.md, other plans uncommitted edits |
 | Status | README Done (2026-12-13), Auto-chain off; three index rows Done (2026-12-13) |
 | Docs commit | this EVIDENCE section and PHASES phase 8 Done, pushed as a follow-up docs commit |
+
+## Post-close hardening addendum (2026-12-13, ~9:55 PM ET)
+
+Requested after plan 49 closed, before the 4:00 AM ET run of cron 117.
+
+1. **Added-brand IP rule.** `listingTextOptimizeCore.ts` now refuses a drafted title or description that adds a brand or licensed term not already in the current live title: Apple, iPhone, iPad, AirTag, AirPods, MacBook, Apple Watch, MagSafe, Samsung, Nintendo, PlayStation, Xbox, Lego, Nike and other consumer brands, car brands, and licensed characters (Labubu, Pokemon, Disney, Sanrio, Marvel, anime, Star Wars and others). It also refuses "genuine", "authentic", "original" or "OEM" together with any brand, even when the brand was already in the live title. The refusal reason is `ip_risk` with detail `added:<term>` or `claim_with_brand:<term>`. `listing_auto` passes the live title (`liveTitle`) so descriptions are checked against the live title. 13 selftests added.
+2. **`ebay-manage-listing` auth lockdown.** The unsigned `decodeJwtRole(...) === "service_role"` check is removed. Accepted callers are now: the exact env service role key (constant-time), a legacy `service_role` JWT only when Supabase Auth accepts its signature (Auth admin endpoint returns 200), the cron secret (`x-cron-secret` header or bearer, constant-time), or a signed-in admin session. `brain-safe-act` keeps calling with the env service key, so the plan 52 auto-list and plan 49 nightly paths are unchanged.
+
+Verification (deployed):
+- Probes against `ebay-manage-listing` with an unknown action: no auth 401; forged unsigned `service_role` JWT 401; forged `alg=none` `service_role` JWT 401; random bearer 401; wrong `x-cron-secret` 401; cron secret header passed auth (500 unknown action); env service role key passed auth (500 unknown action).
+- Plan 49 dry run: `brain-ebay-pulse` `listing_text_optimize` dry_run returned 200, considered 18, eligible 9, would_write 3, written 0, draft_failures 0; `listing_auto` dry_run for KK-0071 returned 200 with the live title read back through `ebay-manage-listing`.
+- Plan 52 dry run: `listing_create_after_receive` dry_run returned 200 (queue empty, nothing due); `listing_create_auto` dry_run for KK-0031 returned 200, skipped `active_qty_sync` (already listed, qty sync owns it), no eBay create call.
+- Selftests: 49 core 94/0, 49 p4 80/0, 49 p5 51/0, 52 188/0, 28 p6, p7, p8, p9 exit 0, 28 p14 30/0.
+- Deployed `ebay-manage-listing`, `brain-safe-act` and `brain-ebay-pulse` with `--no-verify-jwt`.
+- Legacy signed service_role JWT path was not probed live (the local key is the new non-JWT key); admin session path unchanged and not probed.

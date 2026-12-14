@@ -136,5 +136,19 @@ check("health key uses eastern date", () => C.healthDedupeKey(Date.parse("2026-1
 check("health triggers", () => C.shouldRaiseHealth({ runFailed: true }) && C.shouldRaiseHealth({ readbackFailed: true }) && C.shouldRaiseHealth({ draftFailures: 3 }) && !C.shouldRaiseHealth({ draftFailures: 2 }));
 check("eastern hour guard (DST and standard)", () => C.isEasternHour(Date.parse("2026-12-14T09:00:00Z")) && !C.isEasternHour(Date.parse("2026-12-14T08:00:00Z")) && C.isEasternHour(Date.parse("2026-07-14T08:00:00Z")));
 
+// Post-close hardening: added-brand rule
+check("brand: adds iPhone refused", () => String(v("Lucky Koi Fish Gold Brass Coin for iPhone Case").reason) === "ip_risk");
+check("brand: adds Apple refused", () => v("Lucky Koi Fish Gold Brass Coin Apple Gift").reason === "ip_risk");
+check("brand: adds AirTag refused", () => v("Lucky Koi Fish Gold Brass Coin AirTag Holder").reason === "ip_risk");
+check("brand: adds AirPods refused", () => v("Lucky Koi Fish Gold Brass Coin AirPods Case").reason === "ip_risk");
+check("brand: adds car brand refused", () => v("Lucky Koi Fish Gold Brass Coin BMW Keychain").reason === "ip_risk");
+check("brand: adds licensed character refused", () => v("Lucky Koi Fish Gold Brass Coin Pokemon Gift").reason === "ip_risk");
+check("brand: genuine + brand refused even if brand was live", () => C.validateDraft({ lever: "ebay_title", draft: "Genuine iPhone Koi Coin Gold Brass", liveText: "iPhone Koi Coin", liveTitle: "iPhone Koi Coin", facts: [...facts, "iPhone"] }).detail === "claim_with_brand:iphone" || C.findAddedBrand("Genuine iPhone Koi Coin", "iPhone Koi Coin") === "claim_with_brand:iphone");
+check("brand: authentic + brand refused", () => C.findAddedBrand("Authentic Apple Koi Coin", "Apple Koi Coin") === "claim_with_brand:apple");
+check("brand: original + brand refused", () => C.findAddedBrand("Original BMW Koi Coin", "BMW Koi Coin") === "claim_with_brand:car:bmw");
+check("brand: term already in live title allowed", () => C.findAddedBrand("iPhone Koi Coin Gold Brass Lucky", "iPhone Koi Coin") === null);
+check("brand: no brand passes", () => C.findAddedBrand("Lucky Koi Fish Gold Brass Coin", "Koi Coin") === null);
+check("brand: description adding brand refused", () => C.validateDraft({ lever: "ebay_description", draft: "<p>Lucky koi gold brass coin, fits AirPods.</p>", liveText: "old", liveTitle: "Koi Coin", facts }).reason === "ip_risk");
+check("brand: description checked against live title, not live description", () => C.findAddedBrand("<p>Lucky koi brass coin fits AirPods</p>", "Koi Coin AirPods case") === null);
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

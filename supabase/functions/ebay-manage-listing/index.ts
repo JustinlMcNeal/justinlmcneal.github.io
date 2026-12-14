@@ -12,18 +12,53 @@ import {
 import { replacePromotionDiscount } from "../_shared/ebayPromoReplace.ts";
 import { isServiceRoleBearer } from "../_shared/amazonAuthUtils.ts";
 
-function decodeJwtRole(authHeader: string | null): string | null {
-  if (!authHeader?.toLowerCase().startsWith("bearer ")) return null;
+function constantTimeEqualStr(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** Cron secret from the x-cron-secret header or the bearer, compared constant-time to CRON_SECRET. */
+function isCronSecretCaller(req: Request): boolean {
+  const secret = Deno.env.get("CRON_SECRET") || "";
+  if (!secret) return false;
+  const hdr = (req.headers.get("x-cron-secret") || "").trim();
+  if (hdr && constantTimeEqualStr(hdr, secret)) return true;
+  const auth = req.headers.get("authorization") || "";
+  const bearer = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "";
+  return !!bearer && constantTimeEqualStr(bearer, secret);
+}
+
+/**
+ * Post-close hardening (brain/49, 2026-12-13): a verified service role key is either the exact env
+ * SUPABASE_SERVICE_ROLE_KEY, or a legacy service_role JWT whose signature Supabase accepts
+ * (checked with the Auth admin endpoint, which only a real service role key may call).
+ * An unsigned or forged JWT-shaped token with role service_role is refused.
+ */
+async function isVerifiedServiceRole(authHeader: string | null): Promise<boolean> {
+  if (isServiceRoleBearer(authHeader)) return true;
+  if (!authHeader?.toLowerCase().startsWith("bearer ")) return false;
   const token = authHeader.slice(7).trim();
   const parts = token.split(".");
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3) return false;
   try {
     const payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const padded = payload + "=".repeat((4 - (payload.length % 4)) % 4);
     const parsed = JSON.parse(atob(padded)) as { role?: string };
-    return parsed.role || null;
+    if (parsed.role !== "service_role") return false;
   } catch {
-    return null;
+    return false;
+  }
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  if (!supabaseUrl) return false;
+  try {
+    const resp = await fetch(`${supabaseUrl}/auth/v1/admin/users?page=1&per_page=1`, {
+      headers: { Authorization: `Bearer ${token}`, apikey: token },
+    });
+    return resp.status === 200;
+  } catch {
+    return false;
   }
 }
 
@@ -713,12 +748,16 @@ serve(async (req) => {
 
   // ── Admin auth guard ─────────────────────────────────
   const authHeader = req.headers.get("authorization");
-  if (!authHeader) {
+  if (!authHeader && !req.headers.get("x-cron-secret")) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: corsHeaders });
   }
-  // brain/49 phase 7: also accept the exact env service key (constant-time); the edge env key is not a JWT,
-  // so brain-safe-act cron callers (listing_auto, listing_create_auto) got 401 on get_item.
-  if (decodeJwtRole(authHeader) !== "service_role" && !isServiceRoleBearer(authHeader)) {
+  // Hardened: exact env service key, verified legacy service_role JWT, or the cron secret.
+  // Unsigned "service_role" JWT-shaped tokens are no longer accepted. Admin sessions fall through below.
+  const trustedCaller = isCronSecretCaller(req) || await isVerifiedServiceRole(authHeader);
+  if (!trustedCaller) {
+    if (!authHeader) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: corsHeaders });
+    }
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
     const caller = createClient(supabaseUrl, supabaseAnonKey, {
