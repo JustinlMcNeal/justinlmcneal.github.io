@@ -208,6 +208,7 @@ import {
   type NightlyProduct as PriceNightlyProduct,
   type NightlyTrial as PriceNightlyTrial,
 } from "../_shared/priceOfferOptimizeNightly.ts";
+import { collectTickFailures, SELLER_OFFER_AUTO_MODE, SELLER_OFFER_TICK_MODE, writeSellerOfferHealthNote } from "../_shared/brainSellerOffer.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
@@ -224,7 +225,8 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_create_after_receive" = light class (brain/52-listing-create-after-receive phase 5): same auth as store, runs before sensors, queue worker every 10 min that calls brain-safe-act listing_create_auto. */
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "price_offer_optimize" | SiteActMode | TrialMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "price_offer_optimize" | "seller_offer_tick" | SiteActMode | TrialMode;
+/** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -2036,6 +2038,96 @@ async function runPriceOfferOptimize(
 }
 // END brain/54-price-ads-offer-optimizer phase 5
 
+// BEGIN brain/42-seller-initiated-offers phase 3 — mode "seller_offer_tick" (LIGHT)
+// Cron 'brain-seller-offer-tick' (35 */2 * * *). Dispatches BEFORE runAllSensors. Auth: cron secret
+// (x-cron-secret) or the exact service key for a real run; an admin JWT may only dry_run (403). Adds no Edge
+// function. Calls brain-safe-act seller_offer_auto (which owns the gate, find_eligible_items, floor, cap, sends
+// or draft bells and the send log). Health: a failed call or a failed send => ONE health decision + bell per
+// Eastern day (dedupe seller-offer-fail:<eastern_date>); never on dry_run. dry_run => plan only, nothing written.
+const SELLER_OFFER_CALL_TIMEOUT_MS = 50_000;
+
+async function callSellerOfferAuto(
+  supabaseUrl: string,
+  serviceKey: string,
+  cronSecret: string | undefined,
+  body: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<{ http: number | null; body: Record<string, unknown> | null; error: string | null }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Math.max(1000, timeoutMs));
+  try {
+    const headers: Record<string, string> = { "content-type": "application/json", authorization: "Bearer " + serviceKey };
+    if (cronSecret) headers["x-cron-secret"] = cronSecret;
+    const res = await fetch(supabaseUrl + "/functions/v1/brain-safe-act", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...body, mode: SELLER_OFFER_AUTO_MODE }),
+      signal: ctrl.signal,
+    });
+    const text = await res.text();
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+    return { http: res.status, body: obj, error: obj ? null : "non_json_response" };
+  } catch (e) {
+    return { http: null, body: null, error: ctrl.signal.aborted ? "timeout" : errMsg(e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runSellerOfferTick(
+  service: SupabaseClient,
+  opts: { dryRun: boolean; supabaseUrl: string; serviceKey: string; cronSecret: string | undefined },
+): Promise<{ http: number; body: Record<string, unknown> }> {
+  const started = Date.now();
+  const base = { mode: SELLER_OFFER_TICK_MODE, dry_run: opts.dryRun };
+  const r = await callSellerOfferAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { dry_run: opts.dryRun }, SELLER_OFFER_CALL_TIMEOUT_MS);
+  const results = Array.isArray(r.body?.results) ? (r.body?.results as Array<Record<string, unknown>>) : [];
+  // brain/42 phase 4: failures (auto call, sends, judge step) via the pure policy helper.
+  const tf = collectTickFailures(r.http, r.body, r.error);
+  const failures = tf.failures;
+  const failedListings = tf.failedListings;
+  let healthNote: unknown = null;
+  if (failures.length && !opts.dryRun) {
+    try {
+      healthNote = await writeSellerOfferHealthNote(service, { reason: tf.reason ?? "tick_failed", listings: failedListings, failures }, Date.now());
+    } catch (e) {
+      healthNote = { written: false, error: errMsg(e) };
+    }
+  }
+  const ok = failures.length === 0;
+  return {
+    http: ok ? 200 : 500,
+    body: {
+      ok,
+      ...base,
+      auto_http: r.http,
+      run_mode: r.body?.run_mode ?? null,
+      skipped: r.body?.skipped ?? null,
+      cap: r.body?.cap ?? null,
+      sent_today: r.body?.sent_today ?? null,
+      eligible_on_ebay: r.body?.eligible_on_ebay ?? null,
+      planned: r.body?.planned ?? null,
+      skipped_listings: r.body?.skipped ?? null,
+      sent: r.body?.sent ?? 0,
+      drafted: r.body?.drafted ?? 0,
+      judge: r.body?.judge ?? null,
+      would_send: r.body?.would_send,
+      would_draft: r.body?.would_draft,
+      results,
+      failures,
+      health_note: healthNote,
+      elapsed_ms: Date.now() - started,
+    },
+  };
+}
+// END brain/42-seller-initiated-offers phase 3
+
 // BEGIN brain/19-new-item-sourcing phase 6 — trial modes (LIGHT)
 // trial_preview / trial_save / trial_reject. Branch BEFORE runAllSensors. No outbound HTTP:
 // only this project's DB (service client). Cron is refused; admin JWT or the exact service key only.
@@ -2378,6 +2470,8 @@ Deno.serve(async (req) => {
       ? "listing_text_optimize"
       : body?.mode === "price_offer_optimize"
       ? "price_offer_optimize"
+      : body?.mode === "seller_offer_tick"
+      ? "seller_offer_tick"
       : isTrialMode(body?.mode)
       ? body.mode
       : isSiteActMode(body?.mode)
@@ -2754,6 +2848,16 @@ Deno.serve(async (req) => {
       return json({ ok: false, mode: "price_offer_optimize", error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", written: 0 }, 403);
     }
     const res = await runPriceOfferOptimize(service, { dryRun, force: reqBody.force === true, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
+    return json(res.body, res.http);
+  }
+
+  // brain/42-seller-initiated-offers phase 3 — seller_offer_tick (light). Real runs: cron secret or the exact
+  // service key; an admin JWT may only dry_run. Dispatches BEFORE runAllSensors. dry_run => nothing written.
+  if (mode === "seller_offer_tick") {
+    if (adminUserId && !dryRun) {
+      return json({ ok: false, mode: "seller_offer_tick", error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", sent: 0 }, 403);
+    }
+    const res = await runSellerOfferTick(service, { dryRun, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
     return json(res.body, res.http);
   }
 

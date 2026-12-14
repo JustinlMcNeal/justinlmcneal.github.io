@@ -50,6 +50,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`39-brain-evals/`](39-brain-evals/) | Not started | Golden cases, decision-quality score, pre-flight for new acts |
 | [`40-brain-end-game/`](40-brain-end-game/) | Not started | **Brain complete**: the whole end game accepted |
 | [`41-crew-specialist-bots/`](41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialist bots under Smojo: KK Support and KK Content/Marketing (drafts only; promote gate $150 + owner promote) |
+| [
 | [`47-ebay-order-finance-sync/`](47-ebay-order-finance-sync/) | Done (2026-12-13) | Keep eBay order and finance sync separate, run finance after orders, and settle labels and later order changes |
 | [`48-sale-channel-qty-sync/`](48-sale-channel-qty-sync/) | Done (2026-12-13) | Automatic quantity sync: sale/cancel/drift pushes current sellable stock, lowers first, capped auto-raise, no Confirm |
 | [`49-listing-text-optimizer/`](49-listing-text-optimizer/) | Done (2026-12-13) | Rewrite eBay titles and descriptions from sales data, apply without Confirm, judge on profit, and retry a later version against the winner |

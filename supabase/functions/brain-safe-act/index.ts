@@ -351,6 +351,7 @@ import {
 } from "../_shared/listingCreateAfterReceiveCore.ts";
 import { LISTING_AUTO_MODE, runListingAuto } from "../_shared/listingTextOptimize.ts";
 import { PRICE_AUTO_APPLY_MODE, runPriceAutoApply } from "../_shared/priceOfferOptimize.ts";
+import { runSellerOfferAuto, runSellerOfferConfirm, runSellerOfferPreview, SELLER_OFFER_AUTO_MODE } from "../_shared/brainSellerOffer.ts";
 import { ACT_TYPE as LISTING_TEXT_AUTO_ACT } from "../_shared/listingTextOptimizeCore.ts";
 import {
   loadEbayVariationChildCandidate,
@@ -367,7 +368,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview" | "listing_create_preview" | "listing_create_confirm" | "listing_create_undo" | "listing_create_publish" | "listing_create_auto" | "listing_auto" | "price_auto_apply";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview" | "listing_create_preview" | "listing_create_confirm" | "listing_create_undo" | "listing_create_publish" | "listing_create_auto" | "listing_auto" | "price_auto_apply" | "seller_offer_preview" | "seller_offer_confirm" | "seller_offer_auto";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -7994,8 +7995,14 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
         authHeader: `Bearer ${supabaseServiceKey}`,
       });
     }
+    if (autoBody?.mode === SELLER_OFFER_AUTO_MODE) {
+      // brain/42 phase 3: seller-initiated offers to watchers (gate, floor, cap, send or draft bells, send log).
+      const r = await runSellerOfferAuto(createClient(supabaseUrl, supabaseServiceKey), autoBody);
+      console.log(LOG_PREFIX, SELLER_OFFER_AUTO_MODE, r.body?.ok === true ? "ok" : String(r.body?.error ?? r.body?.skipped ?? "refused"));
+      return json(r.body, r.status);
+    }
     if (autoBody?.mode !== "listing_create_auto") {
-      return refuse("auto_caller_mode_refused", "Cron and service-key callers may run only listing_create_auto, listing_auto or price_auto_apply.", {}, 403);
+      return refuse("auto_caller_mode_refused", "Cron and service-key callers may run only listing_create_auto, listing_auto, price_auto_apply or seller_offer_auto.", {}, 403);
     }
     const autoService = createClient(supabaseUrl, supabaseServiceKey);
     // Away mode refuses (listing_create_confirm and listing_create_publish are in AWAY_PRICE_ACTS; unreadable refuses).
@@ -8090,8 +8097,14 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "listing_auto"
     : body?.mode === "price_auto_apply"
     ? "price_auto_apply"
+    : body?.mode === "seller_offer_preview"
+    ? "seller_offer_preview"
+    : body?.mode === "seller_offer_confirm"
+    ? "seller_offer_confirm"
+    : body?.mode === "seller_offer_auto"
+    ? "seller_offer_auto"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish", "listing_create_auto"), or "listing_auto", or "price_auto_apply".', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish", "listing_create_auto"), or "listing_auto", or "price_auto_apply", or a seller offer mode ("seller_offer_preview", "seller_offer_confirm", "seller_offer_auto").', {}, 400);
   if (mode === "listing_auto") {
     // brain/49 phase 4: the automatic text write runs only from the cron secret or the exact service key.
     return refuse("unauthorized", "listing_auto runs only from the cron secret or the service key.", { mode }, 401);
@@ -8099,6 +8112,20 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
   if (mode === "price_auto_apply") {
     // brain/54 phase 4: the automatic price / ads / Best Offer / site price write runs only from the cron secret or the exact service key.
     return refuse("unauthorized", "price_auto_apply runs only from the cron secret or the service key.", { mode }, 401);
+  }
+
+  if (mode === "seller_offer_auto") {
+    // brain/42 phase 3: the automatic seller-offer send runs only from the cron secret or the exact service key.
+    return refuse("unauthorized", "seller_offer_auto runs only from the cron secret or the service key.", { mode }, 401);
+  }
+  if (mode === "seller_offer_preview" || mode === "seller_offer_confirm") {
+    // brain/42 phase 3: admin-only seller offer draft bell / one confirmed send (rules in _shared/brainSellerOffer.ts).
+    const sellerService = createClient(supabaseUrl, supabaseServiceKey);
+    const r = mode === "seller_offer_preview"
+      ? await runSellerOfferPreview(sellerService, body)
+      : await runSellerOfferConfirm(sellerService, body);
+    console.log(LOG_PREFIX, mode, r.body?.ok === true ? "ok" : String(r.body?.error ?? "refused"));
+    return json(r.body, r.status);
   }
   if (mode === "listing_create_auto") {
     // brain/52 phase 4: the auto run is cron secret or exact service key only (handled before admin auth).
