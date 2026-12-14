@@ -10,7 +10,15 @@
  *                       stamped on the cycle's latest experiment + 1 'action' bell row
  *   - graduate       -> next_action 'continue' stamped on the cycle's latest row
  * It never moves an experiment to 'active', never calls a marketplace, and never
- * takes a listing down (humans do that). dryRun => zero writes (preview only).
+ * takes a listing down (humans do that).
+ *
+ * Plan 50 (brain/50-revive-relist phase 4): revive itself still writes no listing.
+ * When a step's optimizer auto flag is on, the pass hands that step to plan 49
+ * (title -> listing_auto) or plan 54 (price / ads / Best Offer -> price_auto_apply)
+ * through opts.handoff; those optimizers own floors, caps, churn limits, the write
+ * and restores. A matching proposed row may be activated by them (plan 45 rule).
+ * Frozen coins are never selected; a seasonal off-season SKU is held before step 1.
+ * Handoffs share the cap of 5 new actions per pass. dryRun => no handoff call. dryRun => zero writes (preview only).
  * A quiet pass (nothing to do) writes zero rows.
  *
  * Schema notes (README "Phase 1 findings"):
@@ -40,6 +48,13 @@ import {
   parseReviveStep,
   REVIVE_NIGHTLY_CAP,
   REVIVE_QUIET_DAYS_LONG,
+  isFrozenCoin,
+  openExperimentGate,
+  reviveActionKey,
+  routeForLever,
+  seasonHold,
+  type ReviveAutoFlags,
+  type ReviveRoute,
   type ReviveAction,
   type ReviveBundleRule,
   type ReviveExperimentRow,
@@ -86,14 +101,37 @@ export type RevivePassOptions = {
   /** Optional SKU allow-list (smoke runs). */
   skus?: string[] | null;
   now?: Date;
+  /** Plan 50: optimizer auto flags (brain_settings). Absent => all off (proposal only). */
+  flags?: ReviveAutoFlags | null;
+  /** Plan 50: starts the plan 49 / plan 54 optimizer for one SKU. Absent => proposal only. */
+  handoff?: ReviveHandoff | null;
 };
+
+export type ReviveApplyRoute = Exclude<ReviveRoute, { route: "proposal_only" }>;
+
+export type ReviveHandoffRequest = {
+  sku: string;
+  product_id: string;
+  step: number | null;
+  lever: string;
+  route: ReviveApplyRoute;
+  experiment_id: string | null;
+  dry_run: boolean;
+};
+
+/** ok = the optimizer answered (a refusal is ok); applied = it wrote the change. */
+export type ReviveHandoffResult = { ok: boolean; applied: boolean; code: string };
+
+export type ReviveHandoff = (req: ReviveHandoffRequest) => Promise<ReviveHandoffResult>;
 
 export type ReviveSourceStatus = "ok" | "missing" | "error";
 
 export type RevivePreviewItem = {
   sku: string;
   cycle_key: string;
-  kind: "propose_step" | "propose_end" | "graduate";
+  kind: "propose_step" | "propose_end" | "graduate" | "handoff";
+  route?: string;
+  handoff?: ReviveHandoffResult | null;
   step?: number;
   lever?: string;
   attempt?: number;
@@ -122,6 +160,10 @@ export type RevivePassResult = {
   blocked: Record<string, number>;
   over_cap: number;
   rows_written: number;
+  /** Plan 50: optimizer calls made, changes applied, and failed calls (SKU + code). */
+  handoffs: number;
+  applied: number;
+  handoff_failures: string[];
   sources: Record<string, ReviveSourceStatus>;
   items: RevivePreviewItem[];
 };
@@ -267,6 +309,58 @@ function keyFor(base: string, isTest: boolean): string {
 export function reviveStepDedupeKey(sku: string, cycleKey: string, step: number, lever: string, attempt: number): string {
   const canon = canonicalLever(lever) ?? lever;
   return "revive-step:" + sku + ":" + cycleKey + ":" + step + ":" + canon + ":" + attempt;
+}
+
+/** Plan 50 health: one decision per Eastern day when a revive pass fails. */
+export function reviveFailDedupeKey(now: Date = new Date()): string {
+  return "revive-fail:" + easternDateKey(now);
+}
+
+/** One health decision + bell per Eastern day (dedupe revive-fail:<date>). Never throws; dryRun writes nothing. */
+export async function writeReviveFailHealth(
+  sb: SupabaseClient,
+  info: { dry_run: boolean; errors: string[] },
+  now: Date = new Date(),
+): Promise<{ written: boolean; dedupe_key: string; decision_id: string | null; error: string | null }> {
+  const dedupeKey = reviveFailDedupeKey(now);
+  if (info.dry_run) return { written: false, dedupe_key: dedupeKey, decision_id: null, error: null };
+  const errors = info.errors.slice(0, 5).map((s) => String(s).slice(0, 300));
+  const title = "Revive pass failed";
+  const detail = "The nightly revive pass hit " + info.errors.length + " error(s): " + (errors.join("; ") || "unknown") + ". Revive ended no listing.";
+  const propose = "Check brain-ebay-pulse evaluate logs (revive_error / revive.handoff_failures), fix the cause, then re-run mode evaluate with dry_run first.";
+  try {
+    const d = await insertDecision(sb, {
+      actor: REVIVE_ACTOR,
+      lever: "health",
+      usage_class: "light",
+      status: "proposed",
+      platform: "ebay",
+      dedupe_key: dedupeKey,
+      issue_key: "revive-fail",
+      proposal: propose,
+      rationale: detail,
+      metrics_before: { plan: "brain/50", errors },
+    });
+    const { data, error } = await sb
+      .from("brain_notifications")
+      .upsert({
+        dedupe_key: dedupeKey,
+        theme: "health",
+        severity: "action",
+        sku: null,
+        title,
+        detail,
+        propose,
+        created_for_date: easternDateKey(now),
+        decision_id: d.id,
+        payload: { item_id: "revive-fail", propose_only: true, plan: "brain/50", errors },
+      }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+      .select("dedupe_key");
+    if (error) return { written: false, dedupe_key: dedupeKey, decision_id: d.id, error: "health_bell: " + errText(error) };
+    return { written: Array.isArray(data) && data.length > 0, dedupe_key: dedupeKey, decision_id: d.id, error: null };
+  } catch (e) {
+    return { written: false, dedupe_key: dedupeKey, decision_id: null, error: "health: " + errText(e) };
+  }
 }
 
 export function reviveProposeEndKey(sku: string, cycleKey: string): string {
@@ -501,8 +595,32 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
     blocked: {},
     over_cap: 0,
     rows_written: 0,
+    handoffs: 0,
+    applied: 0,
+    handoff_failures: [],
     sources,
     items: [],
+  };
+  // Smoke runs never call an optimizer (is_test isolation).
+  const flags: ReviveAutoFlags = isTest ? {} : (opts.flags ?? {});
+  const handoff = isTest ? null : (opts.handoff ?? null);
+  const actionKeys = new Set<string>();
+  const callHandoff = async (item: RevivePreviewItem, req: ReviveHandoffRequest): Promise<void> => {
+    if (!handoff) {
+      item.note = "handoff_unavailable";
+      return;
+    }
+    try {
+      const r = await handoff(req);
+      item.handoff = r;
+      result.handoffs += 1;
+      if (r.applied) result.applied += 1;
+      if (!r.ok) result.handoff_failures.push(req.sku + " " + req.lever + " " + r.code);
+    } catch (e) {
+      item.handoff = { ok: false, applied: false, code: "handoff_threw" };
+      result.handoffs += 1;
+      result.handoff_failures.push(req.sku + " " + req.lever + " handoff_threw: " + errText(e).slice(0, 200));
+    }
   };
 
   // ---- Required sources (throw: caller fails open around the whole pass) ----
@@ -515,6 +633,10 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
     }
     if (p.site_only_backorder) {
       bump(result.blocked, "site_only_backorder");
+      return false;
+    }
+    if (isFrozenCoin(p.code)) {
+      bump(result.blocked, "frozen_coin");
       return false;
     }
     return true;
@@ -662,6 +784,8 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
 
   // ---- Per-SKU state machine (pure) ----
   const work: SkuWork[] = [];
+  // Plan 50: open matching proposals whose optimizer is on (plan 45 match rule).
+  const handoffWork: { product: ProductRow; score: number | null; cycleKey: string; row: Row; route: ReviveApplyRoute; lever: string }[] = [];
   for (const p of products) {
     const rows = expBy.get(p.code) ?? [];
     const sales = salesBy.get(p.code) ?? [];
@@ -703,6 +827,18 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
       // A non-cancelled sale since the cycle started also graduates (not only 30d).
       const sinceDays = Math.max(1, Math.ceil((now.getTime() - Date.parse(cycleKey + "T00:00:00Z")) / DAY_MS));
       const soldSinceStart = Number.isFinite(sinceDays) && countNonCancelledSales(sales, now, sinceDays) > 0;
+      if (!soldSinceStart && sellable > 0) {
+        const openCycle = cycleRows.filter((r) => isOpenRow({ status: String(r.status ?? "") }));
+        if (openCycle.length === 1 && openCycle[0].status === "proposed") {
+          const lev = canonicalLever(openCycle[0].lever) ?? String(openCycle[0].lever ?? "");
+          const gate = openExperimentGate(cycleRows.map(toExperimentRow), lev);
+          const route = routeForLever(lev, flags);
+          if (!gate.blocked && route.route !== "proposal_only") {
+            handoffWork.push({ product: p, score, cycleKey, row: openCycle[0], route, lever: lev });
+            continue;
+          }
+        }
+      }
       const action = soldSinceStart
         ? ({ action: "graduate", next_action: "continue", reason: "sale_30d", tried_count: 0, owner_dismissed_count: 0, skipped_count: 0, skips: collectCycleSkips(cycleRows.map(toExperimentRow)) } as ReviveAction)
         : resolveNextReviveAction({ sku: p.code, now, sellable_qty: sellable, sales, cycle_rows: cycleRows.map(toExperimentRow), ctx });
@@ -727,6 +863,11 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
     });
     if (!elig.eligible) {
       bump(result.blocked, elig.reasons[0] ?? "ineligible");
+      continue;
+    }
+    // Season first: a seasonal SKU out of season (or unknown) is held before step 1.
+    if (seasonHold(seasonBy.get(p.code) ?? null).hold) {
+      bump(result.paused, "season_hold");
       continue;
     }
     const cycleKey = today;
@@ -804,11 +945,15 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
       const lever = canonicalLever(a.lever) ?? a.lever;
       const decisionKey = keyFor(reviveStepDedupeKey(p.code, w.cycleKey, a.step, lever, attempt), isTest);
       if (existingStepKeys.has(decisionKey)) continue; // already proposed: idempotent, 0 writes
+      const actionKey = reviveActionKey(p.code, lever, today);
+      if (actionKeys.has(actionKey)) continue;
       if (used >= cap) {
         result.over_cap += 1;
         continue;
       }
       used += 1;
+      actionKeys.add(actionKey);
+      const route = routeForLever(lever, flags);
       const step = checklistStep(a.step);
       const item: RevivePreviewItem = {
         sku: p.code,
@@ -822,6 +967,7 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
         ebay_score: w.score,
         skips: a.skips,
         written: false,
+        route: route.route,
       };
       if (w.isNewCycle) result.started_cycles += 1;
       result.proposals += 1;
@@ -900,10 +1046,14 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
         detail: rationale,
         propose: proposal + ". Dismiss to skip this lever.",
         decisionId: decision.id,
-        payload: { kind: "revive_step", cycle_key: w.cycleKey, step: a.step, lever, attempt, experiment_id: item.experiment_id },
+        payload: { kind: "revive_step", cycle_key: w.cycleKey, step: a.step, lever, attempt, experiment_id: item.experiment_id, route: route.route },
       });
       result.rows_written += 1;
       item.written = true;
+      // Plan 50: start the optimizer for this step (it may activate the matching proposed row).
+      if (route.route !== "proposal_only") {
+        await callHandoff(item, { sku: p.code, product_id: p.id, step: a.step, lever, route, experiment_id: item.experiment_id ?? null, dry_run: false });
+      }
       continue;
     }
 
@@ -1017,6 +1167,40 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
       item.written = true;
       continue;
     }
+  }
+
+  // Plan 50: hand waiting matching proposals to their optimizer (shares the cap). A waiting
+  // proposal is never counted as a try; only the optimizer's applied change is.
+  handoffWork.sort((a, b) => {
+    if (a.score === null && b.score !== null) return 1;
+    if (a.score !== null && b.score === null) return -1;
+    if (a.score !== null && b.score !== null && a.score !== b.score) return a.score - b.score;
+    return a.product.code < b.product.code ? -1 : a.product.code > b.product.code ? 1 : 0;
+  });
+  for (const h of handoffWork) {
+    const actionKey = reviveActionKey(h.product.code, h.lever, today);
+    if (actionKeys.has(actionKey)) continue;
+    if (used >= cap) {
+      result.over_cap += 1;
+      continue;
+    }
+    used += 1;
+    actionKeys.add(actionKey);
+    const item: RevivePreviewItem = {
+      sku: h.product.code,
+      cycle_key: h.cycleKey,
+      kind: "handoff",
+      step: parseReviveStep(h.row.revive_step) ?? undefined,
+      lever: h.lever,
+      ebay_score: h.score,
+      skips: asSkips(h.row.skips),
+      written: false,
+      experiment_id: str(h.row.id),
+      route: h.route.route,
+    };
+    result.items.push(item);
+    if (dryRun) continue;
+    await callHandoff(item, { sku: h.product.code, product_id: h.product.id, step: item.step ?? null, lever: h.lever, route: h.route, experiment_id: str(h.row.id), dry_run: false });
   }
 
   return result;

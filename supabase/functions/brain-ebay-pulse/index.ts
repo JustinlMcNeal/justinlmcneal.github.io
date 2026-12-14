@@ -65,7 +65,7 @@ import {
   loadSkuScores,
   loadWindowOrders,
 } from "../_shared/brainExperiment.ts";
-import { runRevivePass } from "../_shared/brainRevive.ts";
+import { runRevivePass, writeReviveFailHealth, type ReviveAutoFlags, type ReviveHandoff } from "../_shared/brainRevive.ts";
 import { loadGovernorState } from "../_shared/brainGovernor.ts";
 import { createSupportDraft, ingestSupportMessages, isSupportAction, moveSupportDraft, parsePasteBody, SupportError } from "../_shared/brainSupport.ts";
 import { EBAY_API, getAccessToken } from "../_shared/ebayUtils.ts";
@@ -1464,6 +1464,9 @@ type TextOptimizeItem = {
   trial_id?: string | null;
   experiment_id?: string | null;
 };
+
+/** Plan 50: per-call timeout for a revive handoff to listing_auto / price_auto_apply. */
+const REVIVE_HANDOFF_TIMEOUT_MS = 20_000;
 
 async function callListingAuto(
   supabaseUrl: string,
@@ -2951,12 +2954,45 @@ Deno.serve(async (req) => {
       // closed experiments. Fail-open: a revive error never rolls back or fails tonight's closures.
       let revive: Awaited<ReturnType<typeof runRevivePass>> | null = null;
       let reviveError: string | null = null;
+      // Plan 50 (brain/50-revive-relist): title steps hand off to plan 49 listing_auto and price / ads /
+      // Best Offer steps to plan 54 price_auto_apply when that family's auto flag is on (kill switch on).
+      // Revive writes no listing itself and never ends one. One health decision per ET day on failure.
+      let reviveHealth: Awaited<ReturnType<typeof writeReviveFailHealth>> | null = null;
       if (!skipRevive) {
         try {
-          revive = await runRevivePass(service, { dryRun, includeTest, cap: 5 });
+          let reviveFlags: ReviveAutoFlags = {};
+          try {
+            // deno-lint-ignore no-explicit-any
+            const gov = await loadGovernorState(service) as any;
+            const on = gov?.settingsReadable === true && gov.settings?.acts_enabled === true;
+            const ate = on ? (gov.settings.act_type_enabled ?? {}) : {};
+            reviveFlags = {
+              listing_text_auto: ate.ebay_listing_text_auto === true,
+              price_auto: ate.ebay_price_optimize_auto === true,
+              ads_auto: ate.ebay_ads_optimize_auto === true,
+              best_offer_auto: ate.ebay_best_offer_optimize_auto === true,
+            };
+          } catch {
+            reviveFlags = {}; // unreadable settings => proposal only
+          }
+          const reviveHandoff: ReviveHandoff = async (h) => {
+            const body: Record<string, unknown> = { action: "write", product_id: h.product_id, dry_run: h.dry_run, source: "revive" };
+            const r = h.route.route === "plan49_listing_auto"
+              ? await callListingAuto(supabaseUrl, supabaseServiceKey, cronSecret, { ...body, lever: "ebay_title" }, REVIVE_HANDOFF_TIMEOUT_MS)
+              : await callPriceAutoApply(supabaseUrl, supabaseServiceKey, cronSecret, { ...body, channel: "ebay", lever: h.route.price_lever }, REVIVE_HANDOFF_TIMEOUT_MS);
+            const ok = r.http !== null && r.http < 500 && r.body !== null;
+            const applied = ok && !h.dry_run && (r.body?.written === true || r.body?.applied === true);
+            const code = String(r.body?.code ?? r.body?.reason ?? r.body?.error ?? r.error ?? (ok ? "ok" : "http_" + r.http)).slice(0, 120);
+            return { ok, applied, code };
+          };
+          revive = await runRevivePass(service, { dryRun, includeTest, cap: 5, flags: reviveFlags, handoff: reviveHandoff });
         } catch (e) {
           reviveError = e instanceof Error ? e.message : String(e);
           console.error(LOG_PREFIX, "revive_failed", reviveError);
+        }
+        const reviveFailures = reviveError ? [reviveError] : (revive?.handoff_failures ?? []);
+        if (reviveFailures.length && !dryRun && !includeTest) {
+          reviveHealth = await writeReviveFailHealth(service, { dry_run: dryRun, errors: reviveFailures }, evalNow);
         }
       }
       return json({
@@ -2971,6 +3007,7 @@ Deno.serve(async (req) => {
         revive,
         revive_skipped: skipRevive,
         revive_error: reviveError,
+        revive_health: reviveHealth,
       }, result.ok ? 200 : 500);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

@@ -248,11 +248,11 @@ export const AUTOMATION_GROUPS = [
       {
         name: "Revive and relist proposals",
         when: "When a SKU looks dead",
-        does: "Builds a revive checklist or a propose-end package. Ending a listing stays human.",
-        status: "confirm",
-        now: "Smojo, Listings standing order.",
-        later: "KK Listings/Merch proposes. End-listing stays with Justin.",
-        plan: "08",
+        does: "Nightly revive pass on 90-day-quiet eBay SKUs: starts the next fix through the title optimizer (plan 49) or the price, ads and Best Offer optimizer (plan 54) when its auto flag is on, else proposes it. Proposes an end only after an applied try. Ending a listing stays human.",
+        status: "running",
+        now: "Smojo, Listings. Runs inside brain-ebay-pulse evaluate (cron 111), cap 5 actions a night; frozen coins, do-not-list and backorder SKUs skipped.",
+        later: "KK Listings/Merch watches revive bells and the health bell. End-listing stays with Justin.",
+        plan: "08, 50",
       },
       {
         name: "Improved listing photos",

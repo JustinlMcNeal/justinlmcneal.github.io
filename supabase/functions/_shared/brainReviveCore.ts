@@ -791,3 +791,231 @@ export function buildProposeEndPackage(input: ProposeEndInput): ProposeEndResult
     },
   };
 }
+
+// ------------------------------------------------------------------
+// (f) Revive relist rules (brain/50-revive-relist phase 3)
+// ------------------------------------------------------------------
+//
+// Additive layer used by the plan 50 revive pass (phase 4). The plan 08
+// resolver above stays unchanged for older callers. Revive itself writes no
+// listing: the title step hands off to plan 49 (listing_auto) and price, ads
+// and Best Offer steps hand off to plan 54 (price_auto_apply) when that
+// family's auto flag is on; everything else stays a proposal. Never ends.
+
+/** Frozen coin listings: never selected by revive. */
+export const FROZEN_COIN_SKUS = ["KK-0067", "KK-0069", "KK-0067-0069B"] as const;
+/** A keep with no sale waits this long before the next lever. */
+export const KEEP_NO_SALE_WAIT_DAYS = 14;
+/** Statuses that count as a try, but only when the change was applied. */
+export const APPLIED_TRY_STATUSES = ["active", "kept", "reverted", "inconclusive"] as const;
+export const IMAGE_APPLY_UNAVAILABLE = "image_apply_unavailable";
+
+export function isFrozenCoin(sku: unknown): boolean {
+  return (FROZEN_COIN_SKUS as readonly string[]).includes(String(sku ?? "").trim().toUpperCase());
+}
+
+/**
+ * Applied try: status in APPLIED_TRY_STATUSES and the change ran. An active row is
+ * only ever activated after a successful write (plan 45 match rule), so status alone
+ * implies applied unless policy_flags.applied === false.
+ */
+export function isAppliedTry(r: Pick<ReviveExperimentRow, "status" | "policy_flags">): boolean {
+  if (!(APPLIED_TRY_STATUSES as readonly string[]).includes(String(r.status))) return false;
+  const pf = r.policy_flags ?? {};
+  return pf.applied !== false;
+}
+
+export function countAppliedTries(rows: readonly ReviveExperimentRow[] | null | undefined): number {
+  return (rows ?? []).filter(isAppliedTry).length;
+}
+
+/** Season first: seasonal SKU that is out of season (or season unknown) is held before step 1. */
+export function seasonHold(season: ReviveLeverContext["season"]): { hold: boolean; reason: string } {
+  if (!season || season.seasonal !== true) return { hold: false, reason: "not_seasonal_sku" };
+  if (season.in_season === true) return { hold: false, reason: "in_season" };
+  return { hold: true, reason: "off_season" };
+}
+
+/** Checklist order for plan 50: the plan 08 order, minus season (handled first as a hold). */
+export function relistChecklist(): ReviveChecklistStep[] {
+  return reviveChecklist().filter((s) => s.lever !== "season");
+}
+
+export interface ReviveAutoFlags {
+  /** brain_settings ebay_listing_text_auto (plan 49). */
+  listing_text_auto?: boolean | null;
+  /** Plan 54 family flags. */
+  price_auto?: boolean | null;
+  ads_auto?: boolean | null;
+  best_offer_auto?: boolean | null;
+}
+
+export type ReviveRoute =
+  | { route: "plan49_listing_auto"; lever: "title" }
+  | { route: "plan54_price_auto_apply"; lever: string; price_lever: "ebay_price" | "ebay_ads" | "ebay_best_offer" }
+  | { route: "proposal_only"; lever: string; reason: string };
+
+/** Which optimizer (if any) applies a step. Fails closed to proposal_only. */
+export function routeForLever(token: unknown, flags: ReviveAutoFlags | null | undefined): ReviveRoute {
+  const lever = canonicalLever(token);
+  const f = flags ?? {};
+  switch (lever) {
+    case "title":
+      return f.listing_text_auto === true ? { route: "plan49_listing_auto", lever: "title" } : { route: "proposal_only", lever, reason: "listing_text_auto_off" };
+    case "price":
+      return f.price_auto === true ? { route: "plan54_price_auto_apply", lever, price_lever: "ebay_price" } : { route: "proposal_only", lever, reason: "price_auto_off" };
+    case "ads":
+      return f.ads_auto === true ? { route: "plan54_price_auto_apply", lever, price_lever: "ebay_ads" } : { route: "proposal_only", lever, reason: "ads_auto_off" };
+    case "ship_offer":
+      return f.best_offer_auto === true ? { route: "plan54_price_auto_apply", lever, price_lever: "ebay_best_offer" } : { route: "proposal_only", lever, reason: "best_offer_auto_off" };
+    case "image":
+      return { route: "proposal_only", lever, reason: IMAGE_APPLY_UNAVAILABLE };
+    default:
+      return { route: "proposal_only", lever: String(lever ?? token ?? ""), reason: "no_apply_path" };
+  }
+}
+
+/**
+ * Open-experiment gate with the plan 45 matching-proposal exception: a SKU with any
+ * open real row is blocked unless it is exactly one proposed row of the step's lever.
+ */
+export function openExperimentGate(
+  rows: readonly ReviveExperimentRow[] | null | undefined,
+  stepLever: unknown,
+): { blocked: boolean; reason: string; match_id?: string } {
+  const open = (rows ?? []).filter(isOpenRow);
+  if (!open.length) return { blocked: false, reason: "none_open" };
+  if (open.some(isRelaunchRow)) return { blocked: true, reason: "open_relaunch_week" };
+  const want = canonicalLever(stepLever);
+  if (open.length === 1 && open[0].status === "proposed" && want && canonicalLever(open[0].lever) === want) {
+    return { blocked: false, reason: "matching_proposal", match_id: open[0].id ? String(open[0].id) : undefined };
+  }
+  return { blocked: true, reason: "open_experiment" };
+}
+
+/** One revive action per SKU per lever per pass. */
+export function reviveActionKey(sku: string, lever: unknown, passKey: string): string {
+  return "revive:" + String(sku).trim() + ":" + String(canonicalLever(lever) ?? lever ?? "") + ":" + passKey;
+}
+
+/** Worst eBay score first, SKU ascending tie-break, capped. Null score sorts last. */
+export function rankReviveCandidates<T extends { sku: string; ebay_score?: number | null }>(
+  list: readonly T[],
+  cap: number = REVIVE_NIGHTLY_CAP,
+): T[] {
+  const sc = (x: T) => (typeof x.ebay_score === "number" && Number.isFinite(x.ebay_score) ? x.ebay_score : Number.POSITIVE_INFINITY);
+  return [...list].sort((a, b) => sc(a) - sc(b) || (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0)).slice(0, Math.max(0, cap));
+}
+
+export interface RelistResolveInput extends ReviveResolveInput {
+  flags?: ReviveAutoFlags | null;
+  /** True when the SKU is a bundle/backorder/do-not-list exclusion already decided upstream. */
+  excluded_reason?: string | null;
+}
+
+export type RelistAction =
+  | { action: "skip"; reason: string; tried_count: number }
+  | { action: "graduate"; reason: "sale"; tried_count: number }
+  | { action: "hold"; reason: string; next_action: "keep_watching" | "ping_justin"; step?: number; until?: string; tried_count: number }
+  | { action: "wait"; reason: string; step?: number; until?: string; tried_count: number }
+  | { action: "start_step"; step: number; revive_step: string; lever: string; route: ReviveRoute; match_id?: string; skips: ReviveSkip[]; tried_count: number }
+  | { action: "propose_end"; tried_count: number; skips: ReviveSkip[] }
+  | { action: "keep_watching"; reason: "no_applied_try"; tried_count: number; skips: ReviveSkip[] };
+
+/**
+ * Plan 50 next action for one SKU. Order: frozen/excluded skip -> graduate on any
+ * non-cancelled eBay sale since the cycle began (30d window) -> stockout pause ->
+ * season hold -> open rows wait (matching proposal may be activated) -> keep with no
+ * sale waits 14 days -> next applicable lever -> propose_end only with >= 1 applied try.
+ */
+export function resolveRelistAction(input: RelistResolveInput): RelistAction {
+  const now = nowMs(input.now);
+  const at = isoAt(now);
+  const rows = [...(input.cycle_rows ?? [])].sort((a, b) => rowStartTime(a) - rowStartTime(b));
+  const tried = countAppliedTries(rows);
+  if (isFrozenCoin(input.sku)) return { action: "skip", reason: "frozen_coin", tried_count: tried };
+  if (input.excluded_reason) return { action: "skip", reason: String(input.excluded_reason), tried_count: tried };
+
+  if (countNonCancelledSales(input.sales, now, REVIVE_QUIET_DAYS_SHORT) > 0) {
+    return { action: "graduate", reason: "sale", tried_count: tried };
+  }
+  const qty = Number(input.sellable_qty);
+  if (!(Number.isFinite(qty) && qty > 0)) return { action: "wait", reason: "out_of_stock", tried_count: tried };
+
+  const sh = seasonHold(input.ctx.season);
+  if (sh.hold) return { action: "hold", reason: sh.reason, next_action: "keep_watching", tried_count: tried };
+
+  const skips = collectCycleSkips(rows);
+  const addSkip = (step: number, lever: string, reason: string) => {
+    if (!skips.some((s) => s.step === step && s.reason === reason)) skips.push({ step, lever, reason, at });
+  };
+
+  const checklist = relistChecklist();
+  const open = rows.filter(isOpenRow);
+  if (open.length) {
+    const r = open[open.length - 1];
+    const step = parseReviveStep(r.revive_step) ?? undefined;
+    if (open.some(isRelaunchRow)) return { action: "wait", reason: "open_relaunch_week", step, tried_count: tried };
+    const lever = canonicalLever(r.lever);
+    if (open.length === 1 && r.status === "proposed" && lever === "image") {
+      return { action: "wait", reason: IMAGE_APPLY_UNAVAILABLE + "_pending", step, tried_count: tried };
+    }
+    if (open.length === 1 && r.status === "proposed" && lever) {
+      const route = routeForLever(lever, input.flags);
+      const st = checklist.find((c) => c.lever === lever);
+      if (route.route !== "proposal_only" && st) {
+        const gate = openExperimentGate(rows, lever);
+        if (!gate.blocked) {
+          return { action: "start_step", step: st.step, revive_step: st.revive_step, lever: st.lever, route, match_id: gate.match_id, skips, tried_count: tried };
+        }
+      }
+    }
+    return { action: "wait", reason: r.status === "active" ? "step_active" : "proposal_waiting", step, tried_count: tried };
+  }
+
+  // Keep with no sale: wait 14 days, then continue.
+  const lastKept = [...rows].reverse().find((r) => r.status === "kept");
+  if (lastKept) {
+    const until = rowTime(lastKept) + KEEP_NO_SALE_WAIT_DAYS * DAY_MS;
+    if (now < until) return { action: "wait", reason: "keep_no_sale_wait", step: parseReviveStep(lastKept.revive_step) ?? undefined, until: isoAt(until), tried_count: tried };
+  }
+
+  for (const st of checklist) {
+    const stepRows = rows.filter((r) => parseReviveStep(r.revive_step) === st.step || (r.revive_step == null && canonicalLever(r.lever) === st.lever));
+    if (skips.some((s) => s.step === st.step)) continue;
+    if (stepRows.length) {
+      const last = stepRows[stepRows.length - 1];
+      if (isAppliedTry(last)) continue;
+      if (st.lever === "image" && last.status !== "skipped") {
+        addSkip(st.step, st.lever, IMAGE_APPLY_UNAVAILABLE);
+        continue;
+      }
+      if (last.status === "cancelled" && !isDismissReason(last.closed_reason)) {
+        const expiries = stepRows.filter((r) => r.status === "cancelled" && !isDismissReason(r.closed_reason)).length;
+        const until = rowTime(last) + EXPIRY_COOLDOWN_DAYS * DAY_MS;
+        if (expiries <= EXPIRY_MAX_RETRIES && now < until) {
+          return { action: "wait", reason: "expiry_cooldown", step: st.step, until: isoAt(until), tried_count: tried };
+        }
+        if (expiries <= EXPIRY_MAX_RETRIES) {
+          return { action: "start_step", step: st.step, revive_step: st.revive_step, lever: st.lever, route: routeForLever(st.lever, input.flags), skips, tried_count: tried };
+        }
+        addSkip(st.step, st.lever, "expired_unacted_max_retries");
+        continue;
+      }
+      addSkip(st.step, st.lever, String(last.closed_reason ?? last.status ?? "closed"));
+      continue;
+    }
+    const verdict = evaluateLeverSkip(st.lever, input.ctx);
+    if (verdict.kind === "skip") {
+      addSkip(st.step, st.lever, verdict.reason);
+      continue;
+    }
+    if (verdict.kind === "hold") {
+      return { action: "hold", reason: verdict.reason, next_action: verdict.next_action, step: st.step, tried_count: tried };
+    }
+    return { action: "start_step", step: st.step, revive_step: st.revive_step, lever: st.lever, route: routeForLever(st.lever, input.flags), skips, tried_count: tried };
+  }
+
+  if (tried >= 1) return { action: "propose_end", tried_count: tried, skips };
+  return { action: "keep_watching", reason: "no_applied_try", tried_count: tried, skips };
+}
