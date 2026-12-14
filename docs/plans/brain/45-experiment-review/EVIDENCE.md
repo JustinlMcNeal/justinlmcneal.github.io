@@ -21,3 +21,9 @@ Owner approval t182u (Auto-run-gated on). Run by Smojo from DESKTOP-OBNQ0IS. No 
 | auto_revert_executed | false on the run; rows with policy_flags.auto_revert_executed or reverted_on_channel_at: 0 before, 0 after |
 | Drift checks | products price/ebay_price_cents fingerprint identical before/after live run; cron.job fingerprint (jobid, name, schedule, active, md5(command)) identical; 0 drift |
 
+
+## Phase 6 — push + close (2026-12-14)
+
+- Scoped push from a temp worktree off origin/main, no force: commit 4b5beea (0502115..4b5beea). 18 files: migration 20270230, SQL selftest/check, both selftests, brainExperimentCore.ts, brainExperiment.ts, brain-safe-act/index.ts, brain-ebay-pulse/index.ts, experiments.js, brain-learning-loop.md, plan 45 docs, and one plan 45 row added to each of the three indexes.
+- Pre-push in worktree: 45-experiment-review-selftest exit 0; brain-experiment-selftest all checks passed; node --check experiments.js exit 0.
+- README and three indexes Status Done (2026-12-14); Auto-chain off.
