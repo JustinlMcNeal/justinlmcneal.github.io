@@ -34,3 +34,9 @@ Run by Smojo under owner approval t182u (Auto-run-gated on).
 ## Follow-up note
 
 - Source `v_brain_sku_in_season` reported `missing` in the revive pass sources, so the season hold has no live season data yet (no SKU was season-held in this run).
+
+## Phase 6 — push + close (2026-12-14)
+
+- Scoped push from a temp worktree off origin/main, no force: commit 88c2cb4 (9a8b7cc..88c2cb4). 16 files: migration 20270235, SQL selftest/check, 50-revive-relist-selftest.mjs, brainReviveCore.ts, brainRevive.ts, brain-ebay-pulse/index.ts, crewAutomations.js, revive-relist.md runbook, plan 50 docs, and one plan 50 row added to each of the three indexes.
+- Pre-push in worktree: 50-revive-relist-selftest 46 passed, 0 failed (exit 0); node --check crewAutomations.js exit 0.
+- README and three indexes Status Done (2026-12-14); Auto-chain off. No products.html, listingDraft.js or unrelated files pushed.
