@@ -95,3 +95,5 @@ Scoped push from a temp worktree off origin/main, no force. Pushed files (nothin
 - `js/admin/brain/crewAutomations.js` on main was UTF-16 LE; pushed as UTF-8 (same content plus the two plan 47 rows).
 - README.md was accidentally deleted locally during this phase (untracked, unrecoverable) and was reconstructed; the phase 1 findings section is lost.
 - Status Done (2026-12-13) and Auto-chain off on README and the three indexes.
+- Commit `8df844d` pushed to main (f78da62..8df844d), no force. Deployed sources for ebay-sync-orders, ebay-sync-finances, ebay-webhook, ebaySyncCore.ts and ebayOrderCancelAware.ts match main.
+- Node selftest: two source-text checks still expected the pre-phase-7 auth (cron secret poll-only, finance admin-only); updated to the phase 7 behavior; 99/99 pass. `node --check` passes on both JS files.
