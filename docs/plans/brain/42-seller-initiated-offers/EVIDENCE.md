@@ -22,3 +22,11 @@ Owner approval t182u (Auto-run-gated on). Run by Smojo from DESKTOP-OBNQ0IS. No 
 | Crons 96, 97, 111, 113-118 | jobname, schedule, active and md5(command) identical before and after |
 | check.sql | check_1 all true; check_2 anon_any false, auth_write false, rls_on true; check_3 flags true, cap 5; check_6 cron active |
 | Note | An earlier real tick ran before the flag update took (quoting error); it returned flag_off, sent nothing, judge due 0 |
+
+## Phase 6 - push + close (2026-12-13, ~11:50 PM ET)
+
+| Check | Result |
+|---|---|
+| Scoped push | Commit ef63593 on main from temp worktree off origin/main (5a5be5d..ef63593), no force; 19 named files only (migration, 2 SQL scripts, 3 shared files, brain-safe-act and brain-ebay-pulse index.ts, selftest, cron script + SETUP SQL, runbook, plan 42 docs, 3 indexes) |
+| Selftest in worktree | 109 passed, 0 failed |
+| Status | README and three indexes Done (2026-12-13); Auto-chain off |
