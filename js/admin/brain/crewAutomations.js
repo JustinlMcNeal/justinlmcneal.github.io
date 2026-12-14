@@ -263,12 +263,12 @@ export const AUTOMATION_GROUPS = [
       },
       {
         name: "Listing creation",
-        when: "On draft, then Confirm and a separate publish Confirm",
-        does: "Builds channel drafts and creates on eBay only after approval. No auto-publish.",
-        status: "planned",
-        now: "Not started.",
-        later: "KK Listings/Merch drafts. Publish still needs Confirm.",
-        plan: "28",
+        when: "Automatic after Receive Inventory (worker every 10 minutes); manual draft and Confirm still work",
+        does: "Lists each received SKU that has no eBay listing, once, as a complete draft published automatically (single or Color group). Incomplete, licensed-IP, do-not-list and backorder SKUs are held with a reason. Existing listings stay on qty sync.",
+        status: "building",
+        now: "Smojo, Listings. Automatic create after receive (plan 52) goes live after apply and the live proof; plan 28 Confirm path unchanged.",
+        later: "KK Listings/Merch watches holds. Text, photo and price changes stay with their own plans.",
+        plan: "52",
       },
       {
         name: "TikTok Shop listing sync",

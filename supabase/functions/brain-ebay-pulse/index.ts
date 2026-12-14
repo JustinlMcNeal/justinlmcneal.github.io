@@ -130,6 +130,15 @@ import {
   type ParcelImportGapRow,
   type ParcelReceiveGapViewRow,
 } from "../_shared/brainParcelReceiveGap.ts";
+import {
+  easternDate,
+  healthDedupeKey,
+  HEALTH_FAIL_PREFIX,
+  LISTING_CREATE_AUTO_ACT,
+  MAX_ATTEMPTS,
+  nextRetry,
+  WORKER_CLAIM_LIMIT,
+} from "../_shared/listingCreateAfterReceiveCore.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
@@ -143,7 +152,8 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "policy_ingest" = light class (brain/27-policy-guard phase 10): same auth as store, runs before sensors, never on a cron. */
 /** "image_gap_scan" = light class (brain/29-image-pipeline phase 7): same auth as store, runs before sensors, propose-only image_draft bells (max 3/day). */
 /** "qty_raise_scan" = light class (brain/30-restock-raise-acts phase 9): same auth as store, runs before sensors, propose-only qty_raise (max QTY_RAISE_SCAN_DAILY_BELL_CAP/day) + parcel_not_received bells. */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | SiteActMode | TrialMode;
+/** "listing_create_after_receive" = light class (brain/52-listing-create-after-receive phase 5): same auth as store, runs before sensors, queue worker every 10 min that calls brain-safe-act listing_create_auto. */
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | SiteActMode | TrialMode;
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -1072,6 +1082,278 @@ async function runQtyRaiseScan(service: SupabaseClient, opts: { dryRun: boolean 
   };
 }
 
+// BEGIN brain/52-listing-create-after-receive phase 5 — mode "listing_create_after_receive" (LIGHT)
+// Same auth as store (cron secret, admin or exact service key). Dispatches BEFORE runAllSensors.
+//   1. enqueue_listing_create_ready(LISTING_CREATE_SCAN_MAX): self-healing scan. The SQL keeps the go-live rule
+//      (only parcels received on or after brain_listing_create_config.go_live_at; no backfill).
+//   2. claim_listing_create_queue(WORKER_CLAIM_LIMIT, "pulse"): one row per product, oldest first, skip locked,
+//      30-minute stale reclaim.
+//   3. Per row: brain-safe-act listing_create_auto { product_id, queue_id } (service key + cron secret). That mode
+//      owns every guard (kill switch, flag, cap, governor gate, ladder, go-live, core gate) and writes published / held / skipped
+//      on the row. An error keeps the row processing: this worker applies nextRetry backoff (30, 60, 120, 300,
+//      600 s) and marks dead at MAX_ATTEMPTS. A seatbelt refusal (HTTP 200, no outcome: flag off, cap, kill switch,
+//      governor gate) releases the row for a later run without spending an attempt. Rows still claimed past the run budget
+//      are released the same way. 401/403 releases too and counts as a failed run (auth is broken).
+//   4. A dead row or a failed step writes ONE health decision + bell per ET day (healthDedupeKey). A failed note
+//      never changes a listing result. A publish writes only its decision (plan 28 handlers).
+// dry_run: no scan, no claim, no queue write; up to WORKER_CLAIM_LIMIT due rows are previewed through
+// listing_create_auto dry_run. Never calls eBay itself, never withdraws, never edits title, photos, price or ads.
+
+const LISTING_CREATE_AFTER_RECEIVE_MODE = "listing_create_after_receive";
+const LISTING_CREATE_QUEUE_TABLE = "brain_listing_create_queue";
+const LISTING_CREATE_SCAN_MAX = 25;
+const LISTING_CREATE_WORKER_ID = "pulse";
+const LISTING_CREATE_AUTO_CALL_MS = 25_000;
+const LISTING_CREATE_RUN_BUDGET_MS = 90_000;
+const LISTING_CREATE_RELEASE_SECONDS = 600;
+
+type ListingCreateQueueRow = { id: string; product_id: string; status?: string | null; attempt_count?: number | null };
+type ListingCreateRunItem = {
+  queue_id: string;
+  product_id: string;
+  http: number | null;
+  outcome: string;
+  reason: string | null;
+  next: "done" | "retry" | "dead" | "released" | "preview";
+  available_at?: string | null;
+  attempt_count?: number;
+  queue_fix?: string | null;
+};
+
+function lcStr(v: unknown): string | null {
+  return typeof v === "string" && v ? v : null;
+}
+
+async function callListingCreateAuto(
+  supabaseUrl: string,
+  serviceKey: string,
+  cronSecret: string | undefined,
+  body: Record<string, unknown>,
+): Promise<{ http: number | null; body: Record<string, unknown> | null; error: string | null }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), LISTING_CREATE_AUTO_CALL_MS);
+  try {
+    const headers: Record<string, string> = { "content-type": "application/json", authorization: "Bearer " + serviceKey };
+    if (cronSecret) headers["x-cron-secret"] = cronSecret;
+    const res = await fetch(supabaseUrl + "/functions/v1/brain-safe-act", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...body, mode: LISTING_CREATE_AUTO_ACT }),
+      signal: ctrl.signal,
+    });
+    const text = await res.text();
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+    return { http: res.status, body: obj, error: obj ? null : "non_json_response" };
+  } catch (e) {
+    return { http: null, body: null, error: ctrl.signal.aborted ? "timeout" : errMsg(e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Changes only a row this worker still holds (status processing); safe-act may already have finished it. */
+async function patchClaimedListingCreateRow(service: SupabaseClient, id: string, patch: Record<string, unknown>): Promise<string | null> {
+  const { error } = await service.from(LISTING_CREATE_QUEUE_TABLE).update(patch).eq("id", id).eq("status", "processing");
+  return error ? error.message : null;
+}
+
+/** Back to pending in LISTING_CREATE_RELEASE_SECONDS without spending the attempt the claim added. */
+async function releaseListingCreateRow(
+  service: SupabaseClient,
+  row: ListingCreateQueueRow,
+  reason: string,
+  nowMs: number,
+): Promise<{ available_at: string; error: string | null }> {
+  const availableAt = new Date(nowMs + LISTING_CREATE_RELEASE_SECONDS * 1000).toISOString();
+  const error = await patchClaimedListingCreateRow(service, row.id, {
+    status: "pending",
+    locked_at: null,
+    locked_by: null,
+    available_at: availableAt,
+    attempt_count: Math.max(0, Number(row.attempt_count ?? 0) - 1),
+    last_error: ("released: " + reason).slice(0, 2000),
+  });
+  return { available_at: availableAt, error };
+}
+
+/** One health decision + bell per ET day (dedupe listing-create-after-receive-fail:<date>). Never throws. */
+async function writeListingCreateHealthNote(
+  service: SupabaseClient,
+  info: { dead: Array<{ queue_id: string; product_id: string; reason: string | null }>; failures: string[] },
+  nowMs: number,
+): Promise<{ written: boolean; dedupe_key: string; decision_id: string | null; error: string | null }> {
+  const dedupeKey = healthDedupeKey(nowMs);
+  const etDate = easternDate(nowMs);
+  const parts: string[] = [];
+  if (info.dead.length) parts.push(info.dead.length + " queue row(s) dead after " + MAX_ATTEMPTS + " attempts");
+  if (info.failures.length) parts.push("run step failed: " + info.failures.join(", "));
+  const title = "Listing create after receive needs a look";
+  const detail = "The automatic eBay listing create worker hit a problem (" + parts.join("; ") + "). No listing was changed.";
+  const propose = "Check v_listing_create_after_receive_health and brain_listing_create_queue (status dead, last_error), fix the product or setting, then set the row back to pending.";
+  try {
+    const res = await insertDecision(service, {
+      actor: PULSE_ACTOR,
+      lever: "health",
+      usage_class: "light",
+      status: "proposed",
+      platform: "ebay",
+      dedupe_key: dedupeKey,
+      issue_key: HEALTH_FAIL_PREFIX,
+      proposal: propose,
+      rationale: detail,
+      metrics_before: { plan: "brain/52", dead: info.dead, failures: info.failures },
+    });
+    const { data, error } = await service
+      .from("brain_notifications")
+      .upsert({
+        dedupe_key: dedupeKey,
+        theme: "health",
+        severity: "action",
+        sku: null,
+        title,
+        detail,
+        propose,
+        created_for_date: etDate,
+        decision_id: res.id,
+        payload: { item_id: HEALTH_FAIL_PREFIX, propose_only: true, plan: "brain/52", dead: info.dead.length, failures: info.failures },
+      }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+      .select("dedupe_key");
+    if (error) return { written: false, dedupe_key: dedupeKey, decision_id: res.id, error: error.message };
+    return { written: (data || []).length > 0, dedupe_key: dedupeKey, decision_id: res.id, error: null };
+  } catch (e) {
+    return { written: false, dedupe_key: dedupeKey, decision_id: null, error: errMsg(e) };
+  }
+}
+
+async function runListingCreateAfterReceive(
+  service: SupabaseClient,
+  opts: { dryRun: boolean; supabaseUrl: string; serviceKey: string; cronSecret: string | undefined },
+): Promise<{ http: number; body: Record<string, unknown> }> {
+  const started = Date.now();
+  const base = { mode: LISTING_CREATE_AFTER_RECEIVE_MODE, dry_run: opts.dryRun, et_date: easternDate(started), claim_limit: WORKER_CLAIM_LIMIT };
+  const items: ListingCreateRunItem[] = [];
+
+  if (opts.dryRun) {
+    const due = await service.from(LISTING_CREATE_QUEUE_TABLE).select("id, product_id, status, attempt_count")
+      .eq("status", "pending").lte("available_at", new Date(started).toISOString())
+      .order("created_at", { ascending: true }).limit(WORKER_CLAIM_LIMIT);
+    if (due.error) return { http: 500, body: { ok: false, ...base, error: "queue_read_failed", detail: due.error.message, written: 0 } };
+    for (const row of (due.data || []) as ListingCreateQueueRow[]) {
+      const r = await callListingCreateAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { product_id: row.product_id, queue_id: row.id, dry_run: true });
+      items.push({
+        queue_id: row.id,
+        product_id: row.product_id,
+        http: r.http,
+        outcome: lcStr(r.body?.outcome) ?? (lcStr(r.body?.error) ? "refused" : "error"),
+        reason: lcStr(r.body?.reason) ?? lcStr(r.body?.error) ?? r.error,
+        next: "preview",
+      });
+    }
+    return { http: 200, body: { ok: true, ...base, due: items.length, items, written: 0 } };
+  }
+
+  const failures: string[] = [];
+  let scan: Record<string, unknown> | null = null;
+  const scanRes = await service.rpc("enqueue_listing_create_ready", { p_max: LISTING_CREATE_SCAN_MAX });
+  if (scanRes.error) failures.push("scan: " + scanRes.error.message);
+  else scan = scanRes.data && typeof scanRes.data === "object" ? scanRes.data as Record<string, unknown> : null;
+
+  const claimRes = await service.rpc("claim_listing_create_queue", { p_limit: WORKER_CLAIM_LIMIT, p_worker: LISTING_CREATE_WORKER_ID });
+  if (claimRes.error) failures.push("claim: " + claimRes.error.message);
+  const claimed = claimRes.error ? [] : ((claimRes.data || []) as ListingCreateQueueRow[]);
+
+  const dead: Array<{ queue_id: string; product_id: string; reason: string | null }> = [];
+  for (const row of claimed) {
+    const nowMs = Date.now();
+    if (nowMs - started > LISTING_CREATE_RUN_BUDGET_MS) {
+      const rel = await releaseListingCreateRow(service, row, "run_budget", nowMs);
+      items.push({ queue_id: row.id, product_id: row.product_id, http: null, outcome: "released", reason: "run_budget", next: "released", available_at: rel.available_at, queue_fix: rel.error });
+      continue;
+    }
+    const r = await callListingCreateAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { product_id: row.product_id, queue_id: row.id });
+    const outcome = lcStr(r.body?.outcome);
+    const reason = lcStr(r.body?.reason) ?? lcStr(r.body?.error) ?? r.error;
+
+    // Terminal: safe-act wrote the row. Repair only if its queue write failed and the row is still ours.
+    if (outcome === "published" || outcome === "held" || outcome === "skipped") {
+      const q = r.body?.queue as { written?: boolean } | undefined;
+      let fix: string | null = null;
+      if (!q || q.written !== true) {
+        fix = await patchClaimedListingCreateRow(service, row.id, {
+          status: outcome,
+          hold_reason: outcome === "held" ? (reason || "held") : null,
+          locked_at: null,
+          locked_by: null,
+          last_error: null,
+        });
+      }
+      items.push({ queue_id: row.id, product_id: row.product_id, http: r.http, outcome, reason, next: "done", queue_fix: fix });
+      continue;
+    }
+
+    // Auth broken: release (no attempt spent) and report a failed run.
+    if (!outcome && (r.http === 401 || r.http === 403)) {
+      failures.push("listing_create_auto_http_" + r.http);
+      const rel = await releaseListingCreateRow(service, row, "http_" + r.http, nowMs);
+      items.push({ queue_id: row.id, product_id: row.product_id, http: r.http, outcome: "refused", reason, next: "released", available_at: rel.available_at, queue_fix: rel.error });
+      continue;
+    }
+
+    // Seatbelt refusal before any work (kill switch, flag off, cap, governor gate): release without spending an attempt.
+    if (!outcome && r.http === 200 && r.body && r.body.ok === false && lcStr(r.body.error)) {
+      const rel = await releaseListingCreateRow(service, row, String(r.body.error), nowMs);
+      items.push({ queue_id: row.id, product_id: row.product_id, http: r.http, outcome: "refused", reason, next: "released", available_at: rel.available_at, queue_fix: rel.error });
+      continue;
+    }
+
+    // Error (outcome error, 4xx/5xx, timeout, bad JSON): backoff, dead at MAX_ATTEMPTS.
+    const attempts = Math.max(1, Number(row.attempt_count ?? 1));
+    const next = nextRetry(attempts, Date.now());
+    const lastError = String(reason || "listing_create_auto_failed").slice(0, 2000);
+    if (next.status === "dead") {
+      const fix = await patchClaimedListingCreateRow(service, row.id, { status: "dead", locked_at: null, locked_by: null, last_error: lastError });
+      dead.push({ queue_id: row.id, product_id: row.product_id, reason: lastError.slice(0, 200) });
+      items.push({ queue_id: row.id, product_id: row.product_id, http: r.http, outcome: outcome || "error", reason, next: "dead", attempt_count: attempts, queue_fix: fix });
+    } else {
+      const availableAt = new Date(next.availableAtMs).toISOString();
+      const fix = await patchClaimedListingCreateRow(service, row.id, { status: "pending", locked_at: null, locked_by: null, available_at: availableAt, last_error: lastError });
+      items.push({ queue_id: row.id, product_id: row.product_id, http: r.http, outcome: outcome || "error", reason, next: "retry", available_at: availableAt, attempt_count: attempts, queue_fix: fix });
+    }
+  }
+
+  let healthNote: Awaited<ReturnType<typeof writeListingCreateHealthNote>> | null = null;
+  if (dead.length || failures.length) healthNote = await writeListingCreateHealthNote(service, { dead, failures }, Date.now());
+
+  const count = (pred: (i: ListingCreateRunItem) => boolean) => items.filter(pred).length;
+  const ok = failures.length === 0;
+  return {
+    http: ok ? 200 : 500,
+    body: {
+      ok,
+      ...base,
+      scan,
+      claimed: claimed.length,
+      published: count((i) => i.outcome === "published"),
+      held: count((i) => i.outcome === "held"),
+      skipped: count((i) => i.outcome === "skipped"),
+      retried: count((i) => i.next === "retry"),
+      dead: dead.length,
+      released: count((i) => i.next === "released"),
+      items,
+      failures,
+      health_note: healthNote,
+      written: count((i) => i.next !== "released"),
+    },
+  };
+}
+// END brain/52-listing-create-after-receive phase 5
+
 // BEGIN brain/19-new-item-sourcing phase 6 — trial modes (LIGHT)
 // trial_preview / trial_save / trial_reject. Branch BEFORE runAllSensors. No outbound HTTP:
 // only this project's DB (service client). Cron is refused; admin JWT or the exact service key only.
@@ -1408,6 +1690,8 @@ Deno.serve(async (req) => {
       ? "image_gap_scan"
       : body?.mode === "qty_raise_scan"
       ? "qty_raise_scan"
+      : body?.mode === "listing_create_after_receive"
+      ? "listing_create_after_receive"
       : isTrialMode(body?.mode)
       ? body.mode
       : isSiteActMode(body?.mode)
@@ -1757,6 +2041,13 @@ Deno.serve(async (req) => {
   // Dispatches BEFORE runAllSensors. dry_run => zero writes; nothing found => zero rows.
   if (mode === "image_gap_scan") {
     const res = await runImageGapScan(service, { dryRun });
+    return json(res.body, res.http);
+  }
+
+  // brain/52-listing-create-after-receive phase 5 — listing_create_after_receive (light). Same auth as store
+  // (cron secret or admin). Dispatches BEFORE runAllSensors. dry_run => no scan, no claim, no queue write.
+  if (mode === "listing_create_after_receive") {
+    const res = await runListingCreateAfterReceive(service, { dryRun, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
     return json(res.body, res.http);
   }
 

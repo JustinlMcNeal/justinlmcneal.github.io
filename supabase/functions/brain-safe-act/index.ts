@@ -1,5 +1,6 @@
 // brain-safe-act — KK Brain safe acts from the admin bell (brain/04-safe-acts phase 3).
-// Admin-only (requireAdminJson, signed-in admin user; no cron, no service-role callers). POST JSON:
+// Admin-only (requireAdminJson, signed-in admin user; no cron, no service-role callers), except mode
+// listing_create_auto (brain/52 phase 4: cron secret or exact service key only, 401 otherwise). POST JSON:
 //   { mode: "preview", notification_id }  DB-only: recompute sellable qty for a stock_sync bell item
 //                                          and return before/after per SKU. No eBay calls.
 //   { mode: "confirm", notification_id }  re-run every check, then lower eBay qty through the existing
@@ -117,8 +118,15 @@
 // brain/28-listing-creation-pipeline phase 9: listing_create_publish { act_log_id } (awayGate first; act gate listing_create
 // exactly true; policy, do-not-list, backorder, landed cost, evaluatePriceFloor re-checked; ebay-manage-listing publish only
 // on the confirm row's offer; never withdraw). Undo after publish is a human withdraw. See the section after handleListingCreateUndo.
+// brain/52-listing-create-after-receive phase 4: listing_create_auto { product_id, queue_id?, dry_run?, proof_resume? }
+// (cron secret or exact service key only; away gate for listing_create_confirm + listing_create_publish first; kill
+// switch, act_type_enabled.listing_create_auto, daily_caps.listing_create_auto). Ladder (active/ended skipped, draft
+// resumes only with an applied plan 28 confirm act), go-live (before_go_live), pure core gate, category + required
+// aspects via ebay-taxonomy, then plan 28's preview, confirm and publish handlers in order (reused, not forked).
+// Writes brain_listing_create_queue; one hold bell per product per Eastern day. Never withdraws. See the section
+// after handleListingCreatePublish.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
+import { bearerToken, constantTimeEqual, corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { createServiceClient, EBAY_API, getAccessToken } from "../_shared/ebayUtils.ts";
 import { ebayInventoryFetch, isActiveOffer } from "../_shared/inventoryEbayCacheUtils.ts";
 import {
@@ -302,7 +310,21 @@ import {
   LISTING_CREATE_THEME,
   pickFloorVariant,
   planGroupVariants,
+  resolveLandedCost,
 } from "../_shared/brainListingCreateDraft.ts";
+import {
+  BEFORE_GO_LIVE,
+  checkRequiredAspects,
+  chooseCategory,
+  evaluateGate,
+  existingListingAction,
+  holdBellDedupeKey,
+  isGoLiveEligible,
+  latestReceivedAt,
+  LISTING_CREATE_AUTO_ACT,
+  packageWeightFromGrams,
+  planListingShape,
+} from "../_shared/listingCreateAfterReceiveCore.ts";
 import {
   loadEbayVariationChildCandidate,
   validateVariationChildCandidateForQty,
@@ -318,7 +340,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview" | "listing_create_preview" | "listing_create_confirm" | "listing_create_undo" | "listing_create_publish";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview" | "listing_create_preview" | "listing_create_confirm" | "listing_create_undo" | "listing_create_publish" | "listing_create_auto";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -3044,6 +3066,7 @@ async function handleListingCreateConfirm(
   body: any,
   userId: string,
   ctx: ListingCtx,
+  auto?: ListingCreateAutoOpts,
 ): Promise<Response> {
   const base: Record<string, unknown> = { mode: LISTING_CREATE_CONFIRM_MODE, published: false, ebay_call: false };
   const b = body && typeof body === "object" ? body as Record<string, unknown> : {};
@@ -3057,7 +3080,8 @@ async function handleListingCreateConfirm(
 
   // 1) Seatbelts (plan 09): settings readable, kill switch, act_type_enabled.listing_create === true,
   //    daily_caps.listing_create configured (daily_cap_unconfigured refuses) and not reached. Unreadable refuses.
-  const gate = await loadActGate(service, LISTING_CREATE_ACT_TYPE);
+  //    brain/52: only the auto run (auto set) gates on listing_create_auto instead; the manual path is unchanged.
+  const gate = auto ? await loadListingCreateAutoGate(service, 1) : await loadActGate(service, LISTING_CREATE_ACT_TYPE);
   if (!gate.ok) return refuse(gate.code, gate.reason, { ...base, rows_written: 0 });
   const cap = gate.cap;
 
@@ -3316,6 +3340,7 @@ async function handleListingCreateConfirm(
           quantity: row.qty,
           aspects: { ...buildListingAspects(product, listingSections, null), [gp.aspect]: [row.value] },
         },
+        ...autoPackageWeight(auto),
       }, LISTING_CREATE_CONFIRM_ACTIONS);
       const r1 = readEbayStep("create_item", itemCall);
       if (!r1.ok) failure = r1.error;
@@ -3366,7 +3391,7 @@ async function handleListingCreateConfirm(
       aspects: buildListingAspects(product, listingSections, variantColor),
     };
     if (d.description) product_.description = d.description;
-    const itemCall = await callListingCreateEbay(ctx, { action: "create_item", sku: d.code, product: product_ }, LISTING_CREATE_CONFIRM_ACTIONS);
+    const itemCall = await callListingCreateEbay(ctx, { action: "create_item", sku: d.code, product: product_, ...autoPackageWeight(auto) }, LISTING_CREATE_CONFIRM_ACTIONS);
     const itemRes = readStepResult("create_item", itemCall);
     if (!itemRes.ok) failure = itemRes.error;
     else stepsDone.push("create_item");
@@ -3741,6 +3766,7 @@ async function handleListingCreatePublish(
   body: any,
   userId: string,
   ctx: ListingCtx,
+  auto?: ListingCreateAutoOpts,
 ): Promise<Response> {
   const base: Record<string, unknown> = { mode: LISTING_CREATE_PUBLISH_MODE, published: false, ebay_call: false, undo: LISTING_CREATE_PUBLISH_UNDO_NOTE };
   const actLogId = typeof body?.act_log_id === "string" ? body.act_log_id.trim() : "";
@@ -3749,7 +3775,8 @@ async function handleListingCreatePublish(
 
   // 1) Seatbelts (plan 09): settings readable, kill switch, act_type_enabled.listing_create === true
   //    (anything else refuses), daily_caps.listing_create configured and not reached. Unreadable refuses.
-  const gate = await loadActGate(service, LISTING_CREATE_ACT_TYPE);
+  //    brain/52: only the auto run (auto set) gates on listing_create_auto instead; the manual path is unchanged.
+  const gate = auto ? await loadListingCreateAutoGate(service, 1) : await loadActGate(service, LISTING_CREATE_ACT_TYPE);
   if (!gate.ok) return refuse(gate.code, gate.reason, { ...base, rows_written: 0 });
   const cap = gate.cap;
 
@@ -4044,6 +4071,674 @@ async function handleListingCreatePublish(
     backorder,
     cap: { ...cap, used: cap.used + 1, remaining: Math.max(0, cap.remaining - 1) },
   });
+}
+
+// ---------------------------------------------------------------------------
+// brain/52-listing-create-after-receive phase 4: listing_create_auto { product_id, queue_id?, dry_run?, proof_resume? }.
+// Cron secret or the exact service key only (handle() routes it before admin auth; an admin JWT gets 401).
+// The route runs awayGate for listing_create_confirm and listing_create_publish first (both in AWAY_PRICE_ACTS:
+// away on -> away_mode_price_refused, unreadable -> away_mode_unreadable), so the auto run refuses in away mode.
+// Then, fail closed: kill switch acts_enabled, act_type_enabled.listing_create_auto exactly true and
+// daily_caps.listing_create_auto (confirm and publish each count; plan 28's listing_create flag and cap stay
+// for the manual path). Ladder (pure core): active -> skipped (qty sync owns it), ended -> skipped (relist path),
+// draft -> resume publish only with an applied plan 28 confirm act, else held. Go-live: the receiving parcel's
+// inventory_received_at must be on or after brain_listing_create_config.go_live_at (else skipped before_go_live;
+// proof_resume lets only a resumable plan 28 draft through, phase 7). Pure core gate (README order), category
+// (product, peer listings, ebay-taxonomy suggest_category) and required aspects (ebay-taxonomy get_aspects), then
+// plan 28's handleListingCreatePreview, handleListingCreateConfirm and handleListingCreatePublish in order
+// (reused, not forked; Color group when the core says so; package weight from weight_g). Writes the result to
+// brain_listing_create_queue. A hold writes one bell per product per Eastern day (theme listing_create).
+// Never withdraws, never ends, never edits an existing listing.
+// ---------------------------------------------------------------------------
+
+const LISTING_CREATE_AUTO_MODE = "listing_create_auto";
+/** brain_act_log.created_by is a uuid: the auto run stamps this fixed system id (not a user). */
+const LISTING_CREATE_AUTO_ACTOR_ID = "00000000-0000-4000-8000-000000000052";
+const LISTING_CREATE_QUEUE_TABLE = "brain_listing_create_queue";
+const LISTING_CREATE_CONFIG_TABLE = "brain_listing_create_config";
+const LISTING_CREATE_TAXONOMY_FN = "ebay-taxonomy";
+const LISTING_CREATE_AUTO_OPEN_STATUSES: readonly string[] = Object.freeze(["pending", "processing", "held"]);
+
+type ListingCreateAutoOpts = { packageWeightAndSize: { weight: { value: string; unit: "OUNCE" } } | null };
+
+type ListingCreateAutoOutcome = {
+  status: "published" | "held" | "skipped" | "error";
+  reason: string | null;
+  detail: string | null;
+  retryable: boolean;
+};
+
+/** Extra create_item fields for the auto run only (package weight from weight_g). The manual path sends none. */
+function autoPackageWeight(auto?: ListingCreateAutoOpts): Record<string, unknown> {
+  return auto && auto.packageWeightAndSize ? { packageWeightAndSize: auto.packageWeightAndSize } : {};
+}
+
+/** True for the cron secret (x-cron-secret or Bearer) or the exact service key (constant time). */
+function isListingCreateAutoCaller(req: Request, serviceKey: string): boolean {
+  const bearer = bearerToken(req.headers.get("authorization"));
+  const secret = Deno.env.get("CRON_SECRET") || "";
+  if (secret) {
+    if (constantTimeEqual(req.headers.get("x-cron-secret") || "", secret)) return true;
+    if (bearer && constantTimeEqual(bearer, secret)) return true;
+  }
+  return !!serviceKey && !!bearer && constantTimeEqual(bearer, serviceKey);
+}
+
+/**
+ * Away gate for the auto run (one settings read): the run creates and publishes, so it is gated as both
+ * listing_create_confirm and listing_create_publish (AWAY_PRICE_ACTS). Away on -> away_mode_price_refused,
+ * unreadable -> away_mode_unreadable. Returns the refusal, or null when the run may continue.
+ */
+async function listingCreateAutoAwayRefusal(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+): Promise<Response | null> {
+  const state = await loadGovernorState(service);
+  for (const gatedAs of [LISTING_CREATE_CONFIRM_MODE, LISTING_CREATE_PUBLISH_MODE]) {
+    const gate = checkAwayGate(state, gatedAs, null);
+    if (!gate.ok) {
+      console.log(LOG_PREFIX, "away_gate_refused", gate.code, LISTING_CREATE_AUTO_MODE, gatedAs);
+      return refuse(gate.code, gate.message, { mode: LISTING_CREATE_AUTO_MODE, gated_as: gatedAs, away_mode: state.away_mode });
+    }
+  }
+  return null;
+}
+
+/**
+ * Seatbelt gate for the auto run: settings readable, kill switch, act_type_enabled.listing_create_auto, and
+ * daily_caps.listing_create_auto against today's listing_create writes (confirm and publish each count).
+ * need = writes this step still has to make (2 for confirm + publish, 1 for a single step).
+ */
+async function loadListingCreateAutoGate(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  need: number,
+): Promise<ActGate> {
+  const now = new Date();
+  const state = await loadGovernorState(service, now);
+  let counts: { used: number; globalUsed: number | null } | null = null;
+  if (state.settingsReadable && state.settings) {
+    const counted = await countActWritesToday(service, LISTING_CREATE_ACT_TYPE, easternDayStartIso(now), hasGlobalCap(state));
+    if (counted.ok) counts = { used: counted.used, globalUsed: counted.globalUsed };
+    else console.error(LOG_PREFIX, "act_count_failed", counted.error);
+  } else {
+    console.error(LOG_PREFIX, "settings_unavailable", state.error);
+  }
+  const gate = checkActGate(state, LISTING_CREATE_AUTO_ACT, counts);
+  if (!gate.ok) return { ok: false, code: gate.code, reason: gate.message, cap: null };
+  if (gate.remaining < need) {
+    return {
+      ok: false,
+      code: "daily_cap_reached",
+      reason: `Daily cap for ${LISTING_CREATE_AUTO_ACT} has ${gate.remaining} write(s) left; this step needs ${need}.`,
+      cap: null,
+    };
+  }
+  return {
+    ok: true,
+    cap: { used: gate.used, limit: gate.cap, remaining: gate.remaining, family: gate.family, global_cap: gate.globalCap, global_used: gate.globalUsed },
+  };
+}
+
+/** ebay-taxonomy (suggest_category / get_aspects) with the service key. Read only. */
+async function callListingCreateTaxonomy(
+  ctx: ListingCtx,
+  body: Record<string, unknown>,
+  // deno-lint-ignore no-explicit-any
+): Promise<{ ok: boolean; data: any; error: string | null }> {
+  try {
+    const resp = await fetch(`${ctx.supabaseUrl}/functions/v1/${LISTING_CREATE_TAXONOMY_FN}`, {
+      method: "POST",
+      headers: { Authorization: ctx.authHeader, apikey: ctx.supabaseAnonKey, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data || data.success !== true) {
+      return { ok: false, data, error: ("taxonomy_" + String(body.action) + "_failed: HTTP " + resp.status + " " + String(data?.error ?? "")).trim().slice(0, 300) };
+    }
+    return { ok: true, data, error: null };
+  } catch (e) {
+    return { ok: false, data: null, error: ("taxonomy_" + String(body.action) + "_failed: " + errMsg(e)).slice(0, 300) };
+  }
+}
+
+// deno-lint-ignore no-explicit-any
+async function readAutoStep(res: Response): Promise<any> {
+  try {
+    const j = await res.json();
+    return j && typeof j === "object" ? j : { ok: false, error: "unreadable_response" };
+  } catch {
+    return { ok: false, error: "unreadable_response" };
+  }
+}
+
+/** brain_listing_create_config.go_live_at (single row). Unreadable or null = nothing eligible. */
+// deno-lint-ignore no-explicit-any
+async function loadListingCreateGoLive(service: any): Promise<{ at: string | null; error: string | null }> {
+  try {
+    const { data, error } = await service.from(LISTING_CREATE_CONFIG_TABLE).select("go_live_at").limit(1).maybeSingle();
+    if (error) return { at: null, error: "go_live_unreadable: " + String(error.message ?? error) };
+    const v = data?.go_live_at;
+    return { at: v === null || v === undefined || v === "" ? null : String(v), error: null };
+  } catch (e) {
+    return { at: null, error: "go_live_unreadable: " + errMsg(e) };
+  }
+}
+
+/** Latest inventory_received_at of the product's receiving parcel(s): the queue row's import, else stock_ledger parcel_receive rows. */
+async function loadListingCreateReceivedAt(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  productId: string,
+  importId: string | null,
+): Promise<{ at: string | null; importIds: string[]; error: string | null }> {
+  let ids: string[] = importId && UUID_RE.test(importId) ? [importId] : [];
+  if (!ids.length) {
+    const sl = await service
+      .from("stock_ledger")
+      .select("reference_id")
+      .eq("product_id", productId)
+      .eq("reason", "parcel_receive")
+      .gt("change", 0)
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (sl.error) return { at: null, importIds: [], error: "stock_ledger_read_failed: " + String(sl.error.message ?? sl.error) };
+    // deno-lint-ignore no-explicit-any
+    ids = [...new Set((Array.isArray(sl.data) ? sl.data : []).map((r: any) => String(r?.reference_id ?? "").trim()).filter((x: string) => UUID_RE.test(x)))] as string[];
+  }
+  if (!ids.length) return { at: null, importIds: [], error: null };
+  const pi = await service.from("parcel_imports").select("id, inventory_received_at").in("id", ids);
+  if (pi.error) return { at: null, importIds: ids, error: "parcel_imports_read_failed: " + String(pi.error.message ?? pi.error) };
+  // deno-lint-ignore no-explicit-any
+  const at = latestReceivedAt((Array.isArray(pi.data) ? pi.data : []).map((r: any) => r?.inventory_received_at ?? null));
+  return { at, importIds: ids, error: null };
+}
+
+/** The newest applied plan 28 confirm act (create path, offer id stored, not undone) for a draft resume. */
+async function findResumableListingCreateAct(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  productId: string,
+): Promise<{ id: string | null; error: string | null }> {
+  const { data, error } = await service
+    .from("brain_act_log")
+    .select("id, after_text, created_at")
+    .eq("act_type", LISTING_CREATE_ACT_TYPE)
+    .eq("product_id", productId)
+    .eq("status", "applied")
+    .is("undo_of", null)
+    .order("created_at", { ascending: false })
+    .limit(10);
+  if (error) return { id: null, error: "act_lookup_failed: " + String(error.message ?? error) };
+  for (const row of Array.isArray(data) ? data : []) {
+    // deno-lint-ignore no-explicit-any
+    let after: any = {};
+    try {
+      after = typeof row.after_text === "string" ? JSON.parse(row.after_text) : {};
+    } catch {
+      after = {};
+    }
+    if ((after?.route === "create" || after?.route === "create_group") && typeof after.offer_id === "string" && after.offer_id.trim()) {
+      return { id: String(row.id), error: null };
+    }
+  }
+  return { id: null, error: null };
+}
+
+/** One hold bell per product per Eastern day (decision first, then the bell). Failure never changes the result. */
+async function writeListingCreateHoldBell(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  product: any,
+  productId: string,
+  reason: string,
+  detail: string | null,
+  now: Date,
+): Promise<{ created: boolean; dedupe_key: string; notification_id: string | null; error: string | null }> {
+  const dedupeKey = holdBellDedupeKey(productId, now.getTime());
+  try {
+    const ex = await service.from("brain_notifications").select("id").eq("dedupe_key", dedupeKey).maybeSingle();
+    if (!ex.error && ex.data) return { created: false, dedupe_key: dedupeKey, notification_id: String(ex.data.id), error: null };
+    const code = typeof product?.code === "string" ? product.code.trim() : "";
+    const label = code || productId;
+    const why = detail ? `${reason} (${detail})` : reason;
+    const title = `${label} was not listed on eBay: ${reason}`;
+    const text = `Listing create after receive held ${label}: ${why}. Nothing was created on eBay. It retries after the product changes.`;
+    const propose = "Fix the product (cost, weight, photo, specifics or name), or leave it off eBay.";
+    const decisionId = (await insertDecision(service, {
+      actor: "safe-act",
+      lever: LISTING_CREATE_LEVER,
+      usage_class: "light",
+      status: "proposed",
+      sku: code || null,
+      platform: "ebay",
+      proposal: propose,
+      rationale: text,
+      metrics_before: { ebay_status: product?.ebay_status ?? null },
+      metrics_after: { held: true, reason, detail },
+      dedupe_key: dedupeKey,
+      issue_key: `listing-create-${productId}`,
+      is_test: false,
+    })).id;
+    const up = await service
+      .from("brain_notifications")
+      .upsert({
+        dedupe_key: dedupeKey,
+        theme: LISTING_CREATE_THEME,
+        severity: "info",
+        sku: code || null,
+        title,
+        detail: text,
+        propose,
+        payload: { kind: "listing_create_hold", decision_id: decisionId, product_id: productId, product_code: code || null, reason, detail, can_confirm: false },
+        created_for_date: easternDateKey(now),
+        decision_id: decisionId,
+      }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+      .select("id");
+    if (up.error) return { created: false, dedupe_key: dedupeKey, notification_id: null, error: String(up.error.message ?? up.error) };
+    const got = Array.isArray(up.data) ? up.data : [];
+    return { created: got.length > 0, dedupe_key: dedupeKey, notification_id: got.length ? String(got[0].id) : null, error: null };
+  } catch (e) {
+    console.error(LOG_PREFIX, "listing_create_hold_bell_failed", productId, errMsg(e));
+    return { created: false, dedupe_key: dedupeKey, notification_id: null, error: errMsg(e) };
+  }
+}
+
+/**
+ * Writes the outcome to brain_listing_create_queue (the given row, else the product's open row, else a manual
+ * row for a terminal outcome). published / held / skipped are terminal; an error keeps the row's status and
+ * records last_error (the brain-ebay-pulse worker applies the backoff). A failed write never changes the result.
+ */
+async function writeListingCreateQueueResult(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  productId: string,
+  queueId: string | null,
+  outcome: ListingCreateAutoOutcome,
+  result: Record<string, unknown>,
+  now: Date,
+): Promise<{ written: boolean; queue_id: string | null; error: string | null }> {
+  try {
+    let q = service.from(LISTING_CREATE_QUEUE_TABLE).select("id, status, last_result").eq("product_id", productId);
+    q = queueId ? q.eq("id", queueId) : q.in("status", [...LISTING_CREATE_AUTO_OPEN_STATUSES]).order("created_at", { ascending: true });
+    const found = await q.limit(1).maybeSingle();
+    if (found.error) return { written: false, queue_id: null, error: String(found.error.message ?? found.error) };
+    const terminal = outcome.status !== "error";
+    const lastResult = { ...(found.data?.last_result && typeof found.data.last_result === "object" ? found.data.last_result : {}), ...result };
+    if (found.data) {
+      const patch: Record<string, unknown> = { last_result: lastResult };
+      if (terminal) {
+        patch.status = outcome.status;
+        patch.hold_reason = outcome.status === "held" ? (outcome.reason || "held") : null;
+        patch.last_error = null;
+        patch.locked_at = null;
+        patch.locked_by = null;
+      } else {
+        patch.last_error = String(outcome.detail || outcome.reason || "error").slice(0, 2000);
+      }
+      const { error } = await service.from(LISTING_CREATE_QUEUE_TABLE).update(patch).eq("id", found.data.id);
+      return { written: !error, queue_id: String(found.data.id), error: error ? String(error.message ?? error) : null };
+    }
+    if (!terminal) return { written: false, queue_id: null, error: null };
+    const ins = await service
+      .from(LISTING_CREATE_QUEUE_TABLE)
+      .upsert({
+        product_id: productId,
+        source: "manual",
+        status: outcome.status,
+        hold_reason: outcome.status === "held" ? (outcome.reason || "held") : null,
+        dedupe_key: `manual:${productId}:${easternDateKey(now)}`,
+        last_result: lastResult,
+      }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+      .select("id");
+    if (ins.error) return { written: false, queue_id: null, error: String(ins.error.message ?? ins.error) };
+    const got = Array.isArray(ins.data) ? ins.data : [];
+    return { written: got.length > 0, queue_id: got.length ? String(got[0].id) : null, error: null };
+  } catch (e) {
+    return { written: false, queue_id: null, error: errMsg(e) };
+  }
+}
+
+/** Plan 28 refusal codes that mean "fix the product" (held) rather than "try again" (error). */
+const LISTING_CREATE_AUTO_HOLD_MAP: Record<string, string> = {
+  do_not_list: "do_not_list",
+  backorder_blocked: "backorder",
+  missing_landed_cost: "missing_landed_cost",
+  floor_refused: "floor_refused",
+  category_missing: "no_category",
+  group_refused: "variation_manual",
+  variant_required: "variation_manual",
+  variant_not_found: "variation_manual",
+  channel_qty_unavailable: "no_stock",
+  policy_blocked: "policy_blocked",
+};
+
+// deno-lint-ignore no-explicit-any
+function holdReasonFromStep(res: any): string | null {
+  const code = String(res?.error ?? "");
+  if (code === "draft_refused") {
+    const refusals: string[] = Array.isArray(res?.refusals) ? res.refusals.map((x: unknown) => String(x)) : [];
+    if (refusals.includes("do_not_list")) return "do_not_list";
+    if (refusals.includes("backorder_blocked")) return "backorder";
+    if (refusals.includes("missing_landed_cost")) return "missing_landed_cost";
+    if (refusals.includes("policy_blocked") || refusals.includes("policy_unreadable")) return "policy_blocked";
+    if (refusals.includes("floor_refused")) return "floor_refused";
+    if (refusals.includes("no_images") || refusals.includes("missing_code")) return "product_not_ready";
+    if (refusals.includes("group_too_few_variants")) return "variation_manual";
+    return null;
+  }
+  return LISTING_CREATE_AUTO_HOLD_MAP[code] ?? null;
+}
+
+/** listing_create_auto: guards, ladder, go-live, core gate, then plan 28 preview -> confirm -> publish. */
+async function handleListingCreateAuto(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const now = new Date();
+  const base: Record<string, unknown> = { mode: LISTING_CREATE_AUTO_MODE, published: false, ebay_create_call: false };
+  const b = body && typeof body === "object" ? body as Record<string, unknown> : {};
+  const productId = typeof b.product_id === "string" ? b.product_id.trim() : "";
+  const queueIdRaw = typeof b.queue_id === "string" ? b.queue_id.trim() : "";
+  if (!UUID_RE.test(productId)) return refuse("invalid_product_id", "product_id must be a product uuid.", { ...base, rows_written: 0 }, 400);
+  if (queueIdRaw && !UUID_RE.test(queueIdRaw)) return refuse("invalid_queue_id", "queue_id must be a brain_listing_create_queue uuid when given.", { ...base, rows_written: 0 }, 400);
+  const queueId = queueIdRaw || null;
+  const dryRun = b.dry_run === true;
+  const proofResume = b.proof_resume === true;
+  base.product_id = productId;
+  base.queue_id = queueId;
+  base.dry_run = dryRun;
+  const steps: Record<string, unknown> = {};
+  const facts: Record<string, unknown> = {};
+
+  // 1) Seatbelts first: kill switch, act_type_enabled.listing_create_auto, daily_caps.listing_create_auto.
+  //    A refusal writes nothing (the worker leaves the row for a later run).
+  const gate0 = await loadListingCreateAutoGate(service, 1);
+  if (!gate0.ok) return refuse(gate0.code, gate0.reason, { ...base, rows_written: 0 });
+
+  // deno-lint-ignore no-explicit-any
+  let product: any = null;
+  const finish = async (outcome: ListingCreateAutoOutcome): Promise<Response> => {
+    const result: Record<string, unknown> = {
+      plan: "brain/52",
+      mode: LISTING_CREATE_AUTO_MODE,
+      outcome: outcome.status,
+      reason: outcome.reason,
+      detail: outcome.detail,
+      retryable: outcome.retryable,
+      at: now.toISOString(),
+      product_code: product?.code ?? null,
+      facts,
+      steps,
+    };
+    if (dryRun) {
+      return json({ ok: outcome.status !== "error", ...base, outcome: outcome.status, reason: outcome.reason, detail: outcome.detail, retryable: outcome.retryable, facts, steps, queue: { written: false }, hold_bell: null });
+    }
+    let bell: Awaited<ReturnType<typeof writeListingCreateHoldBell>> | null = null;
+    if (outcome.status === "held") bell = await writeListingCreateHoldBell(service, product, productId, outcome.reason || "held", outcome.detail, now);
+    const queue = await writeListingCreateQueueResult(service, productId, queueId, outcome, result, now);
+    if (queue.error) console.error(LOG_PREFIX, "listing_create_queue_write_failed", productId, queue.error);
+    console.log(LOG_PREFIX, LISTING_CREATE_AUTO_MODE, productId, outcome.status, outcome.reason ?? "");
+    const payload = {
+      ...base,
+      outcome: outcome.status,
+      reason: outcome.reason,
+      detail: outcome.detail,
+      retryable: outcome.retryable,
+      facts,
+      steps,
+      queue,
+      hold_bell: bell,
+    };
+    return outcome.status === "error"
+      ? json({ ok: false, error: outcome.reason || "listing_create_auto_failed", ...payload })
+      : json({ ok: true, ...payload });
+  };
+  const fail = (reason: string, detail: string | null) => finish({ status: "error", reason, detail, retryable: true });
+  const hold = (reason: string, detail: string | null) => finish({ status: "held", reason, detail, retryable: false });
+  const skip = (reason: string, detail: string | null) => finish({ status: "skipped", reason, detail, retryable: false });
+
+  // 2) The queue row when given (must belong to this product), then the product (any read error retries).
+  let importId: string | null = null;
+  if (queueId) {
+    const qr = await service.from(LISTING_CREATE_QUEUE_TABLE).select("id, product_id, import_id").eq("id", queueId).maybeSingle();
+    if (qr.error) return refuse("queue_lookup_failed", String(qr.error.message ?? qr.error), { ...base, rows_written: 0 });
+    if (!qr.data || qr.data.product_id !== productId) {
+      return refuse("queue_row_mismatch", "queue_id is not a queue row for this product.", { ...base, rows_written: 0 }, 400);
+    }
+    importId = typeof qr.data.import_id === "string" ? qr.data.import_id : null;
+  }
+  const pr = await service.from("products").select("*").eq("id", productId).maybeSingle();
+  if (pr.error) return await fail("product_lookup_failed", String(pr.error.message ?? pr.error));
+  if (!pr.data) return await skip("product_not_found", null);
+  product = pr.data;
+  const code = typeof product.code === "string" ? product.code.trim() : "";
+  base.code = code || null;
+  facts.ebay_status = product.ebay_status ?? null;
+
+  // 3) Existing-listing ladder. Never a second listing: active -> skipped, ended -> skipped, draft resumes
+  //    only with an applied plan 28 confirm act.
+  let resumeActId: string | null = null;
+  if (String(product.ebay_status ?? "").trim().toLowerCase() === "draft") {
+    const ra = await findResumableListingCreateAct(service, productId);
+    if (ra.error) return await fail("act_lookup_failed", ra.error);
+    resumeActId = ra.id;
+  }
+  const ladder = existingListingAction(product.ebay_status, { hasResumableConfirmAct: !!resumeActId });
+  facts.ladder = ladder.action;
+  if (ladder.action === "skip") return await skip(ladder.reason, String(product.ebay_status ?? ""));
+  if (ladder.action === "hold") return await hold(ladder.reason, String(product.ebay_status ?? ""));
+
+  // 4) Go-live: the receiving parcel must be received on or after go_live_at (no backfill). Only phase 7's
+  //    proof may resume an existing plan 28 draft (proof_resume) without it; it can never create.
+  const goLive = await loadListingCreateGoLive(service);
+  const received = await loadListingCreateReceivedAt(service, productId, importId);
+  if (received.error) return await fail("received_lookup_failed", received.error);
+  facts.go_live_at = goLive.at;
+  facts.received_at = received.at;
+  const proofBypass = proofResume && ladder.action === "resume_publish";
+  facts.proof_resume = proofBypass;
+  if (!proofBypass && !isGoLiveEligible(received.at, goLive.at)) {
+    return await skip(BEFORE_GO_LIVE, goLive.error ?? (goLive.at ? `received ${received.at ?? "never"} < go_live ${goLive.at}` : "go_live_at not set"));
+  }
+
+  // 5) Facts for the pure core gate (DB only, before any eBay read).
+  const vr = await service
+    .from("product_variants")
+    .select("id, product_id, option_name, option_value, is_active, unit_cost_override_cents, preview_image_url")
+    .eq("product_id", productId);
+  if (vr.error) return await fail("variant_lookup_failed", String(vr.error.message ?? vr.error));
+  // deno-lint-ignore no-explicit-any
+  const activeVariants: any[] = (Array.isArray(vr.data) ? vr.data : []).filter((v: any) => v && v.is_active !== false);
+  // deno-lint-ignore no-explicit-any
+  const withQty: any[] = [];
+  for (const v of activeVariants) {
+    const gq = await service.rpc(BUNDLE_CREATE_QTY_RPC, { p_variant_id: v.id });
+    if (gq.error) return await fail("channel_qty_unavailable", String(gq.error.message ?? gq.error));
+    const n = gq.data === null || gq.data === undefined || gq.data === "" ? NaN : Number(gq.data);
+    withQty.push({ ...v, qty: Number.isFinite(n) ? Math.trunc(n) : 0 });
+  }
+  const shape = planListingShape(withQty, null);
+  facts.shape = shape;
+  // deno-lint-ignore no-explicit-any
+  const stocked = withQty.filter((v: any) => (v.qty ?? 0) > 0);
+  // deno-lint-ignore no-explicit-any
+  let floorVariant: any = null;
+  if (shape.shape === "group") floorVariant = pickFloorVariant(product, stocked);
+  else if (shape.shape === "single") floorVariant = shape.variantId ? withQty.find((v) => String(v.id) === shape.variantId) ?? null : (withQty.length === 1 ? withQty[0] : null);
+  const landed = resolveLandedCost(product, floorVariant);
+  const gal = await service.from("product_gallery_images").select("url, position, is_active").eq("product_id", productId);
+  if (gal.error) return await fail("gallery_lookup_failed", String(gal.error.message ?? gal.error));
+  const galleryRows = Array.isArray(gal.data) ? gal.data : [];
+  const photoUrls = [
+    product.primary_image_url,
+    product.catalog_image_url,
+    // deno-lint-ignore no-explicit-any
+    ...galleryRows.filter((g: any) => g && g.is_active !== false).sort((a: any, c: any) => Number(a.position ?? 0) - Number(c.position ?? 0)).map((g: any) => g.url),
+  ];
+  let backorderBlocked = true;
+  try {
+    const bo = await checkSiteBackorderGuard(service, { productId, action: "relist" });
+    backorderBlocked = !(bo.allowed === true && bo.flag === "clear");
+  } catch (e) {
+    backorderBlocked = true;
+    facts.backorder_error = errMsg(e);
+  }
+  const doNotList = product.ebay_do_not_list !== false; // fail closed: only exactly false is clear
+  const isBackorder = backorderBlocked || product.site_only_backorder === true;
+  const pre = evaluateGate({
+    name: product.name,
+    weight_g: product.weight_g,
+    landedCost: landed,
+    photoUrls,
+    ebay_do_not_list: doNotList,
+    is_backorder: isBackorder,
+    // Placeholders: category, specifics and floor are resolved below (after the cheap DB checks pass).
+    category: { categoryId: "pending", source: "product" },
+    aspectsCheck: { ok: true, missing: [] },
+    floorOk: true,
+    shape: ladder.action === "resume_publish" ? { shape: "single", variantId: null, qty: 1 } : shape,
+  });
+  if (!pre.ok) return await hold(pre.reason, pre.detail);
+  facts.real_photos = pre.photos.length;
+  const autoOpts: ListingCreateAutoOpts = { packageWeightAndSize: packageWeightFromGrams(product.weight_g) };
+
+  // 6) Draft resume: publish the applied plan 28 confirm act (publish re-checks every guard). Never withdraw.
+  if (ladder.action === "resume_publish" && resumeActId) {
+    facts.resume_act_log_id = resumeActId;
+    if (dryRun) return await skip("dry_run_would_resume_publish", resumeActId);
+    const pubRes = await readAutoStep(await handleListingCreatePublish(service, { act_log_id: resumeActId }, LISTING_CREATE_AUTO_ACTOR_ID, ctx, autoOpts));
+    steps.publish = { ok: pubRes.ok === true, error: pubRes.error ?? null, listing_id: pubRes.listing_id ?? null, publish_log_id: pubRes.publish_log_id ?? null };
+    if (pubRes.ok === true) {
+      base.published = true;
+      return await finish({ status: "published", reason: "resumed_draft", detail: pubRes.listing_id ? String(pubRes.listing_id) : null, retryable: false });
+    }
+    if (pubRes.error === "already_published") return await skip("already_published", null);
+    const h = holdReasonFromStep(pubRes);
+    if (h) return await hold(h, String(pubRes.reason ?? pubRes.error ?? ""));
+    return await fail(String(pubRes.error ?? "publish_failed"), String(pubRes.detail ?? pubRes.reason ?? "").slice(0, 400) || null);
+  }
+
+  // 7) Category: product ebay_category_id, then the most used among our active listings with the same internal
+  //    category_id, then the ebay-taxonomy suggest_category top hit. Never invented.
+  let peers: Array<{ ebay_category_id: string; count: number }> = [];
+  let suggestions: Array<{ categoryId?: string | null }> = [];
+  const ownCategory = product.ebay_category_id != null ? String(product.ebay_category_id).trim() : "";
+  if (!ownCategory && product.category_id != null && String(product.category_id).trim()) {
+    const pe = await service
+      .from("products")
+      .select("ebay_category_id")
+      .eq("category_id", product.category_id)
+      .eq("ebay_status", "active")
+      .not("ebay_category_id", "is", null)
+      .limit(500);
+    if (pe.error) return await fail("peer_category_lookup_failed", String(pe.error.message ?? pe.error));
+    // deno-lint-ignore no-explicit-any
+    peers = (Array.isArray(pe.data) ? pe.data : []).map((r: any) => ({ ebay_category_id: String(r.ebay_category_id ?? "").trim(), count: 1 })).filter((r) => r.ebay_category_id);
+  }
+  if (!ownCategory && !peers.length) {
+    const sc = await callListingCreateTaxonomy(ctx, { action: "suggest_category", query: String(product.name ?? "").slice(0, 120) });
+    if (!sc.ok) return await fail("taxonomy_unavailable", sc.error);
+    suggestions = Array.isArray(sc.data?.suggestions) ? sc.data.suggestions : [];
+  }
+  const category = chooseCategory({ productCategoryId: ownCategory || null, peers, suggestions });
+  facts.category = category;
+  if (!category) return await hold("no_category", "no product, peer or taxonomy category");
+
+  // 8) Required item specifics: plan 28 buildListingAspects plus eBay's required aspects for the category.
+  const sectionRows = await loadListingSections(service, product.id);
+  let colorValue: string | null = null;
+  if (shape.shape === "single" && floorVariant && /colou?r/i.test(String(floorVariant.option_name ?? "Color"))) colorValue = String(floorVariant.option_value ?? "") || null;
+  const aspects: Record<string, unknown> = { ...buildListingAspects(product, sectionRows, colorValue) };
+  // deno-lint-ignore no-explicit-any
+  if (shape.shape === "group") aspects.Color = stocked.map((v: any) => String(v.option_value ?? "")).filter((x: string) => !!x);
+  const ga = await callListingCreateTaxonomy(ctx, { action: "get_aspects", categoryId: category.categoryId });
+  if (!ga.ok) return await fail("taxonomy_unavailable", ga.error);
+  const aspectsCheck = checkRequiredAspects(aspects, Array.isArray(ga.data?.aspects) ? ga.data.aspects : []);
+  facts.missing_specifics = aspectsCheck.missing;
+
+  // 9) Price floor (plan 28 builder; price = site price unless the floor lifts it). Policy is checked for real
+  //    by plan 28's preview and confirm; this pass only reads the floor.
+  const sitePriceCents = product.price === null || product.price === undefined || product.price === "" || !Number.isFinite(Number(product.price))
+    ? null
+    : Math.round(Number(product.price) * 100);
+  const floorPass = buildListingDraft({
+    product,
+    variant: floorVariant,
+    gallery: galleryRows,
+    sections: sectionRows,
+    // deno-lint-ignore no-explicit-any
+    variationValues: shape.shape === "group" ? stocked.map((v: any) => String(v.option_value ?? "")) : null,
+    priceCents: sitePriceCents,
+    policy: { allowed: true, blocks: [], warns: [], refusal: null },
+    backorderBlocked: false,
+  });
+  const floorOk = !!floorPass.floor && floorPass.floor.refused !== true && floorPass.floor.price != null;
+  facts.price = floorPass.floor?.price ?? null;
+  facts.site_price_cents = sitePriceCents;
+
+  // 10) Full gate in README order.
+  const gate = evaluateGate({
+    name: product.name,
+    weight_g: product.weight_g,
+    landedCost: landed,
+    photoUrls,
+    ebay_do_not_list: doNotList,
+    is_backorder: isBackorder,
+    category,
+    aspectsCheck,
+    floorOk,
+    shape,
+  });
+  if (!gate.ok) return await hold(gate.reason, gate.detail);
+  if (dryRun) return await skip("dry_run_would_create", `${shape.shape} in category ${category.categoryId}`);
+
+  // 11) Confirm and publish each count against daily_caps.listing_create_auto: need room for both.
+  const gate2 = await loadListingCreateAutoGate(service, 2);
+  if (!gate2.ok) return refuse(gate2.code, gate2.reason, { ...base, rows_written: 0, facts });
+
+  // 12) Plan 28 preview (DB only; decision + listing_create bell). Group when the core says so.
+  const previewBody: Record<string, unknown> = { product_id: productId, group: shape.shape === "group" };
+  if (shape.shape === "single" && floorVariant?.id) previewBody.variant_id = String(floorVariant.id);
+  if (sitePriceCents != null) previewBody.price_cents = sitePriceCents;
+  const prev = await readAutoStep(await handleListingCreatePreview(service, previewBody));
+  steps.preview = { ok: prev.ok === true, error: prev.error ?? null, notification_id: prev.notification_id ?? null, decision_id: prev.decision_id ?? null };
+  if (prev.ok !== true) {
+    const h = holdReasonFromStep(prev);
+    if (h) return await hold(h, String(prev.reason ?? prev.error ?? ""));
+    return await fail(String(prev.error ?? "preview_failed"), String(prev.detail ?? prev.reason ?? "").slice(0, 400) || null);
+  }
+  const notificationId = typeof prev.notification_id === "string" ? prev.notification_id : "";
+  if (!UUID_RE.test(notificationId)) return await fail("preview_bell_missing", null);
+
+  // 13) Plan 28 confirm (create_item + create_offer, or the Color group; offline draft). Package weight from weight_g.
+  base.ebay_create_call = true;
+  const conf = await readAutoStep(await handleListingCreateConfirm(service, { notification_id: notificationId, category_id: category.categoryId }, LISTING_CREATE_AUTO_ACTOR_ID, ctx, autoOpts));
+  steps.confirm = { ok: conf.ok === true, error: conf.error ?? null, act_log_id: conf.act_log_id ?? null, offer_id: conf.offer_id ?? null, steps_done: conf.steps_done ?? null };
+  if (conf.ok !== true) {
+    if (conf.error === "already_on_ebay") return await skip("already_on_ebay", String(conf.ebay_status ?? ""));
+    const h = holdReasonFromStep(conf);
+    if (h) return await hold(h, String(conf.reason ?? conf.error ?? ""));
+    return await fail(String(conf.error ?? "confirm_failed"), String(conf.detail ?? conf.reason ?? "").slice(0, 400) || null);
+  }
+  const actLogId = typeof conf.act_log_id === "string" ? conf.act_log_id : "";
+  if (!UUID_RE.test(actLogId)) return await fail("confirm_act_not_logged", "draft created but its act row is missing; the next run holds it as draft_not_resumable");
+
+  // 14) Plan 28 publish on the confirm row's offer. A failure leaves the draft for the next run to resume.
+  const pub = await readAutoStep(await handleListingCreatePublish(service, { act_log_id: actLogId }, LISTING_CREATE_AUTO_ACTOR_ID, ctx, autoOpts));
+  steps.publish = { ok: pub.ok === true, error: pub.error ?? null, listing_id: pub.listing_id ?? null, publish_log_id: pub.publish_log_id ?? null };
+  if (pub.ok === true) {
+    base.published = true;
+    return await finish({ status: "published", reason: shape.shape === "group" ? "created_group" : "created", detail: pub.listing_id ? String(pub.listing_id) : null, retryable: false });
+  }
+  if (pub.error === "already_published") return await skip("already_published", null);
+  const h = holdReasonFromStep(pub);
+  if (h) return await hold(h, String(pub.reason ?? pub.error ?? ""));
+  return await fail(String(pub.error ?? "publish_failed"), String(pub.detail ?? pub.reason ?? "").slice(0, 400) || null);
 }
 
 // ---------------------------------------------------------------------------
@@ -7106,6 +7801,29 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
   }
 
   const authHeader = req.headers.get("authorization") || "";
+  // brain/52 phase 4: listing_create_auto is the only mode a cron secret or the exact service key may run.
+  // Any other mode from those callers keeps the old refusal; an admin JWT asking for it gets 401 below.
+  if (isListingCreateAutoCaller(req, supabaseServiceKey)) {
+    // deno-lint-ignore no-explicit-any
+    let autoBody: any = null;
+    try {
+      autoBody = await req.json();
+    } catch {
+      return refuse("invalid_json", "Body must be JSON: { mode: \"listing_create_auto\", product_id }.", {}, 400);
+    }
+    if (autoBody?.mode !== "listing_create_auto") {
+      return refuse("auto_caller_mode_refused", "Cron and service-key callers may run only listing_create_auto.", {}, 403);
+    }
+    const autoService = createClient(supabaseUrl, supabaseServiceKey);
+    // Away mode refuses (listing_create_confirm and listing_create_publish are in AWAY_PRICE_ACTS; unreadable refuses).
+    const awayAuto = await listingCreateAutoAwayRefusal(autoService);
+    if (awayAuto) return awayAuto;
+    return await handleListingCreateAuto(autoService, autoBody, {
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader: `Bearer ${supabaseServiceKey}`,
+    });
+  }
   if (!authHeader) return refuse("unauthorized", "Sign in as admin first.", {}, 401);
   const admin = await requireAdminJson(createClient, supabaseUrl, supabaseAnonKey, authHeader, LOG_PREFIX);
   if (!admin.ok) {
@@ -7183,8 +7901,14 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "listing_create_undo"
     : body?.mode === "listing_create_publish"
     ? "listing_create_publish"
+    : body?.mode === "listing_create_auto"
+    ? "listing_create_auto"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish").', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish", "listing_create_auto").', {}, 400);
+  if (mode === "listing_create_auto") {
+    // brain/52 phase 4: the auto run is cron secret or exact service key only (handled before admin auth).
+    return refuse("unauthorized", "listing_create_auto runs only from the cron secret or the service key.", { mode }, 401);
+  }
   if (mode === "settings_update") {
     // Not gated by the kill switch: this is how acts_enabled gets turned back on.
     return await handleSettingsUpdate(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
