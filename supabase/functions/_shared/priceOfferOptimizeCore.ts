@@ -49,7 +49,28 @@ export const CHAMPION_REST_DAYS = 14;
 export const SITE_FEE_RATE = 0.029;
 export const SITE_FIXED_FEE_USD = 0.30;
 
-export const PROTECTED_CAMPAIGN_IDS: readonly string[] = ["4743005716017", "4742943564017", "4813202156017"];
+// Post-close hardening (2026-12-13): the three ids previously listed here (4743005716017, 4742943564017,
+// 4813202156017) do not exist on eBay. The coin ads live in shared campaign 168415840017 "KK Promoted General",
+// where only the coin listings are frozen; other listings in it stay changeable within the caps.
+export const PROTECTED_CAMPAIGN_IDS: readonly string[] = [];
+export const SHARED_COIN_CAMPAIGN_ID = "168415840017";
+export const PROTECTED_COIN_LISTING_IDS: readonly string[] = ["377636106571", "377636107901", "377722042996"];
+export const PROTECTED_COIN_SKUS: readonly string[] = ["KK-0067", "KK-0069", "KK-0067-0069B"];
+export const PROMOTION_MARKETPLACE_SUFFIX = "@EBAY_US";
+
+/** Promotion ids are compared with the @EBAY_US marketplace suffix (eBay 404s on bare ids). */
+export function normalizePromotionId(id: unknown): string {
+  const s = String(id ?? "").trim();
+  if (!s) return "";
+  return s.includes("@") ? s.toUpperCase().replace(/^([^@]+)@/, (_, a) => a + "@") : s + PROMOTION_MARKETPLACE_SUFFIX;
+}
+
+/** Coin listings protected by listing id or SKU, independent of any promo or campaign read. */
+export function isProtectedCoinListing(listingId: unknown, ...skus: unknown[]): boolean {
+  const l = String(listingId ?? "").trim();
+  if (l && PROTECTED_COIN_LISTING_IDS.includes(l)) return true;
+  return skus.some((s) => PROTECTED_COIN_SKUS.includes(String(s ?? "").trim().toUpperCase()));
+}
 export const PROTECTED_PROMOTION_IDS: readonly string[] = ["1616568917307", "1616568972607"];
 
 export const RETRY_EXTRA_ATTEMPTS = 2;
@@ -141,9 +162,11 @@ export type SkipReason =
   | "flag_off" | "do_not_list" | "backorder" | "inactive" | "no_listing" | "no_stock" | "no_price"
   | "open_experiment" | "recent_text_change" | "protected_promo";
 
-export function isProtected(c: Pick<Candidate, "campaignIds" | "promotionIds">): boolean {
+export function isProtected(c: Pick<Candidate, "campaignIds" | "promotionIds"> & Partial<Pick<Candidate, "listingId" | "sku">>): boolean {
+  if (isProtectedCoinListing(c.listingId, c.sku)) return true;
+  const promos = PROTECTED_PROMOTION_IDS.map(normalizePromotionId);
   return (c.campaignIds ?? []).some((id) => PROTECTED_CAMPAIGN_IDS.includes(String(id)))
-    || (c.promotionIds ?? []).some((id) => PROTECTED_PROMOTION_IDS.includes(String(id)));
+    || (c.promotionIds ?? []).some((id) => promos.includes(normalizePromotionId(id)));
 }
 
 export function isWithinDays(iso: string | null | undefined, days: number, nowMs: number): boolean {

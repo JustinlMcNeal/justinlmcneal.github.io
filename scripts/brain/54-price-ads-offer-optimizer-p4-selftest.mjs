@@ -428,6 +428,27 @@ await check("guard: protected coin campaign / promotion listing refuses; unreada
   return ra.body.error === "protected_promo" && rb.body.error === "protected_promo" && rc.body.error === "protected_unknown" && rd.body.error === "protected_unknown"
     && a.eb.calls.length + b.eb.calls.length + c.eb.calls.length + d.eb.calls.length === 0;
 });
+await check("hardening: coin listings refused by listing id / SKU even when protected reads return nothing", async () => {
+  for (const [code, lid] of [["KK-0067", "377636106571"], ["KK-0069", "377636107901"], ["KK-0067-0069B", "377722042996"]]) {
+    for (const lever of ["ebay_price", "ebay_ads", "ebay_best_offer"]) {
+      const s = setup({ product: { code, ebay_sku: code, ebay_listing_id: lid } }, {}, { readProtected: async () => ({ ok: true, listingIds: [], inventoryRefs: [] }) });
+      const r = await run(s.deps, W({ lever, ...(lever === "ebay_price" ? { price_cents: 1900 } : {}), ...(lever === "ebay_ads" ? { ad_pct: 2 } : {}) }));
+      if (r.body.error !== "protected_promo") throw new Error(code + " " + lever + " -> " + JSON.stringify(r.body.error));
+      if (s.eb.calls.length !== 0) throw new Error(code + " wrote");
+    }
+  }
+});
+await check("hardening: source fails closed on 404 and normalizes promotion ids", () => {
+  const src = readFileSync(join(ROOT, "supabase", "functions", "brain-safe-act", "index.ts"), "utf8");
+  const i = src.indexOf("const readProtected = async");
+  const block = src.slice(i, i + 3500);
+  if (/status === 404\) (break|continue)/.test(block)) throw new Error("404 still ignored");
+  if (!/not found \(HTTP 404\)/.test(block)) throw new Error("404 not refused");
+  if (!/@EBAY_US/.test(block)) throw new Error("promotion id not normalized");
+  const mod = readFileSync(join(ROOT, "supabase", "functions", "_shared", "priceOfferOptimize.ts"), "utf8");
+  if (!/isProtectedCoinListing\(/.test(mod) || !/NONEXISTENT_CAMPAIGN_IDS/.test(mod)) throw new Error("module guards missing");
+  if (!/protected promotion \/ campaign read failed or not found/.test(mod)) throw new Error("health note missing");
+});
 await check("guard: open experiment (incl plan 49 title test) refuses", async () => {
   const { eb, deps } = setup({ experiments: [{ id: uuid(), sku: "KK-0101", lever: "title", platform: "ebay", status: "active", is_test: false }] });
   const r = await run(deps, W({ lever: "ebay_price", price_cents: 1900 }));

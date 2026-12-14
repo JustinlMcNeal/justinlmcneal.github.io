@@ -5531,7 +5531,7 @@ async function handlePriceAutoApply(
         let url: string | null = `${MKTG_API}/ad_campaign/${encodeURIComponent(id)}/ad?limit=500`;
         for (let page = 0; url && page < 20; page++) {
           const res = await ebayInventoryFetch(t, "GET", url);
-          if (res.status === 404) break;
+          if (res.status === 404) return { ok: false as const, error: "campaign " + id + " not found (HTTP 404)" };
           if (!res.ok) return { ok: false as const, error: "campaign " + id + " read HTTP " + res.status };
           const d = (res.data && typeof res.data === "object" ? res.data : {}) as Record<string, unknown>;
           for (const ad of Array.isArray(d.ads) ? d.ads : []) {
@@ -5542,9 +5542,10 @@ async function handlePriceAutoApply(
           url = typeof d.next === "string" && d.next.startsWith("https://") ? d.next : null;
         }
       }
-      for (const id of promotionIds) {
+      for (const rawId of promotionIds) {
+        const id = String(rawId).includes("@") ? String(rawId) : String(rawId) + "@EBAY_US";
         const res = await ebayInventoryFetch(t, "GET", `${MKTG_API}/item_promotion/${encodeURIComponent(id)}`);
-        if (res.status === 404) continue;
+        if (res.status === 404) return { ok: false as const, error: "promotion " + id + " not found (HTTP 404)" };
         if (!res.ok) return { ok: false as const, error: "promotion " + id + " read HTTP " + res.status };
         const d = (res.data && typeof res.data === "object" ? res.data : {}) as Record<string, unknown>;
         const criteria: unknown[] = [d.inventoryCriterion];

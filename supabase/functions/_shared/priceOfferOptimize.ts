@@ -67,6 +67,8 @@ import {
   normValue,
   offerTermsValid,
   PROTECTED_CAMPAIGN_IDS,
+  isProtectedCoinListing,
+  normalizePromotionId,
   PROTECTED_PROMOTION_IDS,
   priceTarget,
   type PriceTarget,
@@ -557,22 +559,31 @@ export async function loadRestoreGate(service: any, lever: Lever, nowMs: number)
 // ---------------------------------------------------------------------------
 
 // deno-lint-ignore no-explicit-any
+// Campaigns 4743005716017, 4742943564017 and 4813202156017 never existed on eBay; ignore them if still stored.
+const NONEXISTENT_CAMPAIGN_IDS = new Set(["4743005716017", "4742943564017", "4813202156017"]);
+
+// deno-lint-ignore no-explicit-any
 export async function loadProtectedIds(service: any): Promise<{ campaignIds: string[]; promotionIds: string[] }> {
   const campaignIds = new Set<string>(PROTECTED_CAMPAIGN_IDS);
-  const promotionIds = new Set<string>(PROTECTED_PROMOTION_IDS);
+  const promotionIds = new Set<string>(PROTECTED_PROMOTION_IDS.map(normalizePromotionId));
   try {
     const r = await service.from(CONFIG_TABLE).select("protected_campaign_ids, protected_promotion_ids").eq("id", 1).maybeSingle();
     for (const id of Array.isArray(r.data?.protected_campaign_ids) ? r.data.protected_campaign_ids : []) if (str(id)) campaignIds.add(str(id));
-    for (const id of Array.isArray(r.data?.protected_promotion_ids) ? r.data.protected_promotion_ids : []) if (str(id)) promotionIds.add(str(id));
+    for (const id of Array.isArray(r.data?.protected_promotion_ids) ? r.data.protected_promotion_ids : []) if (str(id)) promotionIds.add(normalizePromotionId(id));
   } catch {
     // config missing: the built-in protected ids still apply (never fewer)
   }
+  for (const id of NONEXISTENT_CAMPAIGN_IDS) campaignIds.delete(id);
+  promotionIds.delete("");
   return { campaignIds: [...campaignIds], promotionIds: [...promotionIds] };
 }
 
 /** True / false, or null when the protected set could not be read (caller refuses). */
 // deno-lint-ignore no-explicit-any
 export async function isProtectedListing(deps: PriceAutoDeps, product: any): Promise<{ known: true; protectedHit: boolean } | { known: false; detail: string }> {
+  if (isProtectedCoinListing(product?.ebay_listing_id, product?.code, product?.ebay_sku, product?.ebay_item_group_key)) {
+    return { known: true, protectedHit: true };
+  }
   if (!deps.readProtected) return { known: false, detail: "no protected-promo reader" };
   const ids = await loadProtectedIds(deps.service);
   let r: ProtectedRead;
@@ -960,7 +971,10 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
   let protectedHit = false;
   if (channelReq === "ebay") {
     const pp = await isProtectedListing(deps, product);
-    if (!pp.known) return refusal("protected_unknown", "Could not read the protected coin campaigns / promotions, so nothing was changed.", { ...base, detail: pp.detail });
+    if (!pp.known) {
+      const health = dryRun ? null : await writePriceOptimizeHealthNote(deps.service, { reason: "protected promotion / campaign read failed or not found; eBay changes refused (fail closed)", failures: [pp.detail] }, nowMs);
+      return refusal("protected_unknown", "Could not read the protected coin campaigns / promotions, so nothing was changed.", { ...base, detail: pp.detail, ...(health ? { health } : {}) });
+    }
     protectedHit = pp.protectedHit;
   }
 
@@ -979,8 +993,8 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
     openExperiment: (Array.isArray(open.data) ? open.data : []).length > 0,
     lastTextChangeAt: lastText,
     lastLeverChangeAt,
-    campaignIds: protectedHit ? [PROTECTED_CAMPAIGN_IDS[0]] : [],
-    promotionIds: [],
+    campaignIds: [],
+    promotionIds: protectedHit ? [PROTECTED_PROMOTION_IDS[0]] : [],
     adPct: liveAdPct,
   };
   const elig = eligibility(cand, true, nowMs);
@@ -1349,7 +1363,10 @@ async function restoreLever(
     const dnl = checkDoNotList(await loadListingGuardRow(service, str(trial.product_id)));
     if (!dnl.ok) return { ok: false, code: "do_not_list", detail: dnl.reason };
     const pp = await isProtectedListing(deps, product);
-    if (!pp.known) return { ok: false, code: "protected_unknown", detail: pp.detail };
+    if (!pp.known) {
+      await writePriceOptimizeHealthNote(deps.service, { reason: "protected promotion / campaign read failed or not found; restore refused (fail closed)", failures: [pp.detail] }, Date.now());
+      return { ok: false, code: "protected_unknown", detail: pp.detail };
+    }
     if (pp.protectedHit) return { ok: false, code: "protected_promo", detail: "listing is in a protected coin campaign / promotion" };
   }
   const live = await readLeverValue(deps, lever, product, str(trial.ebay_offer_id) || null);

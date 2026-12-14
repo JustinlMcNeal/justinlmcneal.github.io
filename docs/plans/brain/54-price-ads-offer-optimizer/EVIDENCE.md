@@ -53,3 +53,19 @@ Owner approval t179u (Auto-run-gated on). Run by Smojo from DESKTOP-OBNQ0IS. Sco
 | Not pushed | products.html, listingDraft.js, .vscode/settings.json, docs/todoPersonal.md, other plans uncommitted edits |
 | Status | README Done (2026-12-13), Auto-chain off; three index rows Done (2026-12-13) |
 | Docs commit | this hash row and PHASES phase 8 Done, pushed as a follow-up docs commit (plan 54 EVIDENCE.md and PHASES.md only) |
+
+## Post-close hardening addendum (2026-12-13, ~10:45 PM ET)
+
+Requested after plan 54 closed, before the 6:15 AM ET run of cron 118.
+
+**Cause.** The protected-promo read called eBay with bare promotion ids; eBay answers 404 without the `@EBAY_US` suffix, and the reader treated 404 as "not there", so KK-0067/KK-0069 looked unprotected. The three "protected campaign" ids (4743005716017, 4742943564017, 4813202156017) do not exist on eBay; the coin ads live in shared campaign 168415840017 "KK Promoted General".
+
+**Changes.**
+1. Fail closed: in `brain-safe-act` `readProtected`, a 404 on a protected campaign or promotion now returns an error instead of being skipped. Any error or ambiguous read makes `price_auto_apply` refuse the change (`protected_unknown`) and write one health note per Eastern day (dedupe `price-optimize-fail:<date>`; not written on dry runs). Promotion ids are normalized to include `@EBAY_US` before the read and before comparison.
+2. Coin listings protected by listing id and SKU, independent of any promo or campaign read: KK-0067 elephant (377636106571), KK-0069 koi (377636107901), Lucky Set KK-0067-0069B (377722042996). Any price, ad-rate or Best Offer change, forward or restore, is refused with `protected_promo`. Shared campaign 168415840017 is not blanket-protected, so its other listings stay changeable within the existing caps; the campaign's own settings are never written by this plan.
+3. `brain_price_offer_config` row 1: `protected_campaign_ids` set to empty (the three nonexistent ids removed), `protected_promotion_ids` set to `1616568917307@EBAY_US` and `1616568972607@EBAY_US`, note records that 168415840017 is a shared campaign where only the coin listings are frozen. The code also ignores the three nonexistent campaign ids if they reappear.
+4. Selftests: core 102/0 (11 new: coin listing ids and SKUs, shared campaign not blanket, old ids protect nothing, promotion normalization), p4 70/0 (2 new: coin listings refused on all three levers with no eBay write; source fails closed on 404 and normalizes ids), p5 95/0.
+
+**Verification (deployed `brain-safe-act` and `brain-ebay-pulse`).**
+- Nightly dry run `price_offer_optimize`: ok true, considered 94, eligible 12, skipped open_experiment 17, no_stock 24, protected_promo 5; would_write 3 (KK-0071 price, KK-0073 price, KK-0013 ads), written 0, failures none, no health note.
+- Per-coin dry runs of `price_auto_apply` on all three levers: KK-0067 and KK-0067-0069B refused `protected_promo`; KK-0069 refused `inactive` with `protected_promo` also in its reasons.

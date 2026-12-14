@@ -31,7 +31,7 @@ check("levers", () => eq(C.LEVERS, ["ebay_price", "ebay_ads", "ebay_best_offer",
 check("daily caps price3 ads2 offer2 site2, nightly 3", () => eq(C.DAILY_CAPS, { ebay_price: 3, ebay_ads: 2, ebay_best_offer: 2, site_price: 2 }) && C.NIGHTLY_WRITE_CAP === 3);
 check("flags (amazon separate)", () => C.LEVER_FLAG.site_price === "site_price_optimize_auto" && C.AMAZON_FLAG === "amazon_price_optimize_auto" && !Object.values(C.LEVER_FLAG).includes("amazon_price_optimize_auto"));
 check("experiment levers", () => C.EXPERIMENT_LEVER.ebay_best_offer.lever === "ship_offer" && C.EXPERIMENT_LEVER.site_price.platform === "site" && C.EXPERIMENT_LEVER.ebay_ads.lever === "ads");
-check("protected ids", () => eq([...C.PROTECTED_CAMPAIGN_IDS], ["4743005716017", "4742943564017", "4813202156017"]) && eq([...C.PROTECTED_PROMOTION_IDS], ["1616568917307", "1616568972607"]));
+check("protected ids", () => eq([...C.PROTECTED_CAMPAIGN_IDS], []) && eq([...C.PROTECTED_PROMOTION_IDS], ["1616568917307", "1616568972607"]));
 
 // Floor
 const FL = { channel: "ebay", landedUsd: 3, labelUsd: 4.85, adPct: 0 };
@@ -61,7 +61,7 @@ check("coordination: open experiment (plan 49 title) skipped", () => C.eligibili
 check("coordination: unknown experiment state fails closed", () => C.eligibility({ ...base, openExperiment: null }, true, NOW).reasons.includes("open_experiment"));
 check("coordination: text change 3 days ago skipped", () => C.eligibility({ ...base, lastTextChangeAt: daysAgo(3) }, true, NOW).reasons.includes("recent_text_change"));
 check("text change 8 days ago ok", () => C.eligibility({ ...base, lastTextChangeAt: daysAgo(8) }, true, NOW).eligible);
-check("protected campaign skipped", () => C.eligibility({ ...base, campaignIds: ["4743005716017"] }, true, NOW).reasons.includes("protected_promo"));
+check("protected campaign skipped", () => C.eligibility({ ...base, listingId: "377636106571" }, true, NOW).reasons.includes("protected_promo"));
 check("protected promotion skipped", () => C.eligibility({ ...base, promotionIds: ["1616568972607"] }, true, NOW).reasons.includes("protected_promo"));
 check("other campaign ok", () => C.eligibility({ ...base, campaignIds: ["999"] }, true, NOW).eligible);
 
@@ -109,7 +109,7 @@ check("ad raise needs traffic evidence", () => ad({ trafficEvidence: false }).re
 check("ad exposure cap holds", () => ad({ exposureSumPct: 270, exposureBaselinePct: 246 }).reason === "exposure_cap" && ad({ exposureSumPct: 268, exposureBaselinePct: 246 }).action === "set");
 check("ad no baseline fails closed", () => ad({ exposureBaselinePct: null }).reason === "no_exposure_baseline");
 check("ad raise refused when floor fails at new rate", () => ad({ priceCents: 1100 }).reason === "floor_at_new_rate");
-check("ad protected campaign never changed", () => ad({ campaignIds: ["4813202156017"], profitPerUnit90: 0 }).reason === "protected_promo");
+check("ad protected campaign never changed", () => ad({ sku: "KK-0069", profitPerUnit90: 0 }).reason === "protected_promo");
 check("never a 0 bid on set_listing_ad", () => !C.validAdWrite("set_listing_ad", 0) && C.validAdWrite("remove_listing_ad", 0) && C.validAdWrite("set_listing_ad", 4));
 
 // Best Offer
@@ -125,7 +125,7 @@ check("lever: price next", () => C.chooseLever(base, ctx({ adDecision: null, pri
 check("lever: price in churn -> best offer", () => C.chooseLever({ ...base, lastLeverChangeAt: { ebay_price: daysAgo(2) } }, ctx({ priceTarget: PT, bestOfferOk: false })) === "ebay_best_offer");
 check("lever: flag off -> null", () => C.chooseLever(base, ctx({ flags: {}, priceTarget: PT })) === null);
 check("lever: away mode allows only best offer", () => C.chooseLever(base, ctx({ awayMode: true, priceTarget: PT, bestOfferOk: false })) === "ebay_best_offer" && C.chooseLever(base, ctx({ awayMode: true, priceTarget: PT })) === null);
-check("lever: protected never price or ads", () => C.chooseLever({ ...base, campaignIds: ["4742943564017"] }, ctx({ priceTarget: PT, adDecision: { action: "set", newPct: 4, route: "set_listing_ad", reason: "lower" } })) === null);
+check("lever: protected never price or ads", () => C.chooseLever({ ...base, listingId: "377722042996" }, ctx({ priceTarget: PT, adDecision: { action: "set", newPct: 4, route: "set_listing_ad", reason: "lower" } })) === null);
 check("lever: site uses site_price only", () => C.chooseLever({ ...base, channel: "site" }, ctx({ priceTarget: PT })) === "site_price");
 check("lever: cap reached -> null", () => C.chooseLever(base, ctx({ caps: { writesTonight: 3, perLeverToday: {} }, priceTarget: PT })) === null);
 
@@ -156,6 +156,20 @@ check("first trial loses -> restore previous, record lost", () => { const o = C.
 check("retry 429/5xx up to 2 more with backoff", () => C.retryDelayMs(1, 429) === 1000 && C.retryDelayMs(2, 503) === 2000 && C.retryDelayMs(3, 503) === null);
 check("no retry on 4xx", () => C.retryDelayMs(1, 400) === null && C.retryDelayMs(1, 401) === null);
 check("health dedupe key", () => C.healthDedupeKey("2026-12-14") === "price-optimize-fail:2026-12-14");
+
+
+// Post-close hardening: coin listings protected by listing id / SKU; promotion ids normalized; shared campaign not blanket-protected
+check("coin: protected ids are the real ones", () => C.SHARED_COIN_CAMPAIGN_ID === "168415840017" && eq([...C.PROTECTED_COIN_LISTING_IDS], ["377636106571", "377636107901", "377722042996"]));
+check("coin: listing id 377636107901 refused", () => C.eligibility({ ...base, listingId: "377636107901" }, true, NOW).reasons.includes("protected_promo"));
+check("coin: lucky set listing refused", () => C.eligibility({ ...base, listingId: "377722042996" }, true, NOW).reasons.includes("protected_promo"));
+check("coin: SKU KK-0067 refused", () => C.eligibility({ ...base, sku: "KK-0067" }, true, NOW).reasons.includes("protected_promo"));
+check("coin: SKU kk-0067-0069b refused (case)", () => C.isProtectedCoinListing(null, "kk-0067-0069b"));
+check("coin: other listing not protected", () => !C.isProtectedCoinListing("377730091138", "KK-0031"));
+check("coin: shared campaign id alone does not protect other listings", () => !C.isProtected({ campaignIds: ["168415840017"], promotionIds: [], listingId: "377730091138", sku: "KK-0031" }));
+check("coin: nonexistent old campaign ids protect nothing", () => !C.isProtected({ campaignIds: ["4743005716017"], promotionIds: [] }));
+check("promo: bare id normalizes to @EBAY_US", () => C.normalizePromotionId("1616568917307") === "1616568917307@EBAY_US" && C.normalizePromotionId("1616568917307@EBAY_US") === "1616568917307@EBAY_US");
+check("promo: bare protected promotion still matches", () => C.isProtected({ promotionIds: ["1616568972607"] }) && C.isProtected({ promotionIds: ["1616568917307@EBAY_US"] }));
+check("promo: unrelated promotion not protected", () => !C.isProtected({ promotionIds: ["9999@EBAY_US"] }));
 
 console.log("\n" + passed + " passed, " + failed + " failed");
 if (failed) process.exit(1);
