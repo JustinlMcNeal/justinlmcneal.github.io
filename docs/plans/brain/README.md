@@ -47,7 +47,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`36-books-and-tax/`](36-books-and-tax/) | Not started | Mileage prompts, tax export, true P&L (read-only) |
 | [`37-cashflow-forecast/`](37-cashflow-forecast/) | Not started | Cash runway and "can we afford it" answers |
 | [`38-crew-bots-and-mobile/`](38-crew-bots-and-mobile/) | Done (2026-12-10) | Real KK Crew departments, phone-first approvals, away mode |
-| [`39-brain-evals/`](39-brain-evals/) | Not started | Golden cases, decision-quality score, pre-flight for new acts |
+| [`39-brain-evals/`](39-brain-evals/) | Done (2026-12-14) | Golden cases, decision-quality score, pre-flight for new acts |
 | [`40-brain-end-game/`](40-brain-end-game/) | Not started | **Brain complete**: the whole end game accepted |
 | [`41-crew-specialist-bots/`](41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialist bots under Smojo: KK Support and KK Content/Marketing (drafts only; promote gate $150 + owner promote) |
 | [

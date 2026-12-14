@@ -213,6 +213,16 @@ import {
 import { isParcelMode, type ParcelMode } from "../_shared/brainParcelInboundCore.ts";
 import { runParcelMode } from "../_shared/brainParcelInbound.ts";
 import { collectTickFailures, SELLER_OFFER_AUTO_MODE, SELLER_OFFER_TICK_MODE, writeSellerOfferHealthNote } from "../_shared/brainSellerOffer.ts";
+import {
+  buildEvalResult,
+  EVAL_FAIL_PREFIX,
+  EVAL_PREFLIGHT_MODE,
+  EVAL_WEEKLY_MODE,
+  evalFailDedupeKey,
+  type GoldenCase,
+  isValidActType,
+  replayGolden,
+} from "../_shared/brainEvalCore.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
@@ -229,7 +239,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_create_after_receive" = light class (brain/52-listing-create-after-receive phase 5): same auth as store, runs before sensors, queue worker every 10 min that calls brain-safe-act listing_create_auto. */
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "price_offer_optimize" | "seller_offer_tick" | ParcelMode | SiteActMode | TrialMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "price_offer_optimize" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode | SiteActMode | TrialMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -1259,6 +1269,147 @@ async function releaseListingCreateRow(
     last_error: ("released: " + reason).slice(0, 2000),
   });
   return { available_at: availableAt, error };
+}
+
+// ---------------------------------------------------------------------------
+// brain/39-brain-evals phase 4 — golden replay runs (eval_weekly) and act-type preflights (eval_preflight).
+// ---------------------------------------------------------------------------
+
+async function loadGoldenCases(service: SupabaseClient): Promise<{ cases: GoldenCase[] | null; error: string | null }> {
+  try {
+    const { data, error } = await service
+      .from("brain_golden_cases")
+      .select("slug, sensor, sku, expected_actionable, frozen_input")
+      .order("slug", { ascending: true })
+      .limit(1000);
+    if (error) return { cases: null, error: error.message };
+    return { cases: Array.isArray(data) ? (data as GoldenCase[]) : [], error: null };
+  } catch (e) {
+    return { cases: null, error: errMsg(e) };
+  }
+}
+
+/** Failed weekly eval: one health decision per ET day (dedupe eval-fail:<date>) + one internal health bell. Never throws. */
+async function writeEvalFailHealth(
+  service: SupabaseClient,
+  info: { etDate: string; isTest: boolean; failures: string[]; mismatches: string[]; runId: string | null },
+): Promise<{ written: boolean; dedupe_key: string; decision_id: string | null; bell: boolean; error: string | null }> {
+  const dedupeKey = evalFailDedupeKey(info.etDate, info.isTest);
+  const title = "Weekly Brain eval failed";
+  const detail = "The weekly golden-case replay did not pass (" + info.failures.join("; ") + ")." +
+    (info.mismatches.length ? " Mismatched: " + info.mismatches.slice(0, 12).join(", ") + "." : "") + " No flag or listing was changed.";
+  const propose = "Check brain_eval_runs (newest kind golden) and v_brain_sensor_false_positives, fix the sensor or the golden case, then rerun eval_weekly.";
+  try {
+    const res = await insertDecision(service, {
+      actor: PULSE_ACTOR,
+      lever: "health",
+      usage_class: "light",
+      status: "proposed",
+      platform: "all",
+      dedupe_key: dedupeKey,
+      issue_key: EVAL_FAIL_PREFIX,
+      proposal: propose,
+      rationale: detail,
+      metrics_before: { plan: "brain/39", run_id: info.runId, failures: info.failures, mismatches: info.mismatches },
+      is_test: info.isTest,
+    });
+    // is_test never rings the bell (the test decision is enough proof).
+    if (info.isTest) return { written: true, dedupe_key: dedupeKey, decision_id: res.id, bell: false, error: null };
+    const { data, error } = await service
+      .from("brain_notifications")
+      .upsert({
+        dedupe_key: dedupeKey,
+        theme: "health",
+        severity: "action",
+        sku: null,
+        title,
+        detail,
+        propose,
+        created_for_date: info.etDate,
+        decision_id: res.id,
+        payload: { item_id: EVAL_FAIL_PREFIX, propose_only: true, plan: "brain/39", run_id: info.runId, failures: info.failures },
+      }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+      .select("dedupe_key");
+    if (error) return { written: false, dedupe_key: dedupeKey, decision_id: res.id, bell: false, error: error.message };
+    const bell = (data || []).length > 0;
+    return { written: bell, dedupe_key: dedupeKey, decision_id: res.id, bell, error: null };
+  } catch (e) {
+    return { written: false, dedupe_key: dedupeKey, decision_id: null, bell: false, error: errMsg(e) };
+  }
+}
+
+/**
+ * eval_weekly: replay brain_golden_cases, insert one kind 'golden' brain_eval_runs row (quality_score in
+ * result), and on failure one health decision + bell per ET day. eval_preflight: same replay, inserts one
+ * kind 'preflight' row for act_type (the row settings_update reads); no bell. dry_run writes nothing.
+ */
+async function runEvalMode(
+  service: SupabaseClient,
+  mode: "eval_weekly" | "eval_preflight",
+  opts: { dryRun: boolean; isTest: boolean; actType: string | null },
+): Promise<{ http: number; body: Record<string, unknown> }> {
+  const nowMs = Date.now();
+  const etDate = easternDate(nowMs);
+  const base = { mode, dry_run: opts.dryRun, is_test: opts.isTest, et_date: etDate };
+  const isPreflight = mode === EVAL_PREFLIGHT_MODE;
+  if (isPreflight && !isValidActType(opts.actType)) {
+    return { http: 400, body: { ...base, ok: false, error: "invalid_act_type", reason: "eval_preflight needs act_type (a-z, 0-9, _; 1-64 chars).", written: 0 } };
+  }
+  const golden = await loadGoldenCases(service);
+  const cases = golden.cases ?? [];
+  const replay = replayGolden(cases);
+  const result = buildEvalResult(cases, replay);
+  const failures: string[] = [];
+  if (golden.error) failures.push("golden_cases_unreadable: " + golden.error);
+  else if (!replay.total) failures.push("no golden cases");
+  else if (!replay.passed) failures.push((replay.total - replay.matched) + " golden case(s) mismatched");
+  const passed = failures.length === 0;
+  const kind = isPreflight ? "preflight" : "golden";
+  const actType = isPreflight ? opts.actType : null;
+  const summary = { kind, act_type: actType, passed, cases_total: result.cases_total, cases_matched: result.cases_matched, quality_score: result.quality_score, mismatches: result.mismatches, failures };
+
+  if (opts.dryRun) {
+    return { http: 200, body: { ok: true, ...base, ...summary, would_insert: { kind, act_type: actType, passed }, written: 0 } };
+  }
+
+  let runId: string | null = null;
+  let runCreatedAt: string | null = null;
+  let insertError: string | null = null;
+  try {
+    const { data, error } = await service
+      .from("brain_eval_runs")
+      .insert({ kind, act_type: actType, passed, is_test: opts.isTest, result: { ...result, plan: "brain/39", mode, failures } })
+      .select("id, created_at")
+      .maybeSingle();
+    if (error) insertError = error.message;
+    else if (data) {
+      runId = String((data as Record<string, unknown>).id ?? "") || null;
+      runCreatedAt = ((data as Record<string, unknown>).created_at as string | null) ?? null;
+    }
+  } catch (e) {
+    insertError = errMsg(e);
+  }
+  if (insertError) failures.push("run_insert_failed: " + insertError);
+
+  let health: Awaited<ReturnType<typeof writeEvalFailHealth>> | null = null;
+  if (mode === EVAL_WEEKLY_MODE && failures.length) {
+    health = await writeEvalFailHealth(service, { etDate, isTest: opts.isTest, failures, mismatches: result.mismatches, runId });
+  }
+  console.log(LOG_PREFIX, mode, kind, actType ?? "", passed ? "passed" : "failed", opts.isTest ? "(is_test)" : "");
+  return {
+    http: insertError ? 500 : 200,
+    body: {
+      ok: !insertError,
+      ...base,
+      ...summary,
+      failures,
+      run_id: runId,
+      run_created_at: runCreatedAt,
+      written: runId ? 1 : 0,
+      ...(health ? { health } : {}),
+      ...(insertError ? { error: "run_insert_failed", detail: insertError } : {}),
+    },
+  };
 }
 
 /** One health decision + bell per ET day (dedupe listing-create-after-receive-fail:<date>). Never throws. */
@@ -2481,6 +2632,10 @@ Deno.serve(async (req) => {
       ? "price_offer_optimize"
       : body?.mode === "seller_offer_tick"
       ? "seller_offer_tick"
+      : body?.mode === "eval_weekly"
+      ? "eval_weekly"
+      : body?.mode === "eval_preflight"
+      ? "eval_preflight"
       : isParcelMode(body?.mode)
       ? body.mode
       : isTrialMode(body?.mode)
@@ -2869,6 +3024,21 @@ Deno.serve(async (req) => {
       return json({ ok: false, mode: "seller_offer_tick", error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", sent: 0 }, 403);
     }
     const res = await runSellerOfferTick(service, { dryRun, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
+    return json(res.body, res.http);
+  }
+
+  // brain/39-brain-evals phase 4 — eval_weekly / eval_preflight (light). Real runs: cron secret or the exact
+  // service key; an admin JWT may only dry_run. Dispatches BEFORE runAllSensors. Reads brain_golden_cases only
+  // (no eBay). dry_run => nothing written; is_test marks the run row (and any health decision) as test.
+  if (mode === "eval_weekly" || mode === "eval_preflight") {
+    if (adminUserId && !dryRun) {
+      return json({ ok: false, mode, error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", written: 0 }, 403);
+    }
+    const res = await runEvalMode(service, mode, {
+      dryRun,
+      isTest: reqBody.is_test === true,
+      actType: typeof reqBody.act_type === "string" ? reqBody.act_type.trim() : null,
+    });
     return json(res.body, res.http);
   }
 

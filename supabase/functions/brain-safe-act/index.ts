@@ -175,6 +175,7 @@ import {
 } from "../_shared/brainGovernor.ts";
 import { canMove, type DecisionInsert, type DecisionStatus, isStatus, leverForTheme } from "../_shared/brainLogCore.ts";
 import { easternDateKey } from "../_shared/brainGovernorCore.ts";
+import { decidePreflight, enablingActTypes, type EvalRun } from "../_shared/brainEvalCore.ts";
 import { checkEbayAction, loadListingGuardRow } from "../_shared/brainListingGuard.ts";
 import { activateExperiment, matchOpenExperiments, proposeExperiment, proposeOrMatchExperiment } from "../_shared/brainExperiment.ts";
 import {
@@ -621,6 +622,53 @@ function settingsSnapshot(row: Record<string, unknown> | null | undefined): Reco
 }
 
 /**
+ * brain/39-brain-evals phase 4 — preflight gate for settings_update. Only act types going from off or
+ * missing to on are checked: each needs its newest kind 'preflight' brain_eval_runs row passed = true and
+ * newer than 7 days (decidePreflight). Already-on flags and disabling are never gated. Unreadable runs
+ * refuse (fail closed). Real requests count only non-test preflights; is_test requests count both.
+ * Returns null when the patch may proceed, else the refusal (nothing logged, nothing written).
+ */
+async function checkPreflightGate(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  current: Record<string, unknown> | null | undefined,
+  next: Record<string, unknown> | null | undefined,
+  isTest: boolean,
+): Promise<Response | null> {
+  const enabling = enablingActTypes(current, next);
+  if (!enabling.length) return null;
+  let runs: EvalRun[] | null = null;
+  let runsError: string | null = null;
+  try {
+    let q = service
+      .from("brain_eval_runs")
+      .select("kind, act_type, passed, created_at, is_test")
+      .eq("kind", "preflight")
+      .in("act_type", enabling);
+    if (!isTest) q = q.eq("is_test", false);
+    const { data, error } = await q.order("created_at", { ascending: false }).limit(500);
+    if (error) runsError = error.message;
+    else if (!Array.isArray(data)) runsError = "brain_eval_runs returned no rows array";
+    else runs = data as EvalRun[];
+  } catch (e) {
+    runsError = errMsg(e);
+  }
+  const refused: Array<{ act_type: string; reason: string; run_created_at: string | null }> = [];
+  for (const actType of enabling) {
+    const d = decidePreflight({ actType, currentEnabled: current?.[actType] === true, nextEnabled: true, runs, runsError });
+    if (!d.allowed) refused.push({ act_type: actType, reason: d.reason, run_created_at: d.run_created_at ?? null });
+  }
+  if (!refused.length) return null;
+  console.log(LOG_PREFIX, "preflight_required", refused.map((r) => r.act_type + ":" + r.reason).join(", "), isTest ? "(is_test)" : "");
+  return refuse(
+    "preflight_required",
+    "Turning on " + refused.map((r) => r.act_type).join(", ") +
+      " needs a passing preflight from the last 7 days (brain_eval_runs kind preflight). Nothing was changed.",
+    { act_types: refused, is_test: isTest, ...(runsError ? { detail: runsError } : {}) },
+  );
+}
+
+/**
  * Admin-only settings_update (phase 6). Runs even when acts_enabled is false so the kill switch can be
  * turned back on. Audit decision (approved) is inserted BEFORE brain_settings changes; if that insert
  * fails, nothing is written. Then brain_settings id = 1 is updated and the decision moves
@@ -650,6 +698,16 @@ async function handleSettingsUpdate(
   }
 
   const isTest = body?.is_test === true;
+  // brain/39 phase 4: off/missing -> on act types need a passing recent preflight (before any log or write).
+  if ("act_type_enabled" in patch.update) {
+    const gateRefusal = await checkPreflightGate(
+      service,
+      (state.settings as unknown as Record<string, unknown>).act_type_enabled as Record<string, unknown> | null | undefined,
+      patch.update.act_type_enabled as Record<string, unknown> | null | undefined,
+      isTest,
+    );
+    if (gateRefusal) return gateRefusal;
+  }
   const changed = patch.changedKeys.join(", ");
   const proposal = `Update Brain settings (${changed})`;
   const rationaleBits: string[] = [];

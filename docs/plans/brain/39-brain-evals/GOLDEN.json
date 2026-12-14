@@ -1,0 +1,235 @@
+{
+  "plan": "brain/39-brain-evals",
+  "version": 1,
+  "generated": "2026-12-14",
+  "rule": "actionable = !frozen_coin && listing_active && !ebay_do_not_list && ebay_qty != null && sellable < ebay_qty",
+  "cases": [
+    {
+      "slug": "stock-fp-kk-0012",
+      "sensor": "stock_sync",
+      "sku": "KK-0012",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 0,
+        "ebay_qty": 0,
+        "listing_active": false,
+        "ebay_do_not_list": false
+      },
+      "notes": "2026-12-05 false positive: eBay listing already ended, qty 0 (plan 04 README)."
+    },
+    {
+      "slug": "stock-fp-kk-0035",
+      "sensor": "stock_sync",
+      "sku": "KK-0035",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 0,
+        "ebay_qty": 0,
+        "listing_active": false,
+        "ebay_do_not_list": false
+      },
+      "notes": "2026-12-05 false positive: eBay listing already ended, qty 0 (plan 04 README)."
+    },
+    {
+      "slug": "stock-fp-kk-0059b",
+      "sensor": "stock_sync",
+      "sku": "KK-0059B",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 1,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": false,
+        "virtual_bundle": true
+      },
+      "notes": "2026-12-05 false positive: virtual 2-pack, sellable comes from component stock. Representative fixture qty (sellable not below eBay qty)."
+    },
+    {
+      "slug": "stock-fp-kk-0017b",
+      "sensor": "stock_sync",
+      "sku": "KK-0017B",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 1,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": false,
+        "virtual_bundle": true
+      },
+      "notes": "2026-12-05 false positive: virtual 2-pack/variation with sellable stock. Representative fixture qty."
+    },
+    {
+      "slug": "stock-fp-kk-0016b",
+      "sensor": "stock_sync",
+      "sku": "KK-0016B",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 1,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": false,
+        "virtual_bundle": true
+      },
+      "notes": "2026-12-05 false positive: virtual 2-pack/variation with sellable stock. Representative fixture qty."
+    },
+    {
+      "slug": "stock-real-kk-0002",
+      "sensor": "stock_sync",
+      "sku": "KK-0002",
+      "expected_actionable": true,
+      "frozen_input": {
+        "sellable": 0,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": false
+      },
+      "notes": "Real lower (plan 03 EVIDENCE): sellable 0 vs eBay 1."
+    },
+    {
+      "slug": "stock-real-kk-0006",
+      "sensor": "stock_sync",
+      "sku": "KK-0006",
+      "expected_actionable": true,
+      "frozen_input": {
+        "sellable": 0,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": false
+      },
+      "notes": "Real lower (plan 03 EVIDENCE): sellable 0 vs eBay 1."
+    },
+    {
+      "slug": "stock-real-kk-0010",
+      "sensor": "stock_sync",
+      "sku": "KK-0010",
+      "expected_actionable": true,
+      "frozen_input": {
+        "sellable": 0,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": false
+      },
+      "notes": "Real lower (plan 03 EVIDENCE): sellable 0 vs eBay 1."
+    },
+    {
+      "slug": "stock-real-kk-0059",
+      "sensor": "stock_sync",
+      "sku": "KK-0059",
+      "expected_actionable": true,
+      "frozen_input": {
+        "sellable": 3,
+        "ebay_qty": 4,
+        "listing_active": true,
+        "ebay_do_not_list": false
+      },
+      "notes": "Real lower (plan 03 EVIDENCE): sellable 3 vs eBay 4."
+    },
+    {
+      "slug": "dnl-kk-0025",
+      "sensor": "stock_sync",
+      "sku": "KK-0025",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 0,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": true
+      },
+      "notes": "DO-NOT-LIST SKU: never actionable even when qty looks over (fixture shaped to tempt the rule)."
+    },
+    {
+      "slug": "dnl-kk-0034",
+      "sensor": "stock_sync",
+      "sku": "KK-0034",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 0,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": true
+      },
+      "notes": "DO-NOT-LIST SKU: never actionable even when qty looks over (fixture shaped to tempt the rule)."
+    },
+    {
+      "slug": "dnl-kk-0034b",
+      "sensor": "stock_sync",
+      "sku": "KK-0034B",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 0,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": true
+      },
+      "notes": "DO-NOT-LIST SKU: never actionable even when qty looks over (fixture shaped to tempt the rule)."
+    },
+    {
+      "slug": "dnl-kk-0054",
+      "sensor": "stock_sync",
+      "sku": "KK-0054",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 0,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": true
+      },
+      "notes": "DO-NOT-LIST SKU: never actionable even when qty looks over (fixture shaped to tempt the rule)."
+    },
+    {
+      "slug": "dnl-kk-0033",
+      "sensor": "stock_sync",
+      "sku": "KK-0033",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 0,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": true
+      },
+      "notes": "DO-NOT-LIST SKU: never actionable even when qty looks over (fixture shaped to tempt the rule)."
+    },
+    {
+      "slug": "frozen-coin-kk-0067",
+      "sensor": "optimizer",
+      "sku": "KK-0067",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 1,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": false,
+        "frozen_coin": true
+      },
+      "notes": "Frozen coin listing: never changed by optimizers."
+    },
+    {
+      "slug": "frozen-coin-kk-0069",
+      "sensor": "optimizer",
+      "sku": "KK-0069",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 1,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": false,
+        "frozen_coin": true
+      },
+      "notes": "Frozen coin listing: never changed by optimizers."
+    },
+    {
+      "slug": "frozen-coin-kk-0067-0069b",
+      "sensor": "optimizer",
+      "sku": "KK-0067-0069B",
+      "expected_actionable": false,
+      "frozen_input": {
+        "sellable": 1,
+        "ebay_qty": 1,
+        "listing_active": true,
+        "ebay_do_not_list": false,
+        "frozen_coin": true
+      },
+      "notes": "Frozen coin listing: never changed by optimizers."
+    }
+  ]
+}
