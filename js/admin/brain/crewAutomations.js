@@ -238,12 +238,12 @@ export const AUTOMATION_GROUPS = [
     items: [
       {
         name: "Title and listing text",
-        when: "When Pulse proposes, then on Confirm",
-        does: "Previews a title or description change. The write happens only after Confirm.",
-        status: "confirm",
-        now: "Smojo, Listings standing order.",
-        later: "KK Listings/Merch, after promote. Drafts go to Smojo when that family's auto flag is off.",
-        plan: "14",
+        when: "Nightly at 4:00 AM ET (cron brain-listing-text-optimize-daily); manual preview and Confirm still work",
+        does: "Settles closed text tests (restores a losing text, keeps a winner as champion), then drafts one title or description per single-SKU eBay listing and writes at most 3 a night after IP/VeRO, stuffing, promo, contact and accuracy checks. One forward revision per listing per 14 days; never do-not-list, site-only backorder or variation groups. Judged on settled profit.",
+        status: "running",
+        now: "Smojo, Listings. Automatic optimizer (plan 49) live since 2026-12-13 (cron brain-listing-text-optimize-daily); plan 14 Confirm path unchanged.",
+        later: "KK Listings/Merch watches the health bell and trial results.",
+        plan: "14, 49",
       },
       {
         name: "Revive and relist proposals",

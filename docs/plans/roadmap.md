@@ -49,6 +49,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 42 | brain | [`41-crew-specialist-bots`](brain/41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialist bots under Smojo: KK Support + KK Content/Marketing (drafts only; parked until $150 gate + owner promote) |
 | 47 | brain | [`47-ebay-order-finance-sync`](brain/47-ebay-order-finance-sync/) | Done (2026-12-13) | Keep eBay order and finance sync separate, run finance after orders, and settle labels and later order changes |
 | 48 | brain | [`48-sale-channel-qty-sync`](brain/48-sale-channel-qty-sync/) | Done (2026-12-13) | Automatic quantity sync: sale/cancel/drift pushes current sellable stock, lowers first, capped auto-raise, no Confirm |
+| 49 | brain | [`49-listing-text-optimizer`](brain/49-listing-text-optimizer/) | Done (2026-12-13) | Rewrite eBay titles and descriptions from sales data, apply without Confirm, judge on profit, and retry a later version against the winner |
 | 52 | brain | [`52-listing-create-after-receive`](brain/52-listing-create-after-receive/) | Done (2026-12-13) | After receive, create a listing only when that channel has none, publish a complete draft, and leave an already listed SKU on quantity sync |
 
 ## Active now

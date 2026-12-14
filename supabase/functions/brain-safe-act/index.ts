@@ -125,6 +125,13 @@
 // aspects via ebay-taxonomy, then plan 28's preview, confirm and publish handlers in order (reused, not forked).
 // Writes brain_listing_create_queue; one hold bell per product per Eastern day. Never withdraws. See the section
 // after handleListingCreatePublish.
+// brain/49-listing-text-optimizer phase 4: listing_auto { action: "write" | "settle" | "restore", ... } (cron secret or
+// exact service key only, 401 otherwise; admin JWT gets 401). Logic lives in _shared/listingTextOptimize.ts: guards
+// (kill switch, act_type_enabled.ebay_listing_text_auto unless is_test smoke, daily_caps.ebay_listing_text_auto,
+// do-not-list fail closed, no site-only backorder, no item group, edited_elsewhere, 14-day churn), get_item, one-field
+// model draft (usage gate), core validation + policy guard, ONE update_item (one text field + live qty) with 429/5xx
+// retries, read back, trial/act/decision log, one title-lever experiment (windowFor('title')); settle restores on
+// revert / early harm / challenger loss and updates champions. The manual listing_preview/confirm/undo path is unchanged.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bearerToken, constantTimeEqual, corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { createServiceClient, EBAY_API, getAccessToken } from "../_shared/ebayUtils.ts";
@@ -325,6 +332,8 @@ import {
   packageWeightFromGrams,
   planListingShape,
 } from "../_shared/listingCreateAfterReceiveCore.ts";
+import { LISTING_AUTO_MODE, runListingAuto } from "../_shared/listingTextOptimize.ts";
+import { ACT_TYPE as LISTING_TEXT_AUTO_ACT } from "../_shared/listingTextOptimizeCore.ts";
 import {
   loadEbayVariationChildCandidate,
   validateVariationChildCandidateForQty,
@@ -340,7 +349,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview" | "listing_create_preview" | "listing_create_confirm" | "listing_create_undo" | "listing_create_publish" | "listing_create_auto";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview" | "listing_create_preview" | "listing_create_confirm" | "listing_create_undo" | "listing_create_publish" | "listing_create_auto" | "listing_auto";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -5429,6 +5438,41 @@ async function handleListingUndo(
 }
 
 // ---------------------------------------------------------------------------
+// brain/49-listing-text-optimizer phase 4: listing_auto (cron secret or exact service key only; checked in handle()).
+// All rules and I/O live in _shared/listingTextOptimize.ts; this wrapper only injects the guarded eBay route
+// (callManageListing: get_item / update_item only), the plan 27 policy guard and the OpenAI key.
+// ---------------------------------------------------------------------------
+
+async function handleListingAuto(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const r = await runListingAuto({
+    service,
+    callManageListing: (b) => callManageListing(ctx, b),
+    policyCheck: async (i) => {
+      const p = await policyGuard(service, {
+        mode: LISTING_AUTO_MODE,
+        actType: LISTING_TEXT_AUTO_ACT,
+        productIds: [i.productId],
+        sku: i.sku,
+        text: i.text,
+        isTest: i.isTest,
+      }, { mode: LISTING_AUTO_MODE });
+      return p.refusal
+        ? { ok: false, code: "policy_blocked", reason: p.result.refusal ?? "Policy guard refused this SKU.", detail: policySummary(p.result) }
+        : { ok: true };
+    },
+    openaiKey: Deno.env.get("OPENAI_API_KEY") ?? null,
+  }, body);
+  console.log(LOG_PREFIX, LISTING_AUTO_MODE, String(r.body?.action ?? body?.action ?? "write"), r.body?.ok === true ? "ok" : String(r.body?.error ?? "refused"));
+  return json(r.body, r.status);
+}
+
+// ---------------------------------------------------------------------------
 // Plan 15 phase 6: bundle_preview / bundle_confirm_discount / bundle_undo_discount
 // (rules in _shared/brainBundleAct.ts). Lever token bundle_discount -> canonicalLever "bundle";
 // experiment days only from windowFor("bundle") (inside buildBundleExperimentPlan).
@@ -7811,8 +7855,16 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     } catch {
       return refuse("invalid_json", "Body must be JSON: { mode: \"listing_create_auto\", product_id }.", {}, 400);
     }
+    if (autoBody?.mode === LISTING_AUTO_MODE) {
+      // brain/49 phase 4: automatic listing text write / settle / restore (no away gate: not a price or ads act).
+      return await handleListingAuto(createClient(supabaseUrl, supabaseServiceKey), autoBody, {
+        supabaseUrl,
+        supabaseAnonKey: supabaseServiceKey, // brain/49 p7: apikey must match the non-JWT service bearer at the gateway
+        authHeader: `Bearer ${supabaseServiceKey}`,
+      });
+    }
     if (autoBody?.mode !== "listing_create_auto") {
-      return refuse("auto_caller_mode_refused", "Cron and service-key callers may run only listing_create_auto.", {}, 403);
+      return refuse("auto_caller_mode_refused", "Cron and service-key callers may run only listing_create_auto or listing_auto.", {}, 403);
     }
     const autoService = createClient(supabaseUrl, supabaseServiceKey);
     // Away mode refuses (listing_create_confirm and listing_create_publish are in AWAY_PRICE_ACTS; unreadable refuses).
@@ -7820,7 +7872,7 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     if (awayAuto) return awayAuto;
     return await handleListingCreateAuto(autoService, autoBody, {
       supabaseUrl,
-      supabaseAnonKey,
+      supabaseAnonKey: supabaseServiceKey, // brain/49 p7: apikey must match the non-JWT service bearer at the gateway
       authHeader: `Bearer ${supabaseServiceKey}`,
     });
   }
@@ -7903,8 +7955,14 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "listing_create_publish"
     : body?.mode === "listing_create_auto"
     ? "listing_create_auto"
+    : body?.mode === "listing_auto"
+    ? "listing_auto"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish", "listing_create_auto").', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish", "listing_create_auto"), or "listing_auto".', {}, 400);
+  if (mode === "listing_auto") {
+    // brain/49 phase 4: the automatic text write runs only from the cron secret or the exact service key.
+    return refuse("unauthorized", "listing_auto runs only from the cron secret or the service key.", { mode }, 401);
+  }
   if (mode === "listing_create_auto") {
     // brain/52 phase 4: the auto run is cron secret or exact service key only (handled before admin auth).
     return refuse("unauthorized", "listing_create_auto runs only from the cron secret or the service key.", { mode }, 401);

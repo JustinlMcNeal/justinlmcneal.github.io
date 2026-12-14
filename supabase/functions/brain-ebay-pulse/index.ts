@@ -54,7 +54,15 @@ import { insertDecision, transitionDecision } from "../_shared/brainLog.ts";
 import { loadSkuScoresForPulse, runSkuScore, type PulseSkuScores } from "../_shared/brainScore.ts";
 import { rankPulseItemsByScore } from "../_shared/brainScoreCore.ts";
 import { buildProposalRow, type DecisionInsert } from "../_shared/brainLogCore.ts";
-import { autoRevertAllowed, cancelStaleProposals, evaluateActiveExperiments } from "../_shared/brainExperiment.ts";
+import {
+  autoRevertAllowed,
+  baselineFromOrders,
+  cancelStaleProposals,
+  evaluateActiveExperiments,
+  loadSellableByProductId,
+  loadSkuScores,
+  loadWindowOrders,
+} from "../_shared/brainExperiment.ts";
 import { runRevivePass } from "../_shared/brainRevive.ts";
 import { loadGovernorState } from "../_shared/brainGovernor.ts";
 import { createSupportDraft, ingestSupportMessages, isSupportAction, moveSupportDraft, parsePasteBody, SupportError } from "../_shared/brainSupport.ts";
@@ -139,6 +147,36 @@ import {
   nextRetry,
   WORKER_CLAIM_LIMIT,
 } from "../_shared/listingCreateAfterReceiveCore.ts";
+import {
+  BRIEF_PROFIT_DAYS as TEXT_BRIEF_PROFIT_DAYS,
+  CHAMPIONS_TABLE as TEXT_CHAMPIONS_TABLE,
+  LISTING_AUTO_MODE,
+  loadForwardGate as loadTextForwardGate,
+  TRIALS_TABLE as TEXT_TRIALS_TABLE,
+  writeTextOptimizeHealthNote,
+} from "../_shared/listingTextOptimize.ts";
+import {
+  draftsAllowed as textDraftsAllowed,
+  easternDate as textEasternDate,
+  MAX_WRITES_PER_NIGHT as TEXT_MAX_WRITES_PER_NIGHT,
+  PULSE_MODE as TEXT_OPTIMIZE_PULSE_MODE,
+} from "../_shared/listingTextOptimizeCore.ts";
+import {
+  buildNightlyCandidates,
+  classifyAutoResult,
+  NIGHTLY_CALL_TIMEOUT_MS,
+  NIGHTLY_MAX_CALLS,
+  NIGHTLY_MIN_CALL_MS,
+  NIGHTLY_RUN_BUDGET_MS,
+  NIGHTLY_RUN_HOUR_ET,
+  nightlyHealthReason,
+  nightlyWriteBudget,
+  shouldRunAtHour,
+  type NightlyChampion,
+  type NightlyInput,
+  type NightlyProduct,
+  type NightlyTrial,
+} from "../_shared/listingTextOptimizeNightly.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
@@ -153,7 +191,8 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "image_gap_scan" = light class (brain/29-image-pipeline phase 7): same auth as store, runs before sensors, propose-only image_draft bells (max 3/day). */
 /** "qty_raise_scan" = light class (brain/30-restock-raise-acts phase 9): same auth as store, runs before sensors, propose-only qty_raise (max QTY_RAISE_SCAN_DAILY_BELL_CAP/day) + parcel_not_received bells. */
 /** "listing_create_after_receive" = light class (brain/52-listing-create-after-receive phase 5): same auth as store, runs before sensors, queue worker every 10 min that calls brain-safe-act listing_create_auto. */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | SiteActMode | TrialMode;
+/** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | SiteActMode | TrialMode;
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -1354,6 +1393,275 @@ async function runListingCreateAfterReceive(
 }
 // END brain/52-listing-create-after-receive phase 5
 
+// BEGIN brain/49-listing-text-optimizer phase 5 — mode "listing_text_optimize" (LIGHT)
+// Nightly title / description optimizer (cron 'brain-listing-text-optimize-daily', 0 8,9 * * * UTC; only the run
+// that is 4 AM ET proceeds, dry_run and force skip the hour check). Dispatches BEFORE runAllSensors.
+// Auth: cron secret (x-cron-secret) or the exact service key for a real run; an admin JWT may only dry_run (403).
+//   1. brain-safe-act listing_auto { action: "settle" }: closed pipeline experiments -> restore / champion / rest.
+//      Restores are gated only by the kill switch inside listing_auto (not by the flag, cap or usage gate).
+//   2. Forward gate (loadForwardGate: kill switch, act_type_enabled.ebay_listing_text_auto, daily cap) and the
+//      usage gate (usage_week_pct known and < 70). Closed => no drafts tonight (not a failure, no health note).
+//   3. Pre-filter + rank in the pure _shared/listingTextOptimizeNightly.ts (core eligibility, churn, champions,
+//      do-not-list fail closed, no site-only backorder, no groups), then one listing_auto { action: "write" }
+//      per SKU until 3 writes (MAX_WRITES_PER_NIGHT, also the cap remaining) or NIGHTLY_MAX_CALLS calls. A refused
+//      title draft retries the same SKU once with title_refused (description lever). listing_auto owns get_item,
+//      edited_elsewhere, the draft, validation, the ONE field write, read back and the experiment.
+//   4. Health: run failure, a read-back failure, or 3+ model / validation failures => ONE health decision + bell
+//      (dedupe listing-text-optimize-fail:<eastern_date>). A failed note insert never changes a listing result.
+//      No buyer names anywhere (SKUs and codes only).
+// dry_run: settle and writes are previewed through listing_auto dry_run (get_item read only), nothing is written.
+const LISTING_TEXT_OPTIMIZE_MODE = TEXT_OPTIMIZE_PULSE_MODE; // "listing_text_optimize"
+
+type TextOptimizeItem = {
+  sku: string;
+  product_id: string;
+  lever: string;
+  role: string;
+  http: number | null;
+  kind: string;
+  code: string | null;
+  written: boolean;
+  trial_id?: string | null;
+  experiment_id?: string | null;
+};
+
+async function callListingAuto(
+  supabaseUrl: string,
+  serviceKey: string,
+  cronSecret: string | undefined,
+  body: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<{ http: number | null; body: Record<string, unknown> | null; error: string | null }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Math.max(1000, timeoutMs));
+  try {
+    const headers: Record<string, string> = { "content-type": "application/json", authorization: "Bearer " + serviceKey };
+    if (cronSecret) headers["x-cron-secret"] = cronSecret;
+    const res = await fetch(supabaseUrl + "/functions/v1/brain-safe-act", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...body, mode: LISTING_AUTO_MODE }),
+      signal: ctrl.signal,
+    });
+    const text = await res.text();
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+    return { http: res.status, body: obj, error: obj ? null : "non_json_response" };
+  } catch (e) {
+    return { http: null, body: null, error: ctrl.signal.aborted ? "timeout" : errMsg(e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** DB reads for the nightly pick. Throws on a read the pick cannot do without (=> run failure). */
+async function loadTextOptimizeInput(service: SupabaseClient, nowMs: number): Promise<NightlyInput> {
+  const pr = await service
+    .from("products")
+    .select("id, code, ebay_sku, ebay_status, ebay_do_not_list, ebay_item_group_key, site_only_backorder")
+    .eq("ebay_status", "active")
+    .not("ebay_sku", "is", null)
+    .order("code", { ascending: true })
+    .limit(500);
+  if (pr.error) throw new Error("products_unreadable: " + pr.error.message);
+  const products = (pr.data ?? []) as NightlyProduct[];
+  const ids = products.map((p) => p.id).filter(Boolean);
+  const skus = products.map((p) => String(p.ebay_sku ?? "")).filter(Boolean);
+  const empty: NightlyInput = { products, sellable: new Map(), openExperimentSkus: new Set(), trials: [], champions: [], scores: new Map(), profitPerUnit: new Map() };
+  if (!ids.length || !skus.length) return empty;
+
+  const sellable = await loadSellableByProductId(service, ids);
+  const ex = await service.from("brain_experiments").select("sku").in("sku", skus).in("status", ["proposed", "active"]).eq("is_test", false);
+  if (ex.error) throw new Error("experiments_unreadable: " + ex.error.message);
+  const tr = await service
+    .from(TEXT_TRIALS_TABLE)
+    .select("product_id, field, kind, status, is_test, written_at")
+    .in("product_id", ids)
+    .eq("kind", "forward")
+    .not("written_at", "is", null);
+  if (tr.error) throw new Error("trials_unreadable: " + tr.error.message);
+  const ch = await service.from(TEXT_CHAMPIONS_TABLE).select("product_id, field, next_challenge_at").in("product_id", ids);
+  if (ch.error) throw new Error("champions_unreadable: " + ch.error.message);
+
+  // Context only (fail open to "unknown"): eBay score and trailing 90-day settled profit per unit.
+  const scores = new Map<string, number | null>();
+  try {
+    for (const [sku, m] of await loadSkuScores(service, skus)) {
+      const v = m.score_ebay ?? m.score_overall ?? null;
+      scores.set(sku, typeof v === "number" && Number.isFinite(v) ? v : null);
+    }
+  } catch {
+    // unknown scores rank last
+  }
+  const profitPerUnit = new Map<string, number | null>();
+  try {
+    const from = new Date(nowMs - TEXT_BRIEF_PROFIT_DAYS * 86_400_000);
+    const to = new Date(nowMs);
+    const orders = await loadWindowOrders(service, skus, from, to);
+    for (const sku of skus) profitPerUnit.set(sku, baselineFromOrders(sku, orders.get(sku) ?? [], from, to).baseline_profit_per_unit_cents);
+  } catch {
+    // unknown profit ranks last
+  }
+  return {
+    products,
+    sellable,
+    openExperimentSkus: new Set(((ex.data ?? []) as Array<{ sku: string | null }>).map((r) => String(r.sku ?? "")).filter(Boolean)),
+    trials: (tr.data ?? []) as NightlyTrial[],
+    champions: (ch.data ?? []) as NightlyChampion[],
+    scores,
+    profitPerUnit,
+  };
+}
+
+async function runListingTextOptimize(
+  service: SupabaseClient,
+  opts: { dryRun: boolean; force: boolean; supabaseUrl: string; serviceKey: string; cronSecret: string | undefined },
+): Promise<{ http: number; body: Record<string, unknown> }> {
+  const started = Date.now();
+  const base = { mode: LISTING_TEXT_OPTIMIZE_MODE, dry_run: opts.dryRun, et_date: textEasternDate(started), max_writes: TEXT_MAX_WRITES_PER_NIGHT };
+  if (!shouldRunAtHour(started, { dryRun: opts.dryRun, force: opts.force })) {
+    return { http: 200, body: { ok: true, ...base, skipped: "not_eastern_run_hour", run_hour_et: NIGHTLY_RUN_HOUR_ET, written: 0 } };
+  }
+  const left = () => NIGHTLY_RUN_BUDGET_MS - (Date.now() - started);
+  const runFailures: string[] = [];
+  const readbackFailedSkus: string[] = [];
+  let draftFailures = 0;
+  const items: TextOptimizeItem[] = [];
+
+  // 1) Settle closed experiments first (restores protect profit).
+  let settle: Record<string, unknown> | null = null;
+  const st = await callListingAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { action: "settle", dry_run: opts.dryRun }, NIGHTLY_CALL_TIMEOUT_MS);
+  if (st.http === 200 && st.body) {
+    settle = { http: st.http, closed: st.body.closed ?? null, items: Array.isArray(st.body.items) ? (st.body.items as unknown[]).length : 0, ok: st.body.ok ?? null };
+  } else {
+    settle = { http: st.http, error: st.body?.error ?? st.error ?? "settle_failed" };
+    runFailures.push("settle " + (st.http ?? "no_response") + " " + String(st.body?.error ?? st.error ?? ""));
+  }
+
+  // 2) Forward gate + usage gate (read only).
+  let gate: Record<string, unknown> = {};
+  let budget = 0;
+  try {
+    const g = await loadTextForwardGate(service, false, started);
+    if (!g.ok) {
+      gate = { ok: false, code: g.code, reason: g.reason };
+    } else if (!textDraftsAllowed(g.usageWeekPct)) {
+      gate = { ok: false, code: "usage_gate", usage_week_pct: g.usageWeekPct ?? null, cap: g.cap };
+    } else {
+      budget = nightlyWriteBudget((g.cap as { remaining?: unknown }).remaining);
+      gate = { ok: true, usage_week_pct: g.usageWeekPct ?? null, cap: g.cap, budget };
+    }
+  } catch (e) {
+    gate = { ok: false, code: "gate_check_failed", detail: errMsg(e) };
+    runFailures.push("gate_check_failed");
+  }
+
+  // 3) Pick.
+  let pick: ReturnType<typeof buildNightlyCandidates> | null = null;
+  try {
+    pick = buildNightlyCandidates(await loadTextOptimizeInput(service, started), started);
+  } catch (e) {
+    runFailures.push("pick_failed: " + errMsg(e).slice(0, 160));
+  }
+
+  // 4) Writes (dry_run previews the top picks even when the gate is closed, so an unarmed run can be checked).
+  let written = 0;
+  let calls = 0;
+  let stopped: string | null = null;
+  const forwardOpen = opts.dryRun || gate.ok === true;
+  const writeCap = opts.dryRun ? TEXT_MAX_WRITES_PER_NIGHT : budget;
+  if (pick && forwardOpen) {
+    for (const p of pick.picks) {
+      if (written >= writeCap || calls >= NIGHTLY_MAX_CALLS || stopped) break;
+      let titleRefused = false;
+      for (let pass = 0; pass < 2; pass++) {
+        if (calls >= NIGHTLY_MAX_CALLS || left() < NIGHTLY_MIN_CALL_MS) {
+          stopped = stopped ?? "run_budget";
+          break;
+        }
+        calls++;
+        const body: Record<string, unknown> = { action: "write", product_id: p.product_id, dry_run: opts.dryRun };
+        if (titleRefused) body.title_refused = true;
+        const r = await callListingAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, body, Math.min(NIGHTLY_CALL_TIMEOUT_MS, left()));
+        const c = classifyAutoResult(r.http, r.body);
+        items.push({
+          sku: p.sku,
+          product_id: p.product_id,
+          lever: String(r.body?.lever ?? (titleRefused ? "ebay_description" : p.lever)),
+          role: p.role,
+          http: r.http,
+          kind: c.kind,
+          code: c.code ?? r.error,
+          written: c.kind === "written" || c.kind === "readback_failed",
+          trial_id: (r.body?.trial_id as string | undefined) ?? null,
+          experiment_id: (r.body?.experiment_id as string | undefined) ?? null,
+        });
+        if (c.kind === "written" || c.kind === "preview") written++;
+        else if (c.kind === "readback_failed") {
+          written++;
+          readbackFailedSkus.push(p.sku);
+        } else if (c.kind === "draft_failed") draftFailures++;
+        else if (c.kind === "auth_failed") {
+          runFailures.push("listing_auto " + c.code);
+          stopped = "auth_failed";
+        } else if (c.kind === "failed") runFailures.push("listing_auto " + p.sku + " " + c.code);
+        else if (c.kind === "stop") stopped = c.code;
+        // A refused title draft: try the description lever for the same SKU once.
+        if (c.kind === "draft_failed" && c.title_refused && !titleRefused && p.lever === "ebay_title") {
+          titleRefused = true;
+          continue;
+        }
+        break;
+      }
+    }
+  }
+
+  // 5) Health (never on dry_run; never changes the result).
+  let healthNote: unknown = null;
+  const reason = nightlyHealthReason({ runFailures, readbackFailedSkus, draftFailures });
+  if (reason && !opts.dryRun) {
+    try {
+      healthNote = await writeTextOptimizeHealthNote(service, {
+        reason,
+        skus: [...readbackFailedSkus, ...items.filter((i) => i.kind === "draft_failed" || i.kind === "failed").map((i) => i.sku)],
+        failures: runFailures,
+      }, Date.now());
+    } catch (e) {
+      healthNote = { written: false, error: errMsg(e) };
+    }
+  }
+
+  const ok = runFailures.length === 0;
+  return {
+    http: ok ? 200 : 500,
+    body: {
+      ok,
+      ...base,
+      settle,
+      gate,
+      considered: pick?.considered ?? null,
+      eligible: pick?.picks.length ?? null,
+      skipped_reasons: pick?.skipped ?? null,
+      calls,
+      written: opts.dryRun ? 0 : written,
+      would_write: opts.dryRun ? items.filter((i) => i.kind === "preview").length : undefined,
+      draft_failures: draftFailures,
+      readback_failed: readbackFailedSkus.length,
+      stopped,
+      items,
+      failures: runFailures,
+      health_note: healthNote,
+      elapsed_ms: Date.now() - started,
+    },
+  };
+}
+// END brain/49-listing-text-optimizer phase 5
+
 // BEGIN brain/19-new-item-sourcing phase 6 — trial modes (LIGHT)
 // trial_preview / trial_save / trial_reject. Branch BEFORE runAllSensors. No outbound HTTP:
 // only this project's DB (service client). Cron is refused; admin JWT or the exact service key only.
@@ -1692,6 +2000,8 @@ Deno.serve(async (req) => {
       ? "qty_raise_scan"
       : body?.mode === "listing_create_after_receive"
       ? "listing_create_after_receive"
+      : body?.mode === "listing_text_optimize"
+      ? "listing_text_optimize"
       : isTrialMode(body?.mode)
       ? body.mode
       : isSiteActMode(body?.mode)
@@ -2048,6 +2358,16 @@ Deno.serve(async (req) => {
   // (cron secret or admin). Dispatches BEFORE runAllSensors. dry_run => no scan, no claim, no queue write.
   if (mode === "listing_create_after_receive") {
     const res = await runListingCreateAfterReceive(service, { dryRun, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
+    return json(res.body, res.http);
+  }
+
+  // brain/49-listing-text-optimizer phase 5 — listing_text_optimize (light). Real runs: cron secret or the exact
+  // service key; an admin JWT may only dry_run. Dispatches BEFORE runAllSensors. dry_run => nothing written.
+  if (mode === "listing_text_optimize") {
+    if (adminUserId && !dryRun) {
+      return json({ ok: false, mode: "listing_text_optimize", error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", written: 0 }, 403);
+    }
+    const res = await runListingTextOptimize(service, { dryRun, force: reqBody.force === true, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
     return json(res.body, res.http);
   }
 

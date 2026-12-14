@@ -10,6 +10,7 @@ import {
   EBAY_API,
 } from "../_shared/ebayUtils.ts";
 import { replacePromotionDiscount } from "../_shared/ebayPromoReplace.ts";
+import { isServiceRoleBearer } from "../_shared/amazonAuthUtils.ts";
 
 function decodeJwtRole(authHeader: string | null): string | null {
   if (!authHeader?.toLowerCase().startsWith("bearer ")) return null;
@@ -715,7 +716,9 @@ serve(async (req) => {
   if (!authHeader) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: corsHeaders });
   }
-  if (decodeJwtRole(authHeader) !== "service_role") {
+  // brain/49 phase 7: also accept the exact env service key (constant-time); the edge env key is not a JWT,
+  // so brain-safe-act cron callers (listing_auto, listing_create_auto) got 401 on get_item.
+  if (decodeJwtRole(authHeader) !== "service_role" && !isServiceRoleBearer(authHeader)) {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
     const caller = createClient(supabaseUrl, supabaseAnonKey, {

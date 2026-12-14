@@ -2,8 +2,8 @@
 --   ebay-sync-finances-daily   20 6 * * *   body {"days_back":90,"trigger":"catchup"}   timeout 120000
 -- Moved from 0 6 * * * so it never starts in the same minute as the 2-hour order cron (96).
 -- Finance also runs after every successful order sync (trigger after_orders, days_back 30).
--- NOT RUN here. Scheduled only in gated phase 6. Replace <SUPABASE_SERVICE_ROLE_KEY> only in the
--- SQL editor; never paste the real value into this file or a chat.
+-- NOT RUN here. Scheduled only in gated phase 6. Replace <SUPABASE_ANON_KEY> and <CRON_SECRET> only in the
+-- SQL editor; never paste real values into this file or a chat. Auth uses the x-cron-secret header (plan 47 lesson: the service key went stale).
 DO $$
 DECLARE r record;
 BEGIN
@@ -18,7 +18,7 @@ SELECT cron.schedule(
   $$
   SELECT net.http_post(
     url := 'https://yxdzvzscufkvewecvagq.supabase.co/functions/v1/ebay-sync-finances',
-    headers := '{"Authorization":"Bearer <SUPABASE_SERVICE_ROLE_KEY>","Content-Type":"application/json"}'::jsonb,
+    headers := '{"Authorization":"Bearer <SUPABASE_ANON_KEY>","Content-Type":"application/json","x-cron-secret":"<CRON_SECRET>"}'::jsonb,
     body := '{"days_back":90,"trigger":"catchup"}'::jsonb,
     timeout_milliseconds := 120000
   );
