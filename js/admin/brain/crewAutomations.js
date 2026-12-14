@@ -298,6 +298,15 @@ export const AUTOMATION_GROUPS = [
         plan: "16",
       },
       {
+        name: "Price, ad rate, and Best Offer optimizer",
+        when: "Daily at 6:15 AM ET (cron brain-price-offer-optimize-daily), once armed in plan 54 phase 7",
+        does: "Settles closed price, ad and Best Offer tests (restores a loser, keeps a winner as champion), then changes one lever on one listing at a time: eBay price, ad rate, Best Offer settings, or the KK site price. At most 3 writes a night, never below the hard profit floor, price moves at most 10%, ad rate at most 10%, one change per lever per listing per 14 days. Skips do-not-list, backorder, protected coin promos and ads, and listings in a text test. Away mode skips price, ad and site price changes.",
+        status: "running",
+        now: "Smojo, Merch/Pricing. Live since 2026-12-13 (cron 118, brain-ebay-pulse price_offer_optimize, brain-safe-act price_auto_apply); eBay price, ads, Best Offer and site price flags on, Amazon off. Plan 16 Confirm path unchanged.",
+        later: "KK Listings/Merch watches the health bell and trial results.",
+        plan: "54",
+      },
+      {
         name: "Bounded price auto",
         when: "Only after the trust milestone and an auto flag",
         does: "Would reprice without Confirm. The mode exists and refuses every call.",

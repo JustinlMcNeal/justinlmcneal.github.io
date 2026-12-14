@@ -177,6 +177,37 @@ import {
   type NightlyProduct,
   type NightlyTrial,
 } from "../_shared/listingTextOptimizeNightly.ts";
+import {
+  CHAMPIONS_TABLE as PRICE_CHAMPIONS_TABLE,
+  PRICE_AUTO_APPLY_MODE,
+  TRIALS_TABLE as PRICE_TRIALS_TABLE,
+  writePriceOptimizeHealthNote,
+} from "../_shared/priceOfferOptimize.ts";
+import { NIGHTLY_WRITE_CAP as PRICE_NIGHTLY_WRITE_CAP, type Lever as PriceLever } from "../_shared/priceOfferOptimizeCore.ts";
+import {
+  buildPriceNightlyCandidates,
+  channelLevers as priceChannelLevers,
+  classifyApplyResult as classifyPriceApplyResult,
+  easternDate as priceEasternDate,
+  NIGHTLY_CALL_TIMEOUT_MS as PRICE_NIGHTLY_CALL_TIMEOUT_MS,
+  NIGHTLY_MAX_CALLS as PRICE_NIGHTLY_MAX_CALLS,
+  NIGHTLY_MIN_CALL_MS as PRICE_NIGHTLY_MIN_CALL_MS,
+  NIGHTLY_RUN_BUDGET_MS as PRICE_NIGHTLY_RUN_BUDGET_MS,
+  NIGHTLY_RUN_HOUR_ET as PRICE_NIGHTLY_RUN_HOUR_ET,
+  nightlyGate as priceNightlyGate,
+  nightlyHealthKey as priceNightlyHealthKey,
+  nightlyHealthReason as priceNightlyHealthReason,
+  PULSE_MODE as PRICE_OPTIMIZE_PULSE_MODE,
+  settleOk as priceSettleOk,
+  shouldRunAtHour as priceShouldRunAtHour,
+  writesLeft as priceWritesLeft,
+  type GateSettings as PriceGateSettings,
+  type NightlyChampion as PriceNightlyChampion,
+  type NightlyGate as PriceNightlyGateResult,
+  type NightlyInput as PriceNightlyInput,
+  type NightlyProduct as PriceNightlyProduct,
+  type NightlyTrial as PriceNightlyTrial,
+} from "../_shared/priceOfferOptimizeNightly.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
 
@@ -192,7 +223,8 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "qty_raise_scan" = light class (brain/30-restock-raise-acts phase 9): same auth as store, runs before sensors, propose-only qty_raise (max QTY_RAISE_SCAN_DAILY_BELL_CAP/day) + parcel_not_received bells. */
 /** "listing_create_after_receive" = light class (brain/52-listing-create-after-receive phase 5): same auth as store, runs before sensors, queue worker every 10 min that calls brain-safe-act listing_create_auto. */
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | SiteActMode | TrialMode;
+/** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "price_offer_optimize" | SiteActMode | TrialMode;
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -1662,6 +1694,348 @@ async function runListingTextOptimize(
 }
 // END brain/49-listing-text-optimizer phase 5
 
+// BEGIN brain/54-price-ads-offer-optimizer phase 5 — mode "price_offer_optimize" (LIGHT)
+// Nightly price / ad rate / Best Offer / site price optimizer (cron 'brain-price-offer-optimize-daily',
+// 15 10,11 * * * UTC; only the run that is 6:15 AM ET proceeds, dry_run and force skip the hour check).
+// Dispatches BEFORE runAllSensors. Auth: cron secret (x-cron-secret) or the exact service key for a real run;
+// an admin JWT may only dry_run (403). Leaves brain-safe-act price_auto refusing; adds no Edge function.
+//   1. brain-safe-act price_auto_apply { action: "settle" } (eBay trials whose experiment closed) and
+//      { action: "judge_site" } (site trials on site orders): restore / champion / rest. Restores are gated
+//      inside price_auto_apply (kill switch + away mode; Best Offer restores ignore away).
+//   2. Gate (read only, pure nightlyGate): kill switch, away mode (price, ads and site price wait; Best Offer
+//      still runs), per-lever flags (missing = off), per-lever daily caps and the nightly cap (3).
+//   3. Pre-filter + rank in the pure _shared/priceOfferOptimizeNightly.ts (do-not-list fail closed, no
+//      site-only backorder, open experiment incl. plan 49 title, 7-day text change, 14-day lever churn,
+//      resting champions), then one price_auto_apply { action: "write" } per pick until 3 writes or
+//      NIGHTLY_MAX_CALLS calls. price_auto_apply owns the live read, protected coin promos, floor, target,
+//      the ONE lever write, read back, logs and the experiment.
+//   4. Health: run failure or a failed read-back => ONE health decision + bell (dedupe
+//      price-optimize-fail:<eastern_date>). A failed note insert never changes a listing result. SKUs only.
+// dry_run: settle, judge_site and writes are previewed through price_auto_apply dry_run; nothing is written.
+type PriceOptimizeItem = {
+  sku: string;
+  product_id: string;
+  channel: string;
+  lever: string | null;
+  role: string;
+  http: number | null;
+  kind: string;
+  code: string | null;
+  written: boolean;
+  trial_id?: string | null;
+  experiment_id?: string | null;
+};
+
+async function callPriceAutoApply(
+  supabaseUrl: string,
+  serviceKey: string,
+  cronSecret: string | undefined,
+  body: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<{ http: number | null; body: Record<string, unknown> | null; error: string | null }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Math.max(1000, timeoutMs));
+  try {
+    const headers: Record<string, string> = { "content-type": "application/json", authorization: "Bearer " + serviceKey };
+    if (cronSecret) headers["x-cron-secret"] = cronSecret;
+    const res = await fetch(supabaseUrl + "/functions/v1/brain-safe-act", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...body, mode: PRICE_AUTO_APPLY_MODE }),
+      signal: ctrl.signal,
+    });
+    const text = await res.text();
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+    return { http: res.status, body: obj, error: obj ? null : "non_json_response" };
+  } catch (e) {
+    return { http: null, body: null, error: ctrl.signal.aborted ? "timeout" : errMsg(e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Gate inputs from brain_settings (read only). Unreadable => settingsReadable false (everything closed). */
+async function loadPriceOptimizeGateSettings(service: SupabaseClient, nowMs: number): Promise<PriceGateSettings> {
+  const st = await loadGovernorState(service, new Date(nowMs));
+  // deno-lint-ignore no-explicit-any
+  const s = st as any;
+  if (!s?.settingsReadable || !s.settings) return { settingsReadable: false };
+  return {
+    settingsReadable: true,
+    acts_enabled: s.settings.acts_enabled === true,
+    awayKnownOff: s.awayModeKnown === true && s.away_mode === false,
+    act_type_enabled: s.settings.act_type_enabled ?? {},
+    daily_caps: s.settings.daily_caps ?? {},
+  };
+}
+
+/** DB reads for the nightly pick. Throws on a read the pick cannot do without (=> run failure). */
+async function loadPriceOptimizeInput(service: SupabaseClient, nowMs: number): Promise<{ input: PriceNightlyInput; trials: PriceNightlyTrial[] }> {
+  const pr = await service
+    .from("products")
+    .select("id, code, ebay_sku, ebay_status, ebay_listing_id, ebay_offer_id, ebay_price_cents, ebay_ad_rate_pct, ebay_do_not_list, site_only_backorder, price, is_active")
+    .or("ebay_status.eq.active,is_active.eq.true")
+    .order("code", { ascending: true })
+    .limit(1000);
+  if (pr.error) throw new Error("products_unreadable: " + pr.error.message);
+  const products = (pr.data ?? []) as PriceNightlyProduct[];
+  const ids = products.map((p) => p.id).filter(Boolean);
+  const skus = [...new Set(products.flatMap((p) => [String(p.code ?? ""), String(p.ebay_sku ?? "")]).filter(Boolean))];
+  const tr = await service
+    .from(PRICE_TRIALS_TABLE)
+    .select("product_id, sku, channel, lever, kind, status, is_test, written_at")
+    .eq("kind", "forward")
+    .eq("is_test", false)
+    .not("written_at", "is", null)
+    .gte("written_at", new Date(nowMs - 15 * 86_400_000).toISOString())
+    .limit(2000);
+  if (tr.error) throw new Error("price_trials_unreadable: " + tr.error.message);
+  const trials = (tr.data ?? []) as PriceNightlyTrial[];
+  const empty: PriceNightlyInput = { products, sellable: new Map(), siteStock: new Map(), openExperimentSkus: new Set(), lastTextChangeAt: new Map(), trials, champions: [], scores: new Map(), profitPerUnit: new Map() };
+  if (!ids.length) return { input: empty, trials };
+
+  const ebayIds = products.filter((p) => p.ebay_status === "active" && p.ebay_sku).map((p) => p.id);
+  const sellable = ebayIds.length ? await loadSellableByProductId(service, ebayIds) : new Map<string, number>();
+  const siteStock = new Map<string, number>();
+  const siteIds = products.filter((p) => p.is_active === true).map((p) => p.id);
+  if (siteIds.length) {
+    const vr = await service.from("product_variants").select("product_id, stock, is_active").in("product_id", siteIds);
+    if (vr.error) throw new Error("site_stock_unreadable: " + vr.error.message);
+    for (const v of (vr.data ?? []) as Array<{ product_id: string; stock: unknown; is_active: boolean | null }>) {
+      if (v.is_active === false) continue;
+      const n = Number(v.stock);
+      siteStock.set(v.product_id, (siteStock.get(v.product_id) ?? 0) + (Number.isFinite(n) && n > 0 ? n : 0));
+    }
+  }
+  const ex = skus.length
+    ? await service.from("brain_experiments").select("sku").in("sku", skus).in("status", ["proposed", "active"]).eq("is_test", false)
+    : { data: [], error: null };
+  if (ex.error) throw new Error("experiments_unreadable: " + ex.error.message);
+  const tt = await service
+    .from(TEXT_TRIALS_TABLE)
+    .select("product_id, written_at, kind, is_test")
+    .in("product_id", ids)
+    .eq("kind", "forward")
+    .eq("is_test", false)
+    .gte("written_at", new Date(nowMs - 7 * 86_400_000).toISOString());
+  if (tt.error) throw new Error("text_trials_unreadable: " + tt.error.message);
+  const lastTextChangeAt = new Map<string, string | null>();
+  for (const t of (tt.data ?? []) as Array<{ product_id: string; written_at: string | null }>) {
+    const prev = lastTextChangeAt.get(t.product_id);
+    if (t.written_at && (!prev || t.written_at > prev)) lastTextChangeAt.set(t.product_id, t.written_at);
+  }
+  const ch = await service.from(PRICE_CHAMPIONS_TABLE).select("product_id, lever, next_challenge_at").in("product_id", ids);
+  if (ch.error) throw new Error("price_champions_unreadable: " + ch.error.message);
+
+  // Context only (fail open to "unknown"): eBay score and trailing 90-day settled eBay profit per unit (USD).
+  const scores = new Map<string, number | null>();
+  const ebaySkus = products.filter((p) => p.ebay_status === "active").flatMap((p) => [String(p.code ?? ""), String(p.ebay_sku ?? "")]).filter(Boolean);
+  try {
+    for (const [sku, m] of await loadSkuScores(service, ebaySkus)) {
+      const v = m.score_ebay ?? m.score_overall ?? null;
+      scores.set(sku, typeof v === "number" && Number.isFinite(v) ? v : null);
+    }
+  } catch {
+    // unknown scores rank last
+  }
+  const profitPerUnit = new Map<string, number | null>();
+  try {
+    const from = new Date(nowMs - 90 * 86_400_000);
+    const to = new Date(nowMs);
+    const orders = await loadWindowOrders(service, ebaySkus, from, to);
+    for (const sku of ebaySkus) {
+      const c = baselineFromOrders(sku, orders.get(sku) ?? [], from, to).baseline_profit_per_unit_cents;
+      profitPerUnit.set("ebay:" + sku, typeof c === "number" && Number.isFinite(c) ? c / 100 : null);
+    }
+  } catch {
+    // unknown profit ranks last
+  }
+  return {
+    input: {
+      products,
+      sellable,
+      siteStock,
+      openExperimentSkus: new Set(((ex.data ?? []) as Array<{ sku: string | null }>).map((r) => String(r.sku ?? "")).filter(Boolean)),
+      lastTextChangeAt,
+      trials,
+      champions: (ch.data ?? []) as PriceNightlyChampion[],
+      scores,
+      profitPerUnit,
+    },
+    trials,
+  };
+}
+
+function settleSummary(r: { http: number | null; body: Record<string, unknown> | null; error: string | null }, key: "closed" | "judged"): Record<string, unknown> {
+  if (priceSettleOk(r.http, r.body)) {
+    return { http: r.http, [key]: r.body?.[key] ?? null, items: Array.isArray(r.body?.items) ? (r.body?.items as unknown[]).length : 0, ok: r.body?.ok ?? null };
+  }
+  return { http: r.http, error: r.body?.error ?? r.error ?? "failed" };
+}
+
+async function runPriceOfferOptimize(
+  service: SupabaseClient,
+  opts: { dryRun: boolean; force: boolean; supabaseUrl: string; serviceKey: string; cronSecret: string | undefined },
+): Promise<{ http: number; body: Record<string, unknown> }> {
+  const started = Date.now();
+  const base = { mode: PRICE_OPTIMIZE_PULSE_MODE, dry_run: opts.dryRun, et_date: priceEasternDate(started), max_writes: PRICE_NIGHTLY_WRITE_CAP };
+  if (!priceShouldRunAtHour(started, { dryRun: opts.dryRun, force: opts.force })) {
+    return { http: 200, body: { ok: true, ...base, skipped: "not_eastern_run_hour", run_hour_et: PRICE_NIGHTLY_RUN_HOUR_ET, written: 0 } };
+  }
+  const left = () => PRICE_NIGHTLY_RUN_BUDGET_MS - (Date.now() - started);
+  const runFailures: string[] = [];
+  const readbackFailedSkus: string[] = [];
+  const items: PriceOptimizeItem[] = [];
+
+  // 1) Settle closed eBay experiments and judge site trials first (restores protect profit).
+  const st = await callPriceAutoApply(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { action: "settle", dry_run: opts.dryRun }, PRICE_NIGHTLY_CALL_TIMEOUT_MS);
+  const settle = settleSummary(st, "closed");
+  if (!priceSettleOk(st.http, st.body)) runFailures.push("settle " + (st.http ?? "no_response") + " " + String(st.body?.error ?? st.error ?? ""));
+  const js = await callPriceAutoApply(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { action: "judge_site", dry_run: opts.dryRun }, Math.min(PRICE_NIGHTLY_CALL_TIMEOUT_MS, left()));
+  const judgeSite = settleSummary(js, "judged");
+  if (!priceSettleOk(js.http, js.body)) runFailures.push("judge_site " + (js.http ?? "no_response") + " " + String(js.body?.error ?? js.error ?? ""));
+
+  // 2) Pick inputs + gate (read only).
+  let loaded: Awaited<ReturnType<typeof loadPriceOptimizeInput>> | null = null;
+  try {
+    loaded = await loadPriceOptimizeInput(service, started);
+  } catch (e) {
+    runFailures.push("pick_failed: " + errMsg(e).slice(0, 160));
+  }
+  let gate: PriceNightlyGateResult | null = null;
+  try {
+    gate = priceNightlyGate(await loadPriceOptimizeGateSettings(service, started), loaded?.trials ?? [], started);
+  } catch (e) {
+    runFailures.push("gate_check_failed: " + errMsg(e).slice(0, 160));
+  }
+  // dry_run previews even while the flags are off (away mode still closes price, ads and site price).
+  const open: PriceLever[] = opts.dryRun
+    ? (gate && !gate.away ? ["ebay_ads", "ebay_price", "ebay_best_offer", "site_price"] : ["ebay_best_offer"])
+    : (gate?.ok ? [...gate.open] : []);
+
+  // 3) Pick.
+  let pick: ReturnType<typeof buildPriceNightlyCandidates> | null = null;
+  if (loaded && open.length) {
+    try {
+      pick = buildPriceNightlyCandidates(loaded.input, open, started);
+    } catch (e) {
+      runFailures.push("pick_failed: " + errMsg(e).slice(0, 160));
+    }
+  }
+
+  // 4) Writes: at most 3 per night, per-lever caps tracked locally and re-checked by price_auto_apply.
+  let written = 0;
+  let calls = 0;
+  let stopped: string | null = null;
+  const writeCap = opts.dryRun ? PRICE_NIGHTLY_WRITE_CAP : priceWritesLeft(gate ?? { budget: 0 }, 0);
+  const perLever: Partial<Record<PriceLever, number>> = { ...(gate?.perLeverToday ?? {}) };
+  const leverCaps = gate?.leverCaps ?? {};
+  const isOpen = (l: PriceLever) => open.includes(l);
+  const closeLever = (l: PriceLever | null) => {
+    if (!l) return;
+    const i = open.indexOf(l);
+    if (i >= 0) open.splice(i, 1);
+  };
+  if (pick) {
+    for (const p of pick.picks) {
+      if (written >= writeCap || calls >= PRICE_NIGHTLY_MAX_CALLS || stopped || !open.length) break;
+      if (left() < PRICE_NIGHTLY_MIN_CALL_MS) {
+        stopped = "run_budget";
+        break;
+      }
+      // Re-resolve the lever against levers closed earlier tonight (caps reached, flag or away refusals).
+      let lever = p.lever;
+      if (lever && !isOpen(lever)) continue;
+      if (!lever && !priceChannelLevers(p.channel).every(isOpen)) {
+        const next = priceChannelLevers(p.channel).find(isOpen) ?? null;
+        if (!next) continue;
+        lever = next;
+      }
+      calls++;
+      const body: Record<string, unknown> = { action: "write", product_id: p.product_id, channel: p.channel, dry_run: opts.dryRun };
+      if (lever) body.lever = lever;
+      const r = await callPriceAutoApply(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, body, Math.min(PRICE_NIGHTLY_CALL_TIMEOUT_MS, left()));
+      const c = classifyPriceApplyResult(r.http, r.body);
+      const usedLever = c.lever ?? lever;
+      items.push({
+        sku: p.sku,
+        product_id: p.product_id,
+        channel: p.channel,
+        lever: usedLever,
+        role: p.role,
+        http: r.http,
+        kind: c.kind,
+        code: c.code ?? r.error,
+        written: c.kind === "written" || c.kind === "readback_failed",
+        trial_id: (r.body?.trial_id as string | undefined) ?? null,
+        experiment_id: (r.body?.experiment_id as string | undefined) ?? null,
+      });
+      if (c.kind === "written" || c.kind === "readback_failed" || c.kind === "preview") {
+        written++;
+        if (c.kind === "readback_failed") readbackFailedSkus.push(p.sku);
+        if (usedLever && !opts.dryRun) {
+          perLever[usedLever] = (perLever[usedLever] ?? 0) + 1;
+          if ((perLever[usedLever] ?? 0) >= (leverCaps[usedLever] ?? 0)) closeLever(usedLever);
+        }
+      } else if (c.kind === "lever_closed") closeLever(usedLever);
+      else if (c.kind === "auth_failed") {
+        runFailures.push("price_auto_apply " + c.code);
+        stopped = "auth_failed";
+      } else if (c.kind === "failed") runFailures.push("price_auto_apply " + p.sku + " " + c.code);
+      else if (c.kind === "stop") stopped = c.code;
+    }
+  }
+
+  // 5) Health (never on dry_run; a failed note never changes the result).
+  let healthNote: unknown = null;
+  const reason = priceNightlyHealthReason({ runFailures, readbackFailedSkus });
+  if (reason && !opts.dryRun) {
+    try {
+      healthNote = await writePriceOptimizeHealthNote(service, {
+        reason,
+        skus: [...readbackFailedSkus, ...items.filter((i) => i.kind === "failed").map((i) => i.sku)],
+        failures: runFailures,
+      }, Date.now());
+    } catch (e) {
+      healthNote = { written: false, error: errMsg(e) };
+    }
+  }
+
+  const ok = runFailures.length === 0;
+  return {
+    http: ok ? 200 : 500,
+    body: {
+      ok,
+      ...base,
+      settle,
+      judge_site: judgeSite,
+      gate: gate
+        ? { ok: gate.ok, code: gate.code, away: gate.away, open: gate.open, closed: gate.closed, writes_tonight: gate.writesTonight, nightly_cap: gate.nightlyCap, budget: gate.budget, per_lever_today: gate.perLeverToday }
+        : null,
+      considered: pick?.considered ?? null,
+      eligible: pick?.picks.length ?? null,
+      skipped_reasons: pick?.skipped ?? null,
+      calls,
+      written: opts.dryRun ? 0 : written,
+      would_write: opts.dryRun ? items.filter((i) => i.kind === "preview").length : undefined,
+      readback_failed: readbackFailedSkus.length,
+      stopped,
+      items,
+      failures: runFailures,
+      health_note: healthNote,
+      health_dedupe_key: priceNightlyHealthKey(started),
+      elapsed_ms: Date.now() - started,
+    },
+  };
+}
+// END brain/54-price-ads-offer-optimizer phase 5
+
 // BEGIN brain/19-new-item-sourcing phase 6 — trial modes (LIGHT)
 // trial_preview / trial_save / trial_reject. Branch BEFORE runAllSensors. No outbound HTTP:
 // only this project's DB (service client). Cron is refused; admin JWT or the exact service key only.
@@ -2002,6 +2376,8 @@ Deno.serve(async (req) => {
       ? "listing_create_after_receive"
       : body?.mode === "listing_text_optimize"
       ? "listing_text_optimize"
+      : body?.mode === "price_offer_optimize"
+      ? "price_offer_optimize"
       : isTrialMode(body?.mode)
       ? body.mode
       : isSiteActMode(body?.mode)
@@ -2368,6 +2744,16 @@ Deno.serve(async (req) => {
       return json({ ok: false, mode: "listing_text_optimize", error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", written: 0 }, 403);
     }
     const res = await runListingTextOptimize(service, { dryRun, force: reqBody.force === true, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
+    return json(res.body, res.http);
+  }
+
+  // brain/54-price-ads-offer-optimizer phase 5 — price_offer_optimize (light). Real runs: cron secret or the exact
+  // service key; an admin JWT may only dry_run. Dispatches BEFORE runAllSensors. dry_run => nothing written.
+  if (mode === "price_offer_optimize") {
+    if (adminUserId && !dryRun) {
+      return json({ ok: false, mode: "price_offer_optimize", error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", written: 0 }, 403);
+    }
+    const res = await runPriceOfferOptimize(service, { dryRun, force: reqBody.force === true, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
     return json(res.body, res.http);
   }
 

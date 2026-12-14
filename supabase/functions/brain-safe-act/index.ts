@@ -132,6 +132,23 @@
 // model draft (usage gate), core validation + policy guard, ONE update_item (one text field + live qty) with 429/5xx
 // retries, read back, trial/act/decision log, one title-lever experiment (windowFor('title')); settle restores on
 // revert / early harm / challenger loss and updates champions. The manual listing_preview/confirm/undo path is unchanged.
+// brain/54-price-ads-offer-optimizer phase 4: price_auto_apply { action: "write" | "settle" | "judge_site" | "restore", ... }
+// (cron secret or exact service key only, 401 otherwise; admin JWT gets 401). Logic lives in _shared/priceOfferOptimize.ts
+// (pure rules in _shared/priceOfferOptimizeCore.ts). write: guards (kill switch, act_type_enabled.<lever>_optimize_auto
+// unless is_test smoke, daily_caps per lever + price_offer_optimize_nightly, away mode skips price / ads / site price
+// writes incl. restores but not Best Offer, do-not-list fail closed, no site-only backorder, protected coin campaigns
+// 4743005716017 / 4742943564017 / 4813202156017 and promotions 1616568917307 / 1616568972607 never touched (unreadable
+// refuses), open experiment incl. a plan 49 title test, 7-day text change, 14-day lever churn, champion rest, lost values,
+// hard floor via brainPriceFloor.ts), read the live value first (read-only offer GET; stored ad rate per plan 16),
+// write ONE lever through callPriceWrite (ebay-manage-listing update_offer / ebay-manage-ads set_listing_ad |
+// remove_listing_ad; site price = guarded products.price update), 429/5xx retried up to 2 more after a live re-read,
+// variant offers (same price -> each, differing -> picked offer, unresolved -> skip), read back, trial / act / decision
+// log, one experiment (price | ads | ship_offer; site price uses platform site). Idempotent: the same SKU + lever + value
+// is never written twice. Channel separation: an eBay change never writes products.price; a site change never writes
+// ebay_price_cents. settle / judge_site restore on revert, profit fall, early harm or challenger loss (only when the live
+// value still equals the written value) and update brain_price_offer_champions; judge_site uses settled site profit per
+// unit (label-known orders only). The manual price_preview / price_confirm / price_undo path and the read-only
+// price_auto (still refusing) are unchanged.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bearerToken, constantTimeEqual, corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { createServiceClient, EBAY_API, getAccessToken } from "../_shared/ebayUtils.ts";
@@ -333,6 +350,7 @@ import {
   planListingShape,
 } from "../_shared/listingCreateAfterReceiveCore.ts";
 import { LISTING_AUTO_MODE, runListingAuto } from "../_shared/listingTextOptimize.ts";
+import { PRICE_AUTO_APPLY_MODE, runPriceAutoApply } from "../_shared/priceOfferOptimize.ts";
 import { ACT_TYPE as LISTING_TEXT_AUTO_ACT } from "../_shared/listingTextOptimizeCore.ts";
 import {
   loadEbayVariationChildCandidate,
@@ -349,7 +367,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview" | "listing_create_preview" | "listing_create_confirm" | "listing_create_undo" | "listing_create_publish" | "listing_create_auto" | "listing_auto";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview" | "listing_create_preview" | "listing_create_confirm" | "listing_create_undo" | "listing_create_publish" | "listing_create_auto" | "listing_auto" | "price_auto_apply";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -5473,6 +5491,109 @@ async function handleListingAuto(
 }
 
 // ---------------------------------------------------------------------------
+// brain/54-price-ads-offer-optimizer phase 4: price_auto_apply (cron secret or exact service key only; checked in
+// handle()). All rules and I/O live in _shared/priceOfferOptimize.ts; this wrapper only injects the plan 16 write
+// route (callPriceWrite: update_offer / set_listing_ad / remove_listing_ad only), the read-only live offer GET,
+// the read-only protected campaign / promotion reads, the plan 27 policy guard and the plan 09 anomaly stop.
+// Away mode is checked per lever inside the module (Best Offer settings still run while away).
+// ---------------------------------------------------------------------------
+
+const MKTG_API = `${EBAY_API}/sell/marketing/v1`;
+
+async function handlePriceAutoApply(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  ctx: ListingCtx,
+): Promise<Response> {
+  let token: string | null = null;
+  const accessToken = async (): Promise<string> => {
+    if (!token) token = await getAccessToken(createServiceClient());
+    return token;
+  };
+  // Read-only GET of one offer (Inventory API). Never a write.
+  const readLiveOffer = async (offerId: string) => {
+    try {
+      const res = await ebayInventoryFetch(await accessToken(), "GET", `${INV_API}/offer/${encodeURIComponent(offerId)}`);
+      return { httpStatus: res.status, data: res.data, threw: null };
+    } catch (e) {
+      return { httpStatus: 0, data: null, threw: errMsg(e) };
+    }
+  };
+  // Read-only GETs of the protected coin campaigns' ads and promotions. Any failed read = unknown (the module refuses).
+  const readProtected = async (campaignIds: string[], promotionIds: string[]) => {
+    const listingIds = new Set<string>();
+    const inventoryRefs = new Set<string>();
+    try {
+      const t = await accessToken();
+      for (const id of campaignIds) {
+        let url: string | null = `${MKTG_API}/ad_campaign/${encodeURIComponent(id)}/ad?limit=500`;
+        for (let page = 0; url && page < 20; page++) {
+          const res = await ebayInventoryFetch(t, "GET", url);
+          if (res.status === 404) break;
+          if (!res.ok) return { ok: false as const, error: "campaign " + id + " read HTTP " + res.status };
+          const d = (res.data && typeof res.data === "object" ? res.data : {}) as Record<string, unknown>;
+          for (const ad of Array.isArray(d.ads) ? d.ads : []) {
+            const a = (ad && typeof ad === "object" ? ad : {}) as Record<string, unknown>;
+            if (a.listingId != null) listingIds.add(String(a.listingId));
+            if (a.inventoryReferenceId != null) inventoryRefs.add(String(a.inventoryReferenceId));
+          }
+          url = typeof d.next === "string" && d.next.startsWith("https://") ? d.next : null;
+        }
+      }
+      for (const id of promotionIds) {
+        const res = await ebayInventoryFetch(t, "GET", `${MKTG_API}/item_promotion/${encodeURIComponent(id)}`);
+        if (res.status === 404) continue;
+        if (!res.ok) return { ok: false as const, error: "promotion " + id + " read HTTP " + res.status };
+        const d = (res.data && typeof res.data === "object" ? res.data : {}) as Record<string, unknown>;
+        const criteria: unknown[] = [d.inventoryCriterion];
+        for (const s of Array.isArray(d.selectedInventoryDiscounts) ? d.selectedInventoryDiscounts : []) {
+          criteria.push(s && typeof s === "object" ? (s as Record<string, unknown>).inventoryCriterion : null);
+        }
+        for (const c of criteria) {
+          if (!c || typeof c !== "object") continue;
+          const cr = c as Record<string, unknown>;
+          if (String(cr.inventoryCriterionType ?? "") === "INVENTORY_BY_RULE") {
+            return { ok: false as const, error: "promotion " + id + " is rule based (listings unresolvable)" };
+          }
+          for (const l of Array.isArray(cr.listingIds) ? cr.listingIds : []) listingIds.add(String(l));
+          for (const it of Array.isArray(cr.inventoryItems) ? cr.inventoryItems : []) {
+            const ref = (it && typeof it === "object" ? (it as Record<string, unknown>).inventoryReferenceId : null);
+            if (ref != null) inventoryRefs.add(String(ref));
+          }
+        }
+      }
+    } catch (e) {
+      return { ok: false as const, error: errMsg(e) };
+    }
+    return { ok: true as const, listingIds: [...listingIds], inventoryRefs: [...inventoryRefs] };
+  };
+  const r = await runPriceAutoApply({
+    service,
+    callPriceWrite: (c) => callPriceWrite(ctx, c),
+    readLiveOffer,
+    readProtected,
+    policyCheck: async (i) => {
+      const p = await policyGuard(service, {
+        mode: PRICE_AUTO_APPLY_MODE,
+        actType: i.channel === "site" ? "site_price_optimize_auto" : PRICE_ACT_TYPE,
+        productIds: [i.productId],
+        sku: i.sku,
+        channel: i.channel,
+        isTest: i.isTest,
+      }, { mode: PRICE_AUTO_APPLY_MODE });
+      return p.refusal
+        ? { ok: false, code: "policy_blocked", reason: p.result.refusal ?? "Policy guard refused this SKU.", detail: policySummary(p.result) }
+        : { ok: true };
+    },
+    onWriteFailure: (trigger) => tripAfterWriteFailures(service, trigger, true),
+  }, body);
+  console.log(LOG_PREFIX, PRICE_AUTO_APPLY_MODE, String(r.body?.action ?? body?.action ?? "write"), r.body?.ok === true ? "ok" : String(r.body?.error ?? "refused"));
+  return json(r.body, r.status);
+}
+
+// ---------------------------------------------------------------------------
 // Plan 15 phase 6: bundle_preview / bundle_confirm_discount / bundle_undo_discount
 // (rules in _shared/brainBundleAct.ts). Lever token bundle_discount -> canonicalLever "bundle";
 // experiment days only from windowFor("bundle") (inside buildBundleExperimentPlan).
@@ -7863,8 +7984,17 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
         authHeader: `Bearer ${supabaseServiceKey}`,
       });
     }
+    if (autoBody?.mode === PRICE_AUTO_APPLY_MODE) {
+      // brain/54 phase 4: automatic price / ad rate / Best Offer / site price write, settle, site judge and restore.
+      // Away mode is per lever inside the module (price, ads and site price wait; Best Offer settings still run).
+      return await handlePriceAutoApply(createClient(supabaseUrl, supabaseServiceKey), autoBody, {
+        supabaseUrl,
+        supabaseAnonKey: supabaseServiceKey, // apikey must match the non-JWT service bearer at the gateway (brain/49 p7)
+        authHeader: `Bearer ${supabaseServiceKey}`,
+      });
+    }
     if (autoBody?.mode !== "listing_create_auto") {
-      return refuse("auto_caller_mode_refused", "Cron and service-key callers may run only listing_create_auto or listing_auto.", {}, 403);
+      return refuse("auto_caller_mode_refused", "Cron and service-key callers may run only listing_create_auto, listing_auto or price_auto_apply.", {}, 403);
     }
     const autoService = createClient(supabaseUrl, supabaseServiceKey);
     // Away mode refuses (listing_create_confirm and listing_create_publish are in AWAY_PRICE_ACTS; unreadable refuses).
@@ -7957,11 +8087,17 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "listing_create_auto"
     : body?.mode === "listing_auto"
     ? "listing_auto"
+    : body?.mode === "price_auto_apply"
+    ? "price_auto_apply"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish", "listing_create_auto"), or "listing_auto".', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish", "listing_create_auto"), or "listing_auto", or "price_auto_apply".', {}, 400);
   if (mode === "listing_auto") {
     // brain/49 phase 4: the automatic text write runs only from the cron secret or the exact service key.
     return refuse("unauthorized", "listing_auto runs only from the cron secret or the service key.", { mode }, 401);
+  }
+  if (mode === "price_auto_apply") {
+    // brain/54 phase 4: the automatic price / ads / Best Offer / site price write runs only from the cron secret or the exact service key.
+    return refuse("unauthorized", "price_auto_apply runs only from the cron secret or the service key.", { mode }, 401);
   }
   if (mode === "listing_create_auto") {
     // brain/52 phase 4: the auto run is cron secret or exact service key only (handled before admin auth).
