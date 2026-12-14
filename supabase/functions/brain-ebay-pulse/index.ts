@@ -210,6 +210,8 @@ import {
   type NightlyProduct as PriceNightlyProduct,
   type NightlyTrial as PriceNightlyTrial,
 } from "../_shared/priceOfferOptimizeNightly.ts";
+import { isParcelMode, type ParcelMode } from "../_shared/brainParcelInboundCore.ts";
+import { runParcelMode } from "../_shared/brainParcelInbound.ts";
 import { collectTickFailures, SELLER_OFFER_AUTO_MODE, SELLER_OFFER_TICK_MODE, writeSellerOfferHealthNote } from "../_shared/brainSellerOffer.ts";
 
 const LOG_PREFIX = "[brain-ebay-pulse]";
@@ -227,8 +229,10 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_create_after_receive" = light class (brain/52-listing-create-after-receive phase 5): same auth as store, runs before sensors, queue worker every 10 min that calls brain-safe-act listing_create_auto. */
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "price_offer_optimize" | "seller_offer_tick" | SiteActMode | TrialMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "price_offer_optimize" | "seller_offer_tick" | ParcelMode | SiteActMode | TrialMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
+
+/** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
 function requireCronSecret(req: Request): boolean {
@@ -2474,6 +2478,8 @@ Deno.serve(async (req) => {
       ? "price_offer_optimize"
       : body?.mode === "seller_offer_tick"
       ? "seller_offer_tick"
+      : isParcelMode(body?.mode)
+      ? body.mode
       : isTrialMode(body?.mode)
       ? body.mode
       : isSiteActMode(body?.mode)
@@ -2860,6 +2866,14 @@ Deno.serve(async (req) => {
       return json({ ok: false, mode: "seller_offer_tick", error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", sent: 0 }, 403);
     }
     const res = await runSellerOfferTick(service, { dryRun, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
+    return json(res.body, res.http);
+  }
+
+  // brain/31-parcel-automation phase 4 — parcel_inbound (cron secret or admin; dry_run writes nothing),
+  // parcel_tracking_save and parcel_receipt_save (admin or exact service key; cron refused). Dispatches BEFORE
+  // runAllSensors. Never receives stock, never changes stock / channel qty, never writes parcel_not_received.
+  if (isParcelMode(mode)) {
+    const res = await runParcelMode(service, mode, { isCron, adminUserId, dryRun, body: reqBody });
     return json(res.body, res.http);
   }
 

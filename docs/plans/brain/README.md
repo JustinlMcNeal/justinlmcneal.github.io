@@ -39,7 +39,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`28-listing-creation-pipeline/`](28-listing-creation-pipeline/) | Active | List-everywhere drafts from an admin product |
 | [`29-image-pipeline/`](29-image-pipeline/) | Done (2026-12-13) | Improved photos with before/after approval and undo (creative decision) |
 | [`30-restock-raise-acts/`](30-restock-raise-acts/) | Done (2026-12-13) | Confirmed raise of eBay qty after parcels arrive |
-| [`31-parcel-automation/`](31-parcel-automation/) | Not started | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
+| [`31-parcel-automation/`](31-parcel-automation/) | Done (2026-12-14) | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
 | [`32-seasonal-engine/`](32-seasonal-engine/) | Not started | Season calendar, themed parcels, seasonal tilt |
 | [`33-market-intel/`](33-market-intel/) | Not started | Approved-source comps and demand signals (ban-risk safe) |
 | [`34-cta-ab-rotation/`](34-cta-ab-rotation/) | Not started | Packing-insert and 15% QR offer experiments |

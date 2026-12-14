@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f58f86" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/imgs/icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/imgs/icons/favicon-32x32.png" />
+  <title>Admin · Parcel receive</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            kkpink: '#f58f86',
+            kkpeach: '#f6dcc6',
+          },
+          borderWidth: {
+            '4': '4px',
+          },
+        },
+      },
+    };
+  </script>
+
+  <link rel="stylesheet" href="/css/theme/base.css">
+  <link rel="stylesheet" href="/css/theme/components.css">
+
+  <style>
+    /* brain/31-parcel-automation phase 4: one-hand phone checklist. Big inputs, big buttons. */
+    .pr-item { display: grid; grid-template-columns: 1fr 6.5rem; gap: .75rem; align-items: center; }
+    .pr-count { width: 100%; min-height: 52px; text-align: center; }
+    .pr-big { min-height: 60px; }
+  </style>
+</head>
+
+<body class="kk-page kk-admin bg-gray-50 min-h-screen">
+  <div id="kkAdminNavMount"></div>
+
+  <main class="max-w-3xl mx-auto px-3 sm:px-6 py-3">
+    <header class="bg-white rounded-2xl border-4 border-black p-4 sm:p-6 mb-4 sm:mb-6">
+      <div class="inline-block bg-black text-white px-2 py-1 text-[10px] font-black uppercase tracking-[.25em] mb-2">Brain · Parcels</div>
+      <h1 class="text-2xl sm:text-4xl font-black tracking-tight">Parcel receive</h1>
+      <p id="prStatus" class="text-xs sm:text-sm text-gray-500 mt-1 max-w-xl">Checking admin access…</p>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <button type="button" id="prRefresh" class="border-4 border-black bg-white text-black px-4 font-black uppercase tracking-[.12em] text-[10px] sm:text-xs min-h-[44px] hover:bg-gray-50">Refresh</button>
+      </div>
+      <p class="text-[10px] font-black uppercase tracking-[.14em] text-gray-500 mt-3">Save tracking and the checklist first. Saving never changes stock. Receive stays off until a checklist exists, then it is your tap only.</p>
+      <label for="prImportSelect" class="block mt-4 text-[9px] sm:text-[10px] font-black uppercase tracking-[.14em] text-gray-500">Parcel import</label>
+      <select id="prImportSelect" class="w-full mt-1 border-4 border-black px-3 py-2.5 text-sm bg-white min-h-[44px] focus-visible:outline focus-visible:outline-4 focus-visible:outline-kkpink focus-visible:outline-offset-2"></select>
+    </header>
+
+    <div id="prDetail" class="hidden">
+      <p id="prImportMeta" class="text-[10px] sm:text-xs font-black uppercase tracking-[.14em] mb-4"></p>
+
+      <section class="bg-white border-4 border-black p-3 sm:p-4 mb-6">
+        <h2 class="font-black text-lg sm:text-2xl uppercase tracking-tighter mb-1">1. Tracking</h2>
+        <p class="text-xs sm:text-sm text-gray-500 mb-3">Manual only. One row per parcel. Late parcels get a daily bell that links here.</p>
+        <form id="prTrackingForm" class="flex flex-col gap-2">
+          <label for="prTrackingNumber" class="text-[9px] sm:text-[10px] font-black uppercase tracking-[.14em] text-gray-500">Tracking number</label>
+          <input id="prTrackingNumber" type="text" autocomplete="off" class="border-4 border-black px-3 py-2.5 text-sm bg-white min-h-[44px] focus-visible:outline focus-visible:outline-4 focus-visible:outline-kkpink focus-visible:outline-offset-2" />
+          <label for="prShipper" class="text-[9px] sm:text-[10px] font-black uppercase tracking-[.14em] text-gray-500">Shipper (e.g. ems, dhl, usps)</label>
+          <input id="prShipper" type="text" autocomplete="off" class="border-4 border-black px-3 py-2.5 text-sm bg-white min-h-[44px] focus-visible:outline focus-visible:outline-4 focus-visible:outline-kkpink focus-visible:outline-offset-2" />
+          <label for="prTrackStatus" class="text-[9px] sm:text-[10px] font-black uppercase tracking-[.14em] text-gray-500">Status</label>
+          <select id="prTrackStatus" class="border-4 border-black px-3 py-2.5 text-sm bg-white min-h-[44px] focus-visible:outline focus-visible:outline-4 focus-visible:outline-kkpink focus-visible:outline-offset-2"></select>
+          <label for="prShippedAt" class="text-[9px] sm:text-[10px] font-black uppercase tracking-[.14em] text-gray-500">Shipped at</label>
+          <input id="prShippedAt" type="datetime-local" class="border-4 border-black px-3 py-2.5 text-sm bg-white min-h-[44px] focus-visible:outline focus-visible:outline-4 focus-visible:outline-kkpink focus-visible:outline-offset-2" />
+          <label for="prArrivedAt" class="text-[9px] sm:text-[10px] font-black uppercase tracking-[.14em] text-gray-500">Arrived at (door)</label>
+          <input id="prArrivedAt" type="datetime-local" class="border-4 border-black px-3 py-2.5 text-sm bg-white min-h-[44px] focus-visible:outline focus-visible:outline-4 focus-visible:outline-kkpink focus-visible:outline-offset-2" />
+          <label for="prTrackNote" class="text-[9px] sm:text-[10px] font-black uppercase tracking-[.14em] text-gray-500">Note</label>
+          <input id="prTrackNote" type="text" autocomplete="off" class="border-4 border-black px-3 py-2.5 text-sm bg-white min-h-[44px] focus-visible:outline focus-visible:outline-4 focus-visible:outline-kkpink focus-visible:outline-offset-2" />
+          <button type="submit" class="pr-big border-4 border-black bg-white text-black font-black uppercase tracking-[.12em] text-sm hover:bg-gray-50 disabled:opacity-40">Save tracking</button>
+          <p id="prTrackingResult" class="text-xs font-bold" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section class="bg-white border-4 border-black p-3 sm:p-4 mb-6">
+        <h2 class="font-black text-lg sm:text-2xl uppercase tracking-tighter mb-1">2. Checklist</h2>
+        <p class="text-xs sm:text-sm text-gray-500 mb-3">Count each line. One checklist per parcel per day. This never changes stock.</p>
+        <form id="prChecklistForm" class="flex flex-col gap-3">
+          <div id="prItems" class="flex flex-col gap-2"></div>
+          <p id="prChargedGrams" class="text-[10px] font-black uppercase tracking-[.14em] text-gray-500"></p>
+          <label for="prActualWeight" class="text-[9px] sm:text-[10px] font-black uppercase tracking-[.14em] text-gray-500">Actual parcel weight (grams)</label>
+          <input id="prActualWeight" type="number" min="0" step="1" inputmode="numeric" class="border-4 border-black px-3 py-2.5 text-sm bg-white min-h-[44px] focus-visible:outline focus-visible:outline-4 focus-visible:outline-kkpink focus-visible:outline-offset-2" />
+          <label for="prDamageNote" class="text-[9px] sm:text-[10px] font-black uppercase tracking-[.14em] text-gray-500">Damage note</label>
+          <textarea id="prDamageNote" rows="3" class="border-4 border-black px-3 py-2.5 text-sm bg-white min-h-[44px] focus-visible:outline focus-visible:outline-4 focus-visible:outline-kkpink focus-visible:outline-offset-2"></textarea>
+          <button type="submit" class="pr-big border-4 border-black bg-black text-white font-black uppercase tracking-[.12em] text-base hover:bg-gray-900 disabled:opacity-40">Save checklist</button>
+          <p id="prChecklistResult" class="text-xs font-bold" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section class="mb-6">
+        <h2 class="font-black text-lg sm:text-2xl uppercase tracking-tighter mb-2">Saved checklists</h2>
+        <div id="prReceipts" class="flex flex-col gap-3" aria-live="polite"></div>
+      </section>
+
+      <section class="bg-white border-4 border-black p-3 sm:p-4 mb-6" style="background:#f6dcc6">
+        <h2 class="font-black text-lg sm:text-2xl uppercase tracking-tighter mb-1">3. Receive</h2>
+        <p id="prReceiveHint" class="text-xs sm:text-sm text-gray-700 mb-3">Save the checklist first.</p>
+        <button type="button" id="prReceiveBtn" disabled class="pr-big w-full border-4 border-black bg-black text-white font-black uppercase tracking-[.12em] text-base hover:bg-gray-900 disabled:opacity-40 disabled:cursor-not-allowed">Receive into inventory</button>
+        <p id="prReceiveResult" class="text-xs font-bold mt-2" aria-live="polite"></p>
+      </section>
+    </div>
+  </main>
+
+  <script type="module" src="/js/admin/parcelReceive/index.js"></script>
+  <script type="module" src="/js/shared/pwa.js"></script>
+</body>
+</html>
