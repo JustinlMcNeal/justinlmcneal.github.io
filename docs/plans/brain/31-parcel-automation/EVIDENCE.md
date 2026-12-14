@@ -20,3 +20,9 @@ Phase 5 (gated, auto-approved t182u), run 2026-12-14 ~12:30 AM ET by Smojo on DE
 | Cron | `brain-parcel-inbound-daily` jobid 120, `30 11,12 * * *`, active, x-cron-secret (masked). Diff of cron.job before/after: only job 120 added; 96, 97, 111, 113-119 unchanged (same command hashes) |
 | Stock | No receive: approved 6, unreceived 2, last `inventory_received_at` 2026-11-11 unchanged. No stock, channel qty or supplier order touched |
 
+
+## Phase 6 — push + close (2026-12-14)
+
+- Scoped push from a temp worktree off origin/main, no force: commit e1396a2 (27 plan 31 files; indexes changed only on the plan 31 row). Other plans' uncommitted edits, products.html and listingDraft.js not pushed.
+- Offline checks in the worktree before push: 31-parcel-automation-selftest 59/0, p4-selftest 40/0, node --check clean, no secrets.
+- README and the three indexes Status Done (2026-12-14); Auto-chain off. No stock received, no orders, no marketplace writes.
