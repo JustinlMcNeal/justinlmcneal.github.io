@@ -24,6 +24,25 @@ The learning loop gives every SKU a one-lever-at-a-time experiment: `propose →
 - `is_test = true` rows (smoke tests) never block a real row and are hidden from every view and from the drift checks.
 - To try a new lever, the current one must close first (`kept` / `reverted` / `inconclusive` / `skipped` / `cancelled`).
 
+## Matching proposal (plan 45)
+
+A confirmed change in `brain-safe-act` (listing text, price, ads, Best Offer, bundle discount, image) uses one rule, `matchOpenExperiments` in `_shared/brainExperimentCore.ts`:
+
+| Open real rows on the SKU | Result |
+|---|---|
+| None | Proceed; a new experiment is proposed and activated after the write. |
+| Exactly one, `proposed`, same canonical lever | Proceed; after a successful write that proposed row is activated (`proposeOrMatchExperiment` re-reads it first). No second row. |
+| One `proposed` with a different lever | Refuse (`open_experiment`). |
+| Any `active` row | Refuse. |
+
+- Bundle discount checks every member SKU; the matched row activated is the one on the bundle's experiment SKU.
+- Image confirm also checks non-image levers, so an active price or title test refuses an image change.
+- Canonical levers: `ebay_price` -> price, `ebay_ads` -> ads, `best_offer` -> ship_offer, `bundle_discount` -> bundle, title/description/aspects -> title.
+
+## Experiments tab (plan 45)
+
+`js/admin/brain/experiments.js` (read-only) shows three lists: **Active** (Eastern `days_in` / `days_left`), **Waiting proposals** (oldest first by Eastern `proposal_age_days`; amber at 14+ days, when the stale-proposal unlock is near), and **Recent results** (last 30 kept / reverted / inconclusive from `v_brain_experiments_history` with `closed_reason` in plain words, e.g. `sample_below_floor`, `window_keep_from_zero_baseline`).
+
 ## Statuses and moves
 
 | From | Legal to | Notes |

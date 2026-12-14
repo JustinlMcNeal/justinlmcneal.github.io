@@ -176,7 +176,7 @@ import {
 import { canMove, type DecisionInsert, type DecisionStatus, isStatus, leverForTheme } from "../_shared/brainLogCore.ts";
 import { easternDateKey } from "../_shared/brainGovernorCore.ts";
 import { checkEbayAction, loadListingGuardRow } from "../_shared/brainListingGuard.ts";
-import { activateExperiment, proposeExperiment } from "../_shared/brainExperiment.ts";
+import { activateExperiment, matchOpenExperiments, proposeExperiment, proposeOrMatchExperiment } from "../_shared/brainExperiment.ts";
 import {
   type BellRow,
   buildConfirmActRow,
@@ -310,7 +310,7 @@ import {
   sameUrlSet,
   undoDecisionInsert,
 } from "../_shared/brainImageAct.ts";
-import { planImageExperimentForSku } from "../_shared/brainImageExperiment.ts";
+import { planImageExperiment, planImageExperimentForSku } from "../_shared/brainImageExperiment.ts";
 import {
   checkDoNotList,
   decideQtyRaise,
@@ -5136,16 +5136,21 @@ async function handleListingConfirm(
 
   // One open experiment per SKU (plan 07). Not read = refuse.
   let openExperiments: { rows: Array<{ id?: string | null }> | null; error: unknown } | null = null;
+  // brain/45 phase 4: a waiting proposed row with the same SKU + canonical lever is activated after the write.
+  let matchedExperimentId: string | null = null;
   const sku = typeof actRow?.sku === "string" ? actRow.sku.trim() : "";
   if (sku) {
     const r = await service
       .from("brain_experiments")
-      .select("id, status")
+      .select("id, status, sku, lever")
       .eq("sku", sku)
       .in("status", [...OPEN_EXPERIMENT_STATUSES])
       .eq("is_test", false)
-      .limit(1);
-    openExperiments = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+      .limit(20);
+    const rows = Array.isArray(r.data) ? r.data : null;
+    const match = rows ? matchOpenExperiments(rows, actRow?.lever) : null;
+    matchedExperimentId = match && match.ok ? match.matches[sku] ?? null : null;
+    openExperiments = { rows: match && match.ok ? [] : rows, error: r.error ?? null };
   }
 
   let decision: { status?: unknown; error?: unknown } | null = null;
@@ -5263,7 +5268,7 @@ async function handleListingConfirm(
   } else {
     windowDays = ep.windowDays;
     try {
-      const pr = await proposeExperiment(service, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
+      const pr = await proposeOrMatchExperiment(service, matchedExperimentId, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
       if (pr.ok) {
         experimentId = pr.experiment_id;
         await activateExperiment(service, {
@@ -5833,15 +5838,20 @@ async function handleBundleConfirmDiscount(
 
   // One open experiment per SKU (plan 07), checked on every member SKU. Not read = refuse.
   let openExperiments: { rows: Array<{ id?: string | null }> | null; error: unknown } | null = null;
+  // brain/45 phase 4: a waiting proposed row with the same SKU + canonical lever is activated after the write.
+  let matchedExperimentId: string | null = null;
   if (draft.ok) {
     const r = await service
       .from("brain_experiments")
-      .select("id, status, sku")
+      .select("id, status, sku, lever")
       .in("sku", draft.memberSkus)
       .in("status", [...BUNDLE_OPEN_EXPERIMENT_STATUSES])
       .eq("is_test", false)
-      .limit(1);
-    openExperiments = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+      .limit(50);
+    const rows = Array.isArray(r.data) ? r.data : null;
+    const match = rows ? matchOpenExperiments(rows, "bundle_discount") : null;
+    matchedExperimentId = match && match.ok ? match.matches[draft.sku] ?? null : null;
+    openExperiments = { rows: match && match.ok ? [] : rows, error: r.error ?? null };
   }
 
   let decision: { status?: unknown; error?: unknown } | null = null;
@@ -6037,7 +6047,7 @@ async function handleBundleConfirmDiscount(
   } else {
     windowDays = ep.windowDays;
     try {
-      const pr = await proposeExperiment(service, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
+      const pr = await proposeOrMatchExperiment(service, matchedExperimentId, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
       if (pr.ok) {
         experimentId = pr.experiment_id;
         await activateExperiment(service, {
@@ -6814,15 +6824,20 @@ async function handlePriceConfirm(
 
   // One open experiment per SKU (plan 07). Not read = refuse.
   let openExperiments: { rows: Array<{ id?: string | null }> | null; error: unknown } | null = null;
+  // brain/45 phase 4: a waiting proposed row with the same SKU + canonical lever is activated after the write.
+  let matchedExperimentId: string | null = null;
   if (draft.ok) {
     const r = await service
       .from("brain_experiments")
-      .select("id, status, sku")
+      .select("id, status, sku, lever")
       .eq("sku", draft.sku)
       .in("status", [...PRICE_OPEN_EXPERIMENT_STATUSES])
       .eq("is_test", false)
-      .limit(1);
-    openExperiments = { rows: Array.isArray(r.data) ? r.data : null, error: r.error ?? null };
+      .limit(20);
+    const rows = Array.isArray(r.data) ? r.data : null;
+    const match = rows ? matchOpenExperiments(rows, draft.lever) : null;
+    matchedExperimentId = match && match.ok ? match.matches[draft.sku] ?? null : null;
+    openExperiments = { rows: match && match.ok ? [] : rows, error: r.error ?? null };
   }
 
   let decision: { status?: unknown; error?: unknown } | null = null;
@@ -6945,7 +6960,7 @@ async function handlePriceConfirm(
   } else {
     windowDays = ep.windowDays;
     try {
-      const pr = await proposeExperiment(service, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
+      const pr = await proposeOrMatchExperiment(service, matchedExperimentId, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
       if (pr.ok) {
         experimentId = pr.experiment_id;
         await activateExperiment(service, {
@@ -7630,7 +7645,30 @@ async function handleImageConfirm(
   }
 
   // One open image experiment per SKU; days only from windowFor('image'). Missing table / lookup error refuses.
-  const experiment = productSku ? await planImageExperimentForSku(service, productSku) : null;
+  let experiment = productSku ? await planImageExperimentForSku(service, productSku) : null;
+  // brain/45 phase 4: locked match rule across every lever. An active experiment or a different
+  // lever refuses; a lone proposed image row on the SKU is activated after the write.
+  let matchedExperimentId: string | null = null;
+  if (productSku && experiment) {
+    const r = await service
+      .from("brain_experiments")
+      .select("id, status, sku, lever")
+      .eq("sku", productSku)
+      .in("status", ["proposed", "active"])
+      .eq("is_test", false)
+      .limit(20);
+    if (r.error || !Array.isArray(r.data)) {
+      experiment = { ok: false, reason: "open_lookup_failed" } as unknown as typeof experiment;
+    } else {
+      const match = matchOpenExperiments(r.data, IMAGE_LEVER);
+      if (!match.ok) {
+        experiment = { ok: false, reason: "open_image_experiment_exists", open_experiment_id: match.experiment_id } as unknown as typeof experiment;
+      } else if (match.matches[productSku]) {
+        matchedExperimentId = match.matches[productSku];
+        experiment = planImageExperiment({ sku: productSku });
+      }
+    }
+  }
 
   let decision: { status?: unknown } | null = null;
   let decisionError: unknown = null;
@@ -7761,7 +7799,7 @@ async function handleImageConfirm(
   let experimentId: string | null = null;
   const ep = buildImageExperimentInput({ sku: plan.sku, beforeUrls, afterUrls: plan.afterUrls, decisionId: plan.decisionId, jobId, isTest: plan.isTest });
   try {
-    const pr = await proposeExperiment(service, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
+    const pr = await proposeOrMatchExperiment(service, matchedExperimentId, ep.input as unknown as Parameters<typeof proposeExperiment>[1]);
     if (pr.ok) {
       experimentId = pr.experiment_id;
       await activateExperiment(service, {

@@ -34,8 +34,11 @@ import {
   isSettledFinanceStatus,
   type Judgment,
   judgeExperiment,
+  nextPolicyFlags,
   normalizeChangeFingerprint,
+  stockoutSeen,
   type WindowOrder,
+  WINDOW_RANGES,
   windowFor,
 } from "./brainExperimentCore.ts";
 import { insertDecision, recordSnapshot, transitionDecision } from "./brainLog.ts";
@@ -205,7 +208,7 @@ export async function loadWindowOrders(
   const sales = await readAllPages("v_ebay_product_recent_sales", () =>
     sb
       .from("v_ebay_product_recent_sales")
-      .select("product_code, kk_order_id, sold_at, quantity, variant_title")
+      .select("product_code, kk_order_id, sold_at, quantity, variant_title, line_total_cents")
       .gte("sold_at", since.toISOString())
       .lte("sold_at", until.toISOString())
       .order("sold_at", { ascending: true })
@@ -214,7 +217,9 @@ export async function loadWindowOrders(
       .order("variant_title", { ascending: true, nullsFirst: true })
   );
 
-  type Agg = { codes: string[]; soldAt: number; unitsBySku: Map<string, number> };
+  // Plan 45: revenueByCode sums line_total_cents per code; revenueOk=false when any line lacks it
+  // (the core then falls back to an equal split across codes).
+  type Agg = { codes: string[]; soldAt: number; unitsBySku: Map<string, number>; revenueByCode: Map<string, number>; revenueOk: boolean };
   const orders = new Map<string, Agg>();
   for (const r of sales) {
     const code = str(r.product_code);
@@ -222,10 +227,13 @@ export async function loadWindowOrders(
     const at = Date.parse(String(r.sold_at ?? ""));
     if (!code || !oid || !Number.isFinite(at)) continue;
     let o = orders.get(oid);
-    if (!o) orders.set(oid, (o = { codes: [], soldAt: at, unitsBySku: new Map() }));
+    if (!o) orders.set(oid, (o = { codes: [], soldAt: at, unitsBySku: new Map(), revenueByCode: new Map(), revenueOk: true }));
     o.codes.push(code);
     o.soldAt = Math.min(o.soldAt, at);
     o.unitsBySku.set(code, (o.unitsBySku.get(code) ?? 0) + (num(r.quantity) ?? 0));
+    const rev = num(r.line_total_cents);
+    if (rev === null || rev < 0) o.revenueOk = false;
+    else o.revenueByCode.set(code, (o.revenueByCode.get(code) ?? 0) + rev);
   }
   const orderIds = [...orders.entries()].filter(([, o]) => o.codes.some((c) => wanted.has(c))).map(([id]) => id).sort();
   if (!orderIds.length) return out;
@@ -288,6 +296,7 @@ export async function loadWindowOrders(
     const p = profitBy.get(oid);
     const raw = rawBy.get(oid);
     const hasUnmapped = [...(sessions.get(oid) ?? [])].some((s) => unmapped.has(s));
+    const lineRevenue = o.revenueOk ? Object.fromEntries([...o.revenueByCode.entries()].sort(([a], [b]) => a.localeCompare(b))) : null;
     for (const sku of new Set(o.codes)) {
       if (!wanted.has(sku)) continue;
       out.get(sku)!.push({
@@ -302,6 +311,7 @@ export async function loadWindowOrders(
         refund_reason: raw ? str(raw.refund_reason) : null,
         refund_amount_cents: raw ? num(raw.refund_amount_cents) : null,
         has_unmapped_line: hasUnmapped,
+        line_revenue_cents: lineRevenue,
       });
     }
   }
@@ -828,6 +838,12 @@ export type EvaluatedRow = {
   closed_reason: string | null;
   contamination_reason: string | null;
   settlement_grace_until: string | null;
+  /** Plan 45: new window end when the thin window was extended. */
+  extended_to?: string | null;
+  /** Plan 45: true when skipped because a plan 49/54 pipeline already restored it. */
+  skipped_restored?: boolean;
+  /** Plan 45: the brain_experiments close write succeeded (non-dry). */
+  closed_written?: boolean;
   decision_status?: string | null;
   bell?: "inserted" | "exists" | "skipped" | null;
   error?: string;
@@ -844,6 +860,14 @@ export type EvaluateResult = {
   reverted: number;
   inconclusive: number;
   grace_marked: number;
+  /** Plan 45: thin windows extended once tonight. */
+  extended: number;
+  /** Plan 45: rows that first got policy_flags.stockout_seen tonight (non-dry). */
+  stockout_marked: number;
+  /** Plan 45: active rows left alone because plans 49/54 already restored them. */
+  skipped_restored: number;
+  /** Plan 45: closes on real (non-test) rows; drives the morning note. */
+  real_closed: number;
   bells: number;
   writes: number;
   auto_revert_requested: boolean;
@@ -851,6 +875,19 @@ export type EvaluateResult = {
   rows: EvaluatedRow[];
   errors: string[];
 };
+
+/**
+ * Plan 45: true when a plan 49/54 pipeline already restored the channel for this row
+ * (reverted_on_channel_at set, or policy_flags.auto_revert_executed / pipeline_restored).
+ * The review leaves such rows alone so nothing is restored twice.
+ */
+export function pipelineRestored(e: Row): boolean {
+  if (e.reverted_on_channel_at != null && e.reverted_on_channel_at !== "") return true;
+  const pf = e.policy_flags;
+  if (!pf || typeof pf !== "object" || Array.isArray(pf)) return false;
+  const f = pf as Record<string, unknown>;
+  return f.auto_revert_executed === true || f.pipeline_restored === true;
+}
 
 function closeNote(outcome: ExperimentOutcome, j: Judgment): string {
   if (outcome === "keep") return "experiment_kept";
@@ -925,6 +962,10 @@ export async function evaluateActiveExperiments(sb: SupabaseClient, opts: Evalua
     reverted: 0,
     inconclusive: 0,
     grace_marked: 0,
+    extended: 0,
+    stockout_marked: 0,
+    skipped_restored: 0,
+    real_closed: 0,
     bells: 0,
     writes: 0,
     auto_revert_requested: opts.autoRevert === true,
@@ -939,7 +980,7 @@ export async function evaluateActiveExperiments(sb: SupabaseClient, opts: Evalua
       let q = sb
         .from("brain_experiments")
         .select(
-          "id, sku, platform, lever, status, decision_id, started_at, window_ends_at, settlement_grace_until, metrics_before, change_text, before_patch, after_patch, revert_eligible, act_log_id, is_test",
+          "id, sku, platform, lever, status, decision_id, started_at, window_ends_at, settlement_grace_until, metrics_before, change_text, before_patch, after_patch, revert_eligible, act_log_id, is_test, policy_flags, reverted_on_channel_at",
         )
         .eq("status", "active");
       if (!includeTest) q = q.eq("is_test", false);
@@ -978,6 +1019,19 @@ export async function evaluateActiveExperiments(sb: SupabaseClient, opts: Evalua
     const mb = (e.metrics_before ?? {}) as Record<string, unknown>;
     const sellable = product ? stock.get(product.id) ?? 0 : 0;
     res.evaluated++;
+
+    // Plan 45: plans 49/54 restore their own pipeline experiments; never judge or double-restore those.
+    if (pipelineRestored(e)) {
+      res.skipped_restored++;
+      res.rows.push({ experiment_id: id, sku, lever: String(e.lever), is_test: isTest, action: "hold", outcome: null, closed_reason: "pipeline_restored", contamination_reason: null, settlement_grace_until: null, skipped_restored: true });
+      continue;
+    }
+
+    // Plan 45 stockout memory: sticky policy_flags.stockout_seen, set only on non-dry checks of active rows.
+    const flags = nextPolicyFlags({ policy_flags: e.policy_flags, sellable_qty: product ? sellable : null, dry_run: dryRun, status: e.status });
+    if (flags.changed) res.stockout_marked++;
+    const lever = canonicalLever(e.lever);
+    const range = lever ? WINDOW_RANGES[lever] : null;
     let j: Judgment;
     try {
       j = judgeExperiment({
@@ -992,6 +1046,10 @@ export async function evaluateActiveExperiments(sb: SupabaseClient, opts: Evalua
         ebay_do_not_list: product ? product.ebay_do_not_list : null,
         // Current sellable qty is the stock signal we have; 0 = stockout in window.
         stockout_in_window: product ? sellable <= 0 : false,
+        stockout_seen: stockoutSeen(flags.policy_flags),
+        thin_extended: flags.policy_flags.thin_extended === true,
+        max_window_days: range ? range.max : null,
+        mixed_carts: true,
         ctr: {
           ctr_before: num(mb.ctr),
           ctr_after: null,
@@ -1019,18 +1077,42 @@ export async function evaluateActiveExperiments(sb: SupabaseClient, opts: Evalua
 
     if (j.action === "hold") {
       res.held++;
-      // Only write when first entering settlement grace (quiet nights stay zero-write).
-      if (j.settlement_grace_until && !e.settlement_grace_until) {
-        res.grace_marked++;
+      // Writes only on: the one thin-window extension, first entry into settlement grace, or a
+      // newly seen stockout. Quiet nights stay zero-write.
+      if (j.extend_window_ends_at) {
+        res.extended++;
+        out.extended_to = j.extend_window_ends_at;
         if (!dryRun) {
+          const pf = { ...flags.policy_flags, thin_extended: true, thin_extended_from: String(e.window_ends_at), thin_extended_at: now.toISOString() };
           const { error } = await sb
             .from("brain_experiments")
-            .update({ settlement_grace_until: j.settlement_grace_until, status_note: "settlement_grace" })
+            .update({ window_ends_at: j.extend_window_ends_at, policy_flags: pf, status_note: "thin_window_extended" })
+            .eq("id", id)
+            .eq("status", "active");
+          if (error) res.errors.push("extend " + id + ": " + errText(error));
+          else res.writes++;
+        }
+      } else if (j.settlement_grace_until && !e.settlement_grace_until) {
+        res.grace_marked++;
+        if (!dryRun) {
+          const patch: Record<string, unknown> = { settlement_grace_until: j.settlement_grace_until, status_note: "settlement_grace" };
+          if (flags.changed) patch.policy_flags = flags.policy_flags;
+          const { error } = await sb
+            .from("brain_experiments")
+            .update(patch)
             .eq("id", id)
             .eq("status", "active");
           if (error) res.errors.push("grace " + id + ": " + errText(error));
           else res.writes++;
         }
+      } else if (flags.changed && !dryRun) {
+        const { error } = await sb
+          .from("brain_experiments")
+          .update({ policy_flags: flags.policy_flags })
+          .eq("id", id)
+          .eq("status", "active");
+        if (error) res.errors.push("stockout " + id + ": " + errText(error));
+        else res.writes++;
       }
       continue;
     }
@@ -1040,6 +1122,7 @@ export async function evaluateActiveExperiments(sb: SupabaseClient, opts: Evalua
     if (outcome === "keep") res.kept++;
     else if (outcome === "revert") res.reverted++;
     else res.inconclusive++;
+    if (!isTest) res.real_closed++;
     if (dryRun) continue;
 
     const metricsAfter: Record<string, unknown> = {
@@ -1063,6 +1146,7 @@ export async function evaluateActiveExperiments(sb: SupabaseClient, opts: Evalua
         contamination_reason: j.contamination_reason,
         settlement_grace_until: j.settlement_grace_until ?? e.settlement_grace_until ?? null,
         metrics_after: metricsAfter,
+        policy_flags: flags.policy_flags,
       })
       .eq("id", id)
       .eq("status", "active")
@@ -1078,6 +1162,7 @@ export async function evaluateActiveExperiments(sb: SupabaseClient, opts: Evalua
       continue;
     }
     res.writes++;
+    out.closed_written = true;
 
     const decisionId = str(e.decision_id);
     if (!decisionId) {
@@ -1129,3 +1214,191 @@ export async function evaluateActiveExperiments(sb: SupabaseClient, opts: Evalua
   if (res.errors.length) res.ok = false;
   return res;
 }
+
+
+// ---------------------------------------------------------------------------
+// (f) Morning note + failure health (plan 45)
+// ---------------------------------------------------------------------------
+
+export const REVIEW_NOTE_PREFIX = "experiment-review";
+export const EVAL_FAIL_PREFIX = "experiment-eval-fail";
+
+/** experiment-review:<eastern date> */
+export function reviewNoteDedupeKey(now: Date): string {
+  return REVIEW_NOTE_PREFIX + ":" + easternDateKey(now);
+}
+
+/** experiment-eval-fail:<eastern date> */
+export function evalFailDedupeKey(now: Date): string {
+  return EVAL_FAIL_PREFIX + ":" + easternDateKey(now);
+}
+
+type NoteClose = { experiment_id: string; sku: string; lever: string; outcome: string; closed_reason: string | null };
+
+/** Real (non-test) closes from one evaluate result, stable order. */
+export function realClosesFrom(res: Pick<EvaluateResult, "rows">): NoteClose[] {
+  return res.rows
+    .filter((r) => r.action === "close" && !r.is_test && r.closed_written === true && r.outcome)
+    .map((r) => ({ experiment_id: r.experiment_id, sku: r.sku, lever: r.lever, outcome: String(r.outcome), closed_reason: r.closed_reason }))
+    .sort((a, b) => a.experiment_id.localeCompare(b.experiment_id));
+}
+
+/** Pure: merge tonight's closes into an existing note payload and build title/detail. */
+export function buildReviewNote(existingCloses: unknown, closes: NoteClose[], dateKey: string): { title: string; detail: string; closes: NoteClose[] } {
+  const merged = new Map<string, NoteClose>();
+  if (Array.isArray(existingCloses)) {
+    for (const c of existingCloses as NoteClose[]) {
+      if (c && typeof c.experiment_id === "string") merged.set(c.experiment_id, c);
+    }
+  }
+  for (const c of closes) merged.set(c.experiment_id, c);
+  const all = [...merged.values()].sort((a, b) => a.experiment_id.localeCompare(b.experiment_id));
+  const count = (o: string) => all.filter((c) => c.outcome === o).length;
+  const title = "Experiment review " + dateKey + ": " + all.length + " closed (" + count("keep") + " keep, " + count("revert") + " revert, " +
+    count("inconclusive") + " inconclusive)";
+  const lines = all.slice(0, 12).map((c) => c.sku + " " + c.lever + ": " + c.outcome + (c.closed_reason ? " (" + c.closed_reason + ")" : ""));
+  if (all.length > 12) lines.push("+" + (all.length - 12) + " more");
+  return { title, detail: lines.join("; "), closes: all };
+}
+
+/**
+ * Morning note: one brain_notifications row per Eastern date (dedupe experiment-review:<date>) when a
+ * non-dry review closed at least one real experiment; a later same-day run that closes more updates it.
+ * Quiet nights, dry runs and test-only closes write nothing. Never throws.
+ */
+export async function writeExperimentReviewNote(
+  sb: SupabaseClient,
+  res: Pick<EvaluateResult, "rows" | "dry_run">,
+  now: Date = new Date(),
+): Promise<{ written: "inserted" | "updated" | null; dedupe_key: string; closes: number; error: string | null }> {
+  const dedupeKey = reviewNoteDedupeKey(now);
+  const closes = realClosesFrom(res);
+  if (res.dry_run || !closes.length) return { written: null, dedupe_key: dedupeKey, closes: 0, error: null };
+  try {
+    const dateKey = easternDateKey(now);
+    const { data: existing, error: readErr } = await sb
+      .from("brain_notifications")
+      .select("id, payload")
+      .eq("dedupe_key", dedupeKey)
+      .maybeSingle();
+    if (readErr) return { written: null, dedupe_key: dedupeKey, closes: closes.length, error: "note_read: " + errText(readErr) };
+    const prevPayload = (existing?.payload ?? {}) as Record<string, unknown>;
+    const note = buildReviewNote(prevPayload.closes, closes, dateKey);
+    const payload = { item_id: REVIEW_NOTE_PREFIX, plan: "brain/45", propose_only: true, closes: note.closes, updated_at: now.toISOString() };
+    const propose = "Review kept / reverted / inconclusive experiments in Brain > Experiments. Reverts also have their own action bell.";
+    if (existing) {
+      const { error } = await sb
+        .from("brain_notifications")
+        .update({ title: note.title, detail: note.detail, propose, payload })
+        .eq("id", String((existing as Row).id));
+      if (error) return { written: null, dedupe_key: dedupeKey, closes: closes.length, error: "note_update: " + errText(error) };
+      return { written: "updated", dedupe_key: dedupeKey, closes: closes.length, error: null };
+    }
+    const { data, error } = await sb
+      .from("brain_notifications")
+      .upsert({
+        dedupe_key: dedupeKey,
+        theme: "experiment",
+        severity: "info",
+        sku: null,
+        title: note.title,
+        detail: note.detail,
+        propose,
+        created_for_date: dateKey,
+        payload,
+      }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+      .select("dedupe_key");
+    if (error) return { written: null, dedupe_key: dedupeKey, closes: closes.length, error: "note_insert: " + errText(error) };
+    return { written: Array.isArray(data) && data.length ? "inserted" : null, dedupe_key: dedupeKey, closes: closes.length, error: null };
+  } catch (e) {
+    return { written: null, dedupe_key: dedupeKey, closes: closes.length, error: "note: " + errText(e) };
+  }
+}
+
+/**
+ * Failed non-dry evaluate: ONE health decision (+ bell) per Eastern date, dedupe
+ * experiment-eval-fail:<date>. Dry runs write nothing. Never throws.
+ */
+export async function writeExperimentEvalHealth(
+  sb: SupabaseClient,
+  info: { dry_run: boolean; errors: string[] },
+  now: Date = new Date(),
+): Promise<{ written: boolean; dedupe_key: string; decision_id: string | null; error: string | null }> {
+  const dedupeKey = evalFailDedupeKey(now);
+  if (info.dry_run) return { written: false, dedupe_key: dedupeKey, decision_id: null, error: null };
+  const errors = info.errors.slice(0, 5).map((s) => String(s).slice(0, 300));
+  const title = "Experiment review failed";
+  const detail = "The nightly experiment review hit " + info.errors.length + " error(s): " + (errors.join("; ") || "unknown") + ". No listing was changed.";
+  const propose = "Check brain-ebay-pulse evaluate logs, fix the cause, then re-run mode evaluate with dry_run first.";
+  try {
+    const d = await insertDecision(sb, {
+      actor: EXPERIMENT_ACTOR,
+      lever: "health",
+      usage_class: "light",
+      status: "proposed",
+      platform: "ebay",
+      dedupe_key: dedupeKey,
+      issue_key: EVAL_FAIL_PREFIX,
+      proposal: propose,
+      rationale: detail,
+      metrics_before: { plan: "brain/45", errors },
+    });
+    const { data, error } = await sb
+      .from("brain_notifications")
+      .upsert({
+        dedupe_key: dedupeKey,
+        theme: "health",
+        severity: "action",
+        sku: null,
+        title,
+        detail,
+        propose,
+        created_for_date: easternDateKey(now),
+        decision_id: d.id,
+        payload: { item_id: EVAL_FAIL_PREFIX, propose_only: true, plan: "brain/45", errors },
+      }, { onConflict: "dedupe_key", ignoreDuplicates: true })
+      .select("dedupe_key");
+    if (error) return { written: false, dedupe_key: dedupeKey, decision_id: d.id, error: "health_bell: " + errText(error) };
+    return { written: Array.isArray(data) && data.length > 0, dedupe_key: dedupeKey, decision_id: d.id, error: null };
+  } catch (e) {
+    return { written: false, dedupe_key: dedupeKey, decision_id: null, error: "health: " + errText(e) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Matching proposal (brain/45-experiment-review phase 4)
+// ---------------------------------------------------------------------------
+
+/**
+ * After a confirmed write: when the confirm path matched a waiting proposed row
+ * (same SKU, same canonical lever; see matchOpenExperiments), re-read it and hand
+ * it back for activateExperiment instead of proposing a second row. Anything that
+ * changed since the check (no longer proposed, other SKU or lever) refuses as
+ * open_experiment. With no match this is proposeExperiment.
+ */
+export async function proposeOrMatchExperiment(
+  sb: SupabaseClient,
+  matchedId: string | null | undefined,
+  input: ProposeExperimentInput,
+): Promise<ProposeExperimentResult> {
+  if (!matchedId) return proposeExperiment(sb, input);
+  const want = canonicalLever(input.lever);
+  const { data, error } = await sb
+    .from("brain_experiments")
+    .select("id, sku, lever, status, decision_id, window_days")
+    .eq("id", matchedId)
+    .maybeSingle();
+  if (error || !data) return { ok: false, refused: "open_experiment", decision_id: null, detail: "matched_proposal_unreadable" };
+  const row = data as Row;
+  if (row.status !== "proposed" || String(row.sku ?? "") !== String(input.sku ?? "").trim() || !want || canonicalLever(row.lever) !== want) {
+    return { ok: false, refused: "open_experiment", decision_id: str(row.decision_id), detail: "matched_proposal_changed" };
+  }
+  return {
+    ok: true,
+    experiment_id: String(row.id),
+    decision_id: str(row.decision_id) ?? "",
+    lever: want,
+    window_days: input.window_days ?? num(row.window_days) ?? windowFor(want),
+  };
+}
+

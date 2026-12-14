@@ -59,6 +59,8 @@ import {
   baselineFromOrders,
   cancelStaleProposals,
   evaluateActiveExperiments,
+  writeExperimentEvalHealth,
+  writeExperimentReviewNote,
   loadSellableByProductId,
   loadSkuScores,
   loadWindowOrders,
@@ -2923,7 +2925,14 @@ Deno.serve(async (req) => {
           stale = { stale: 0, cancelled: 0, decisions_expired: 0, ids: [], errors: [msg] };
         }
       }
-      const result = await evaluateActiveExperiments(service, { dryRun, includeTest, autoRevert });
+      const evalNow = new Date();
+      const result = await evaluateActiveExperiments(service, { now: evalNow, dryRun, includeTest, autoRevert });
+      // Plan 45: morning note (one per ET date, real closes only, none on dry/quiet runs) and one
+      // health decision per ET date when a non-dry review fails. Both fail-open and never throw.
+      const reviewNote = await writeExperimentReviewNote(service, result, evalNow);
+      const evalHealth = !result.ok && !dryRun
+        ? await writeExperimentEvalHealth(service, { dry_run: dryRun, errors: result.errors }, evalNow)
+        : null;
       // Plan 08 (brain/08-revive-workflow): revive pass runs AFTER evaluation so steps see freshly
       // closed experiments. Fail-open: a revive error never rolls back or fails tonight's closures.
       let revive: Awaited<ReturnType<typeof runRevivePass>> | null = null;
@@ -2943,6 +2952,8 @@ Deno.serve(async (req) => {
         auto_revert_allowed: autoRevert,
         auto_revert_executed: false,
         stale_sweep: stale,
+        review_note: reviewNote,
+        eval_health: evalHealth,
         revive,
         revive_skipped: skipRevive,
         revive_error: reviveError,
@@ -2950,7 +2961,8 @@ Deno.serve(async (req) => {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       console.error(LOG_PREFIX, "evaluate_failed", msg);
-      return json({ ok: false, mode: "evaluate", dry_run: dryRun, include_test: includeTest, auto_revert_executed: false, error: "evaluate_failed", detail: msg }, 500);
+      const evalHealth = dryRun ? null : await writeExperimentEvalHealth(service, { dry_run: dryRun, errors: [msg] });
+      return json({ ok: false, mode: "evaluate", dry_run: dryRun, include_test: includeTest, auto_revert_executed: false, error: "evaluate_failed", detail: msg, eval_health: evalHealth }, 500);
     }
   }
 

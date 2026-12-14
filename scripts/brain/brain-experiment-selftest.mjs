@@ -325,7 +325,7 @@ check("judge: +50c profit lift path", () => {
   assert.equal(j.outcome, "keep");
 });
 check("judge: 1 unit is below sample floor -> inconclusive", () => {
-  const j = judge({ orders: [order({ profit_cents: 2000 })], baseline_units_per_day: 0 });
+  const j = judge({ orders: [order({ profit_cents: 2000 })], baseline_units_per_day: 0, thin_extended: true });
   assert.equal(j.outcome, "inconclusive");
   assert.equal(j.closed_reason, "sample_below_floor");
 });
@@ -364,7 +364,7 @@ check("judge: multi-variant single-SKU order counts its units", () => {
   assert.equal(j.outcome, "keep");
 });
 check("judge: zero sales at close -> inconclusive, not revert", () => {
-  const j = judge({});
+  const j = judge({ thin_extended: true });
   assert.equal(j.outcome, "inconclusive");
   assert.equal(j.harm, false);
 });

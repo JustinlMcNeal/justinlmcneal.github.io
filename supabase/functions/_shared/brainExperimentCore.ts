@@ -11,6 +11,12 @@
  * Mirrors the plan README "Decisions / Locked" table and the Decision
  * status map. The DB guard (20261220_brain_experiments.sql) is the real
  * enforcer for status moves; this gives callers an early, readable answer.
+ *
+ * brain/45-experiment-review phase 2 adds: mixed-cart share rule (line
+ * revenue share, equal split when revenue is missing or zero), one
+ * thin-window extension then `sample_below_floor`, the zero-baseline keep
+ * rule (`window_keep_from_zero_baseline`), and sticky stockout memory
+ * (`policy_flags.stockout_seen`).
  */
 
 // ------------------------------------------------------------------
@@ -187,6 +193,11 @@ export interface WindowOrder {
   refund_amount_cents?: number | null;
   /** True when any line_items_raw row for the bridged session has product_id IS NULL. */
   has_unmapped_line?: boolean;
+  /**
+   * Plan 45: line revenue in cents summed per product_code (mixed-cart share
+   * rule). Missing / zero total -> equal split across distinct codes.
+   */
+  line_revenue_cents?: Readonly<Record<string, number>> | null;
 }
 
 /** refund_status = 'full' AND COALESCE(refund_reason, 'cancelled_before_ship') = 'cancelled_before_ship'. */
@@ -208,17 +219,72 @@ export function isSingleSkuOrder(o: WindowOrder, sku: string): boolean {
   return codes.size === 1 && codes.has(sku);
 }
 
+/** Distinct non-empty product codes on the order. */
+export function orderCodes(o: Pick<WindowOrder, "product_codes">): string[] {
+  return [...new Set((o.product_codes ?? []).filter((c) => typeof c === "string" && c.length))];
+}
+
+/**
+ * Plan 45 mixed cart: the order holds the SKU plus at least one other code
+ * and every line is mapped (no unmapped line).
+ */
+export function isMixedCartOrder(o: WindowOrder, sku: string): boolean {
+  const codes = orderCodes(o);
+  return codes.length > 1 && codes.includes(sku) && !o.has_unmapped_line;
+}
+
+/**
+ * Share of the order credited to the SKU: 1 for a single-SKU order; for a
+ * mixed cart, SKU line revenue / total line revenue; equal split across
+ * distinct codes when revenue is missing, non-finite or totals zero.
+ * 0 when the SKU is not on the order.
+ */
+export function skuShare(o: WindowOrder, sku: string): number {
+  const codes = orderCodes(o);
+  if (!codes.includes(sku)) return 0;
+  if (codes.length === 1) return 1;
+  const rev = o.line_revenue_cents ?? null;
+  if (rev) {
+    let total = 0;
+    let ok = true;
+    for (const code of codes) {
+      const v = Number(rev[code]);
+      if (!Number.isFinite(v) || v < 0) {
+        ok = false;
+        break;
+      }
+      total += v;
+    }
+    if (ok && total > 0) return Number(rev[sku]) / total;
+  }
+  return 1 / codes.length;
+}
+
+/** Refund-netted profit allocated to the SKU by skuShare (rounded cents). */
+export function allocatedNetProfitCents(o: WindowOrder, sku: string): number {
+  const net = netProfitCents(o);
+  const share = skuShare(o, sku);
+  if (share === 1) return net;
+  return Math.round(net * share);
+}
+
 function ms(t: string | number | Date): number {
   return t instanceof Date ? t.getTime() : typeof t === "number" ? t : Date.parse(t);
 }
 
-/** Single-SKU, zero unmapped lines, not cancelled before ship, ordered inside [from, to]. */
+/**
+ * Zero unmapped lines, not cancelled before ship, ordered inside [from, to],
+ * and single-SKU — or, with opts.mixedCarts (plan 45 judge default), a mixed
+ * cart holding the SKU with every line mapped.
+ */
 export function eligibleOrders(
   orders: readonly WindowOrder[],
   sku: string,
   from?: string | number | Date | null,
   to?: string | number | Date | null,
+  opts?: { mixedCarts?: boolean },
 ): WindowOrder[] {
+  const mixed = opts?.mixedCarts === true;
   const lo = from == null ? -Infinity : ms(from);
   const hi = to == null ? Infinity : ms(to);
   return orders.filter((o) => {
@@ -227,7 +293,7 @@ export function eligibleOrders(
       Number.isFinite(t) &&
       t >= lo &&
       t <= hi &&
-      isSingleSkuOrder(o, sku) &&
+      (isSingleSkuOrder(o, sku) || (mixed && isMixedCartOrder(o, sku))) &&
       !o.has_unmapped_line &&
       !isCancelledBeforeShip(o)
     );
@@ -290,14 +356,16 @@ export function checkEarlyHarm(input: {
   started_at?: string | number | Date | null;
   until?: string | number | Date | null;
   ctr?: CtrInput;
+  /** Plan 45: include mapped mixed carts with share-allocated profit. */
+  mixed_carts?: boolean;
 }): { harm: boolean; harm_reason: string | null; losing_orders: number; settled_net_profit_cents: number } {
-  const settled = eligibleOrders(input.orders, input.sku, input.started_at, input.until).filter((o) =>
-    isSettledFinanceStatus(o.finance_status)
-  );
+  const settled = eligibleOrders(input.orders, input.sku, input.started_at, input.until, {
+    mixedCarts: input.mixed_carts === true,
+  }).filter((o) => isSettledFinanceStatus(o.finance_status));
   let losing = 0;
   let net = 0;
   for (const o of settled) {
-    const p = netProfitCents(o);
+    const p = allocatedNetProfitCents(o, input.sku);
     net += p;
     if (p < 0) losing++;
   }
@@ -323,15 +391,52 @@ export function checkSettlementGrace(input: {
   window_ends_at: string | number | Date;
   now: string | number | Date;
   harm: boolean;
+  mixed_carts?: boolean;
 }): { hold: boolean; settlement_grace_until: string | null; unsettled_orders: number } {
   const end = ms(input.window_ends_at);
   const now = ms(input.now);
   const graceUntil = end + SETTLEMENT_GRACE_HOURS * 3600_000;
-  const unsettled = eligibleOrders(input.orders, input.sku, input.started_at, input.window_ends_at).filter(
+  const unsettled = eligibleOrders(input.orders, input.sku, input.started_at, input.window_ends_at, {
+    mixedCarts: input.mixed_carts === true,
+  }).filter(
     (o) => !isSettledFinanceStatus(o.finance_status),
   ).length;
   const hold = !input.harm && now >= end && now < graceUntil && unsettled > 0;
   return { hold, settlement_grace_until: unsettled > 0 && !input.harm ? new Date(graceUntil).toISOString() : null, unsettled_orders: unsettled };
+}
+
+// ------------------------------------------------------------------
+// Stockout memory (plan 45)
+// ------------------------------------------------------------------
+
+/** True when policy_flags.stockout_seen is true (sticky contamination). */
+export function stockoutSeen(policyFlags: unknown): boolean {
+  return !!policyFlags && typeof policyFlags === "object" && (policyFlags as Record<string, unknown>).stockout_seen === true;
+}
+
+/**
+ * Next policy_flags after a nightly check. Sets stockout_seen = true when
+ * sellable qty <= 0 on a non-dry evaluate of an active row. Never clears it
+ * (restock does not undo contamination). Returns changed=false when nothing
+ * new should be written.
+ */
+export function nextPolicyFlags(input: {
+  policy_flags: unknown;
+  sellable_qty: number | null | undefined;
+  dry_run: boolean;
+  status: unknown;
+}): { policy_flags: Record<string, unknown>; changed: boolean } {
+  const cur: Record<string, unknown> =
+    input.policy_flags && typeof input.policy_flags === "object" && !Array.isArray(input.policy_flags)
+      ? { ...(input.policy_flags as Record<string, unknown>) }
+      : {};
+  const qty = input.sellable_qty;
+  const out = typeof qty === "number" && Number.isFinite(qty) && qty <= 0;
+  if (input.dry_run || input.status !== "active" || !out || cur.stockout_seen === true) {
+    return { policy_flags: cur, changed: false };
+  }
+  cur.stockout_seen = true;
+  return { policy_flags: cur, changed: true };
 }
 
 // ------------------------------------------------------------------
@@ -358,6 +463,14 @@ export interface JudgeInput {
   ebay_do_not_list?: boolean | null;
   /** Sellable qty hit 0 at any point inside the window. */
   stockout_in_window?: boolean;
+  /** Plan 45: persisted policy_flags.stockout_seen (sticky; restock does not clear). */
+  stockout_seen?: boolean;
+  /** Plan 45: the one thin-window extension was already used (policy_flags.thin_extended). */
+  thin_extended?: boolean;
+  /** Plan 45: lever maximum window days (WINDOW_RANGES[lever].max); extension never passes it. */
+  max_window_days?: number | null;
+  /** Plan 45: include mapped mixed carts by share rule (default true). */
+  mixed_carts?: boolean;
   ctr?: CtrInput;
 }
 
@@ -370,9 +483,13 @@ export interface Judgment {
   harm_reason: string | null;
   contamination_reason: string | null;
   settlement_grace_until: string | null;
+  /** Plan 45: new window_ends_at when the thin window extends once; else null. */
+  extend_window_ends_at: string | null;
   metrics_after: {
     window_days: number;
     window_orders: number;
+    /** Plan 45: settled mixed carts counted by share rule. */
+    mixed_cart_orders: number;
     window_units: number;
     units_per_day: number;
     window_net_profit_cents: number;
@@ -385,27 +502,51 @@ export interface Judgment {
   };
 }
 
-function keepMet(
+/**
+ * Keep reason or null. Plan 45 zero-baseline rule: baseline units/day 0 can
+ * never keep through the 15% unit lift; keep only with window units >= 2 and
+ * profit/unit >= 0 -> 'window_keep_from_zero_baseline' (harm checked by caller).
+ */
+export function keepReason(
   units: number,
   upd: number,
   ppu: number | null,
   baseUpd: number,
   basePpu: number | null,
   ctr: CtrInput | undefined,
-): boolean {
+): "window_keep" | "window_keep_from_zero_baseline" | null {
   const wired = ctrWired(ctr);
   if (wired && (ctr!.ctr_after as number) >= KEEP_UNITS_LIFT * (ctr!.ctr_before as number) && (ppu === null || ppu >= 0)) {
-    return true;
+    return "window_keep";
   }
-  if (units < KEEP_MIN_UNITS || ppu === null) return false;
+  if (units < KEEP_MIN_UNITS || ppu === null) return null;
   const base = Math.max(0, Number(baseUpd) || 0);
-  if (upd >= KEEP_UNITS_LIFT * base && ppu >= 0) return true;
+  if (base <= 0) return ppu >= 0 ? "window_keep_from_zero_baseline" : null;
+  if (upd >= KEEP_UNITS_LIFT * base && ppu >= 0) return "window_keep";
   if (basePpu !== null && Number.isFinite(basePpu) && upd >= KEEP_UNITS_FLOOR_RATIO * base) {
     const up15 = basePpu > 0 && ppu >= KEEP_PROFIT_LIFT * basePpu;
     const up50 = ppu >= basePpu + KEEP_PROFIT_LIFT_CENTS;
-    if ((up15 || up50) && ppu >= 0) return true;
+    if ((up15 || up50) && ppu >= 0) return "window_keep";
   }
-  return false;
+  return null;
+}
+
+/**
+ * Plan 45 thin-window extension target: window_ends_at + 7 days, capped at
+ * started_at + max_window_days (when given). Null when no room is left.
+ */
+export function thinExtensionEnd(input: {
+  started_at: string | number | Date;
+  window_ends_at: string | number | Date;
+  max_window_days?: number | null;
+}): string | null {
+  const start = ms(input.started_at);
+  const end = ms(input.window_ends_at);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  let target = end + STRETCH_STEP_DAYS * DAY_MS;
+  const max = Number(input.max_window_days);
+  if (input.max_window_days != null && Number.isFinite(max) && max > 0) target = Math.min(target, start + max * DAY_MS);
+  return target > end ? new Date(target).toISOString() : null;
 }
 
 /**
@@ -424,14 +565,23 @@ export function judgeExperiment(input: JudgeInput): Judgment {
   const windowDays = Math.max(1, (end - start) / DAY_MS);
   const elapsedDays = Math.max(1, (until - start) / DAY_MS);
 
-  const eligible = eligibleOrders(input.orders, input.sku, start, until);
+  const mixed = input.mixed_carts !== false;
+  const eligible = eligibleOrders(input.orders, input.sku, start, until, { mixedCarts: mixed });
   const settled = eligible.filter((o) => isSettledFinanceStatus(o.finance_status));
   const units = settled.reduce((a, o) => a + (Number(o.units) || 0), 0);
-  const net = settled.reduce((a, o) => a + netProfitCents(o), 0);
+  const net = settled.reduce((a, o) => a + allocatedNetProfitCents(o, input.sku), 0);
+  const mixedCount = settled.filter((o) => !isSingleSkuOrder(o, input.sku)).length;
   const ppu = units > 0 ? Math.round(net / units) : null;
   const upd = units / (now >= end ? windowDays : elapsedDays);
 
-  const harmCheck = checkEarlyHarm({ sku: input.sku, orders: input.orders, started_at: start, until, ctr: input.ctr });
+  const harmCheck = checkEarlyHarm({
+    sku: input.sku,
+    orders: input.orders,
+    started_at: start,
+    until,
+    ctr: input.ctr,
+    mixed_carts: mixed,
+  });
   const grace = checkSettlementGrace({
     sku: input.sku,
     orders: input.orders,
@@ -439,11 +589,13 @@ export function judgeExperiment(input: JudgeInput): Judgment {
     window_ends_at: end,
     now,
     harm: harmCheck.harm,
+    mixed_carts: mixed,
   });
 
   const metrics_after = {
     window_days: Math.round(windowDays * 100) / 100,
     window_orders: settled.length,
+    mixed_cart_orders: mixedCount,
     window_units: units,
     units_per_day: Math.round(upd * 1000) / 1000,
     window_net_profit_cents: net,
@@ -460,6 +612,7 @@ export function judgeExperiment(input: JudgeInput): Judgment {
     harm_reason: harmCheck.harm_reason,
     contamination_reason: null as string | null,
     settlement_grace_until: null as string | null,
+    extend_window_ends_at: null as string | null,
     metrics_after,
   };
   const close = (outcome: ExperimentOutcome, closed_reason: string, extra: Partial<Judgment> = {}): Judgment => ({
@@ -482,18 +635,15 @@ export function judgeExperiment(input: JudgeInput): Judgment {
   const contamination =
     input.ebay_do_not_list !== false && input.ebay_do_not_list !== undefined
       ? "do_not_list_flagged"
-      : input.stockout_in_window
+      : input.stockout_in_window || input.stockout_seen === true
         ? "stockout_in_window"
         : null;
 
   if (contamination) {
     const atEnd = now >= end;
-    if (
-      atEnd &&
-      !harmCheck.harm &&
-      keepMet(units, upd, ppu, input.baseline_units_per_day, input.baseline_profit_per_unit_cents, input.ctr)
-    ) {
-      return close("keep", "window_keep", { contamination_reason: contamination });
+    const kr = keepReason(units, upd, ppu, input.baseline_units_per_day, input.baseline_profit_per_unit_cents, input.ctr);
+    if (atEnd && !harmCheck.harm && kr) {
+      return close("keep", kr, { contamination_reason: contamination });
     }
     return close("inconclusive", "contaminated", { contamination_reason: contamination });
   }
@@ -511,9 +661,75 @@ export function judgeExperiment(input: JudgeInput): Judgment {
   if (ppu !== null && ppu < 0) {
     return close("revert", "window_harm", { harm: true, harm_reason: "negative_profit_per_unit" });
   }
-  if (keepMet(units, upd, ppu, input.baseline_units_per_day, input.baseline_profit_per_unit_cents, input.ctr)) {
-    return close("keep", "window_keep");
+  if (units < KEEP_MIN_UNITS) {
+    // Plan 45 thin sample: extend once (up to the lever max), then close.
+    if (input.thin_extended !== true) {
+      const ext = thinExtensionEnd({ started_at: start, window_ends_at: end, max_window_days: input.max_window_days });
+      if (ext) return hold("thin_window_extended", { extend_window_ends_at: ext });
+    }
+    return close("inconclusive", "sample_below_floor");
   }
-  const ctrOn = ctrWired(input.ctr);
-  return close("inconclusive", !ctrOn && units < KEEP_MIN_UNITS ? "sample_below_floor" : "no_clear_signal");
+  const kr = keepReason(units, upd, ppu, input.baseline_units_per_day, input.baseline_profit_per_unit_cents, input.ctr);
+  if (kr) return close("keep", kr);
+  return close("inconclusive", "no_clear_signal");
 }
+
+// ------------------------------------------------------------------
+// Matching proposal (brain/45-experiment-review phase 4)
+// ------------------------------------------------------------------
+
+/** One open (proposed/active) real experiment row as the confirm paths read it. */
+export interface OpenExperimentLite {
+  id?: string | null;
+  sku?: string | null;
+  status?: string | null;
+  lever?: string | null;
+}
+
+export type OpenExperimentRefusal =
+  | "active_experiment_open"
+  | "different_lever_open"
+  | "multiple_open"
+  | "lever_unknown"
+  | "row_unreadable";
+
+export type OpenExperimentMatch =
+  | { ok: true; matches: Record<string, string> }
+  | { ok: false; code: OpenExperimentRefusal; sku: string; experiment_id: string | null };
+
+/**
+ * Locked match rule for a confirmed change. Per SKU: no open real row -> proceed;
+ * exactly one open row that is proposed with the same canonical lever -> proceed and
+ * return it in matches (the caller activates it after a successful write); an
+ * active row, a different lever, or more than one open row -> refuse.
+ */
+export function matchOpenExperiments(
+  rows: readonly OpenExperimentLite[] | null | undefined,
+  lever: unknown,
+): OpenExperimentMatch {
+  const want = canonicalLever(lever);
+  const bySku = new Map<string, OpenExperimentLite[]>();
+  for (const r of rows ?? []) {
+    const st = String(r?.status ?? "");
+    if (st !== "proposed" && st !== "active") continue;
+    const s = String(r?.sku ?? "").trim();
+    const list = bySku.get(s) ?? [];
+    list.push(r);
+    bySku.set(s, list);
+  }
+  const idOf = (r: OpenExperimentLite | undefined): string | null => (r && r.id ? String(r.id) : null);
+  const matches: Record<string, string> = {};
+  for (const [s, list] of bySku) {
+    const act = list.find((r) => r.status === "active");
+    if (act) return { ok: false, code: "active_experiment_open", sku: s, experiment_id: idOf(act) };
+    if (list.length > 1) return { ok: false, code: "multiple_open", sku: s, experiment_id: idOf(list[0]) };
+    const only = list[0];
+    if (!want) return { ok: false, code: "lever_unknown", sku: s, experiment_id: idOf(only) };
+    if (canonicalLever(only.lever) !== want) return { ok: false, code: "different_lever_open", sku: s, experiment_id: idOf(only) };
+    const id = idOf(only);
+    if (!id || !s) return { ok: false, code: "row_unreadable", sku: s, experiment_id: id };
+    matches[s] = id;
+  }
+  return { ok: true, matches };
+}
+
