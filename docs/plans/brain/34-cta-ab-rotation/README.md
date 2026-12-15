@@ -4,9 +4,9 @@
 
 **Done when:** A phone screen shows prints, scans, and coupon redemptions for the current 15% path; one proposed test (one lever, 28-day default) exists with a decision row; `labelPrint.js` and `imgs/packing-label.png` are unchanged; no promotion row was created by the Brain; the runbook tells Justin how to swap an insert himself. Every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-15)
 
-**Auto-chain:** on
+**Auto-chain:** off
 **Gated phases:** 5 (apply, deploy, read-only evidence, proposed test), 6 (runbook, scoped push + close)
 **Auto-run-gated:** on
 
@@ -20,7 +20,7 @@
 
 Phase 10 pushes this plan's files to main. Preview must not print a label or insert a promotion.
 
-**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/MARKETING-CONTEXT.md`](../01-foundation/MARKETING-CONTEXT.md) · [`../17-site-pod/`](../17-site-pod/) · [`../07-learning-loop/`](../07-learning-loop/)
+**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`RUNBOOK.md`](RUNBOOK.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../01-foundation/MARKETING-CONTEXT.md`](../01-foundation/MARKETING-CONTEXT.md) · [`../17-site-pod/`](../17-site-pod/) · [`../07-learning-loop/`](../07-learning-loop/)
 
 ## Why
 
@@ -97,7 +97,7 @@ Up to 3 chats.
 
 ## Execution locks
 
-- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Promote sets Status Active and **Auto-chain:** off. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
 - Proof is Node 24: `node scripts/brain/34-cta-ab-rotation-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
 - SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
 - Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
@@ -114,14 +114,25 @@ Up to 3 chats.
 ## How to execute
 
 1. Wait until plans **17** and **07** Status start with `Done` and `_shared/brainLog.ts` exists. Leave **Auto-chain:** off until promote.
-2. **One-command start (`Smojo`):** tell Smojo `"complete plan 34-cta-ab-rotation"`. Smojo verifies 17+07 are `Done` and no conflicting `brain-ebay-pulse` or `brain.html` plan is `Active`, sets `**Status:** Active` and `**Auto-chain:** on` (leaves `**Auto-run-gated:** off`), updates indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
+2. **One-command start (`Smojo`):** tell Smojo `"complete plan 34-cta-ab-rotation"`. Smojo verifies 17+07 are `Done` and no conflicting `brain-ebay-pulse` or `brain.html` plan is `Active`, sets `**Status:** Done (2026-12-15)` and `**Auto-chain:** off` (leaves `**Auto-run-gated:** off`), updates indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
 3. Chat slug: `Do KK brain/34-cta-ab-rotation phase N` (one phase per chat).
 4. **Auto-run-gated:** off. Smojo stops at gated phases 10–12 for Justin's go in that chat (standing go does not cover a push to main). After the go, run the local CLI in the PROMPTS block. Never `supabase db push`. Do not change the 15% on `direct15`.
 5. Close sets Status Done (YYYY-MM-DD) and `**Auto-chain:** off` here, plus Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated. The close mark-phase call has no `-Chain`.
 
 ## Phase 1 findings
 
-Filled by phase 1. Empty until then.
+Recorded 2026-12-15, read-only (repo files only; no live query).
+
+- Depends: plans 17 (Done 2026-12-09), 07 (Done 2026-12-07), 45 (Done 2026-12-14) are Done; `_shared/brainLog.ts` exists. Plans 26 and 36 also Done.
+- `label_type` CHECK allows only `review_cta`, `channel_cta` on `cta_label_prints` and `cta_label_links` (`20260517_cta_label_prints.sql`, `20260517_b_cta_label_links_scans.sql`). `cta_label_scans.label_type` is nullable, denormalized, indexed.
+- `orders.coupon_code_used` comes from `stripe-webhook` (`kk_coupon_code` metadata); `THANKS-` codes skip the promotions usage bump. Amazon sync writes null.
+- `direct15`: no `promotions` seed row in the repo. It lives only in `labelPrint.js` (QR link), `workspaceLabels.js` (`DIRECT15`), and `brainSiteSensors.ts` (flags it when missing, never creates it). Live status checked in phase 5.
+- `promotions`: `type` in percentage / fixed / bogo / free-shipping; discount is `value`; `usage_count` aggregate.
+- Plan 45 framework to reuse: `brain_experiments` and `v_brain_experiments_history` (`20261220_brain_experiments.sql`), `v_brain_experiments_active` (redefined in `20270230_brain_experiment_review.sql`). This plan reads, never inserts, `brain_experiments`.
+- Plan 26 views available: `v_brain_traffic_summary` (`20270229`), `v_brain_sku_*` / `v_brain_listing_health` (`20270241`). None cover CTA; phase 2 adds its own views.
+- Prefix `20270221`: no migration file uses it; only plan 35's README names it as plan 34's reservation.
+- No existing `cta_offer` / `insert_copy` / `qr_placement` lever in `supabase/functions`.
+- Attribution contract: [ATTRIBUTION.md](ATTRIBUTION.md).
 
 ## Inspiration
 

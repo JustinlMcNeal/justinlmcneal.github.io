@@ -42,7 +42,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`31-parcel-automation/`](31-parcel-automation/) | Done (2026-12-14) | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
 | [`32-seasonal-engine/`](32-seasonal-engine/) | Done (2026-12-14) | Season calendar, themed parcels, seasonal tilt |
 | [`33-market-intel/`](33-market-intel/) | Done (2026-12-14) | Approved-source comps and demand signals (ban-risk safe) |
-| [`34-cta-ab-rotation/`](34-cta-ab-rotation/) | Active (Waiting after 36 Done) | Packing-insert and 15% QR offer experiments |
+| [`34-cta-ab-rotation/`](34-cta-ab-rotation/) | Done (2026-12-15) | Packing-insert and 15% QR offer experiments |
 | [`35-reviews-and-ugc/`](35-reviews-and-ugc/) | Done (2026-12-15) | Review timing, sentiment into scores, quality pings |
 | [`36-books-and-tax/`](36-books-and-tax/) | Done (2026-12-15) | Mileage prompts, tax export, true P&L (read-only) |
 | [`37-cashflow-forecast/`](37-cashflow-forecast/) | Active (Waiting after 34 Done) | Cash runway and "can we afford it" answers |
