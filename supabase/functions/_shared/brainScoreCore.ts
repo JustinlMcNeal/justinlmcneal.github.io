@@ -30,13 +30,27 @@
  *     weights when no platform has positive contribution), cross stays 5;
  *   - platform gap >= PLATFORM_GAP flags gap_flag on overall
  *     (platformGapCandidates + gapDedupeKey feed phase 4 proposals).
+ *
+ * brain/44-traffic-impressions phase 8 (COEFFICIENTS_VERSION 2026-12-v3,
+ * weights unchanged):
+ *   - eBay listing subscore reads trailing 90-day impressions, site reads
+ *     trailing 90-day product views (input.traffic, see ScoreTraffic);
+ *   - sample >= TRAFFIC_MIN_SAMPLE: conversion_rate = min(1, units_90d / count),
+ *     conversion_score = clamp(rate / 0.05 * 100), eBay listing =
+ *     0.5 * completeness + 0.5 * conversion_score (site has no completeness,
+ *     so its listing subscore is conversion_score and joins at weight 15);
+ *   - below the sample: completeness only, why.conv = "thin_sample";
+ *   - why.traffic_issue weak_conversion (count >= 1000, 0 units) or
+ *     low_visibility (count < 200, 0 units, age >= 14d);
+ *   - missing tables / scope_missing / no row: ctr and conv stay "unwired",
+ *     no counts are invented.
  */
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-export const COEFFICIENTS_VERSION = "2026-12-v2";
+export const COEFFICIENTS_VERSION = "2026-12-v3";
 
 export const WEIGHTS = {
   profit: 40,
@@ -70,6 +84,12 @@ export const CANCELLED_BEFORE_SHIP = "cancelled_before_ship";
 export const SITE_MIN_CONFIDENT_ORDERS = 5;
 /** Plan 43: platform score gap that writes one proposed decision per SKU per ET day. */
 export const PLATFORM_GAP = 20;
+/** Plan 44: conversion counts only at or above this 90-day impression/view sample. */
+export const TRAFFIC_MIN_SAMPLE = 50;
+/** Plan 44: conversion_rate at which conversion_score reaches 100. */
+export const TRAFFIC_FULL_CONVERSION = 0.05;
+export const TRAFFIC_WEAK_CONVERSION_MIN = 1000;
+export const TRAFFIC_LOW_VISIBILITY_MAX = 200;
 
 /** Pulse themes that protect heroes (high score first within a tier). */
 export const HERO_THEMES = ["stock_sync", "velocity", "restock"] as const;
@@ -195,7 +215,22 @@ export type ScoreInput = {
   siteSalesLines?: ScoreSalesLine[];
   /** Plan 43: site order meta per kk_order_id. */
   siteOrders?: ScoreSiteOrder[];
+  /** Plan 44: trailing 90-day traffic counts. Absent = unwired (ctr/conv "unwired"). */
+  traffic?: ScoreTraffic;
 };
+
+/**
+ * Plan 44 traffic input. A null/absent map means unwired (table missing, empty,
+ * or eBay import scope_missing). eBay: a SKU absent from the map stays unwired
+ * (no invented 0). Site: when the map is present, a SKU absent from it had 0
+ * recorded product views.
+ */
+export type ScoreTraffic = {
+  ebay?: Record<string, { impressions: number; views?: number | null }> | null;
+  site?: Record<string, number> | null;
+};
+
+export type TrafficCount = { count: number; views?: number | null } | null;
 
 export type SkuScoreRow = {
   sku: string;
@@ -488,6 +523,61 @@ export function listingSubscore(p: ScoreProduct): { score: number; why: Record<s
       has_volume_promo: hasPromo,
     },
   };
+}
+
+/**
+ * Plan 44: blend stored traffic into the listing subscore.
+ * completeness null = no completeness part (site). t null = unwired.
+ */
+export function trafficListing(
+  completeness: number | null,
+  t: TrafficCount,
+  units90: number,
+  ageDays: number | null,
+  source: "ebay" | "site",
+): { listing: number | null; why: Record<string, unknown> } {
+  if (!t || !Number.isFinite(t.count)) {
+    return { listing: completeness, why: { ctr: "unwired", conv: "unwired", traffic_issue: null } };
+  }
+  const count = Math.max(0, t.count);
+  const units = Math.max(0, num(units90));
+  const r4 = (n: number) => Math.round(n * 10000) / 10000;
+  const why: Record<string, unknown> = {
+    traffic_source: source === "ebay" ? "ebay_impressions_90d" : "site_product_views_90d",
+    traffic_count_90d: count,
+    ctr: source === "ebay" && t.views != null && count > 0 ? r4(Math.min(1, Math.max(0, t.views) / count)) : null,
+  };
+  let listing = completeness;
+  if (count >= TRAFFIC_MIN_SAMPLE) {
+    const rate = Math.min(1, units / count);
+    const cs = clamp((rate / TRAFFIC_FULL_CONVERSION) * 100, 0, 100);
+    listing = completeness === null ? cs : 0.5 * completeness + 0.5 * cs;
+    why.conv = r4(rate);
+    why.conversion_score = round2(cs);
+  } else {
+    why.conv = "thin_sample";
+    why.conversion_score = null;
+  }
+  let issue: string | null = null;
+  if (count >= TRAFFIC_WEAK_CONVERSION_MIN && units === 0) issue = "weak_conversion";
+  else if (count < TRAFFIC_LOW_VISIBILITY_MAX && units === 0 && ageDays !== null && ageDays >= NEW_LISTING_GRACE_DAYS) issue = "low_visibility";
+  why.traffic_issue = issue;
+  return { listing, why };
+}
+
+export function ebayTrafficCount(tr: ScoreTraffic | undefined, sku: string): TrafficCount {
+  const m = tr?.ebay;
+  if (!m) return null;
+  const r = m[sku];
+  if (!r || !Number.isFinite(Number(r.impressions))) return null;
+  return { count: Number(r.impressions), views: r.views == null ? null : Number(r.views) };
+}
+
+export function siteTrafficCount(tr: ScoreTraffic | undefined, sku: string): TrafficCount {
+  const m = tr?.site;
+  if (!m) return null;
+  const v = Number(m[sku] ?? 0);
+  return { count: Number.isFinite(v) ? v : 0 };
 }
 
 export type StockFacts = {
@@ -854,7 +944,9 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
 
       // Listing health.
       const lh = listingSubscore(p);
-      subs.listing = round2(lh.score);
+      const tl = trafficListing(lh.score, ebayTrafficCount(input.traffic, sku), s.u90, ageDays, "ebay");
+      subs.listing = round2(tl.listing as number);
+      Object.assign(ebayWhy, tl.why);
 
       // Stock health incl. virtual-bundle pull-through.
       const st = stockByProduct.get(p.id) ?? { sellable: 0, count: 0, oversell: false };
@@ -967,7 +1059,7 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
             ok ? (e.confidence ?? "low") : "none", sub, { ...reserved, ...(e.why ?? {}) }),
         );
       } else if (plat === "site" && siteWired) {
-        channelRows.push(siteRow(p, site, siteLinesByOrder, siteMeta, stockByProduct, pull30, pull90, s, now, reserved));
+        channelRows.push(siteRow(p, site, siteLinesByOrder, siteMeta, stockByProduct, pull30, pull90, s, now, reserved, input.traffic));
       } else if (plat !== "tiktok") {
         channelRows.push(mkRow(p, plat, "unscored", null, "none", emptySubscores(), { ...reserved, reason: `${plat}_unwired` }));
       }
@@ -1053,8 +1145,13 @@ function siteRow(
   ebaySales: SkuSales,
   now: number,
   reserved: Record<string, unknown>,
+  traffic?: ScoreTraffic,
 ): SkuScoreRow {
   const why: Record<string, unknown> = { ...reserved, channel_source: "site_orders" };
+  const createdMs = ms(p.created_at);
+  const siteAge = createdMs === null ? null : (now - createdMs) / DAY_MS;
+  const stl = trafficListing(null, siteTrafficCount(traffic, p.code), site.u90, siteAge, "site");
+  Object.assign(why, stl.why);
   if (p.is_active === false) {
     why.reason = "product_inactive";
     return mkRow(p, "site", "insufficient_data", null, "none", emptySubscores(), why);
@@ -1086,6 +1183,11 @@ function siteRow(
   subs.stock = sh.score === null ? null : round2(sh.score);
   const flags: Record<string, boolean> = { ...sh.flags };
   const w: Record<string, number> = { profit: WEIGHTS.profit, velocity: WEIGHTS.velocity, stock: WEIGHTS.stock };
+  // Plan 44: site listing = conversion_score, only with a >= 50 view sample.
+  if (stl.listing !== null) {
+    subs.listing = round2(stl.listing);
+    w.listing = WEIGHTS.listing;
+  }
   let a = 0;
   let d = 0;
   for (const k of Object.keys(w) as SubscoreKey[]) {

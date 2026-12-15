@@ -43,6 +43,7 @@ import {
   validateScoreRow,
 } from "./brainScoreCore.ts";
 import { insertDecision, transitionDecision } from "./brainLog.ts";
+import type { ScoreTraffic } from "./brainScoreCore.ts";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -385,7 +386,95 @@ export type SkuScoreSources = {
   scores7d: Record<string, number | null>;
   existingSkus: string[];
   counts: Record<string, number>;
+  /** Plan 44: trailing 90-day traffic; null maps = unwired. */
+  traffic: ScoreTraffic;
 };
+
+/**
+ * Plan 44: trailing 90-day eBay impressions and site product views.
+ * Fail open: a missing/unreadable table, no rows, or latest import status
+ * scope_missing leaves that map null (unwired). Never invents counts.
+ */
+export async function loadTrafficCounts(
+  sb: SupabaseClient,
+  scoreDate: string,
+): Promise<{ traffic: ScoreTraffic; counts: Record<string, number>; ebay_status: string }> {
+  const since = shiftDateKey(scoreDate, -89);
+  let ebay: ScoreTraffic["ebay"] = null;
+  let site: ScoreTraffic["site"] = null;
+  let ebayStatus = "missing";
+  try {
+    const statusRows = await readAllPages("brain_traffic_import_status", () =>
+      sb.from("brain_traffic_import_status").select("metric_date, status").gte("metric_date", since).order("metric_date", { ascending: true })
+    );
+    let latest: string | null = null;
+    for (const r of statusRows) {
+      const d = str(r.metric_date);
+      if (d && (latest === null || d >= latest)) {
+        latest = d;
+        ebayStatus = norm(r.status) || "missing";
+      }
+    }
+  } catch (_e) {
+    ebayStatus = "table_missing";
+  }
+  if (ebayStatus !== "scope_missing" && ebayStatus !== "table_missing") {
+    try {
+      const rows = await readAllPages("brain_ebay_listing_traffic", () =>
+        sb
+          .from("brain_ebay_listing_traffic")
+          .select("listing_id, product_code, metric_date, impressions, views")
+          .gte("metric_date", since)
+          .order("listing_id", { ascending: true })
+          .order("metric_date", { ascending: true })
+      );
+      const m: Record<string, { impressions: number; views: number }> = {};
+      for (const r of rows) {
+        const c = str(r.product_code);
+        if (!c) continue;
+        const e = (m[c] ??= { impressions: 0, views: 0 });
+        e.impressions += numOrNull(r.impressions) ?? 0;
+        e.views += numOrNull(r.views) ?? 0;
+      }
+      if (Object.keys(m).length) ebay = m;
+    } catch (_e) {
+      ebay = null;
+    }
+  }
+  try {
+    const rows = await readAllPages("brain_site_traffic_daily", () =>
+      sb
+        .from("brain_site_traffic_daily")
+        .select("metric_date, path, product_code, page_views")
+        .gte("metric_date", since)
+        .order("metric_date", { ascending: true })
+        .order("path", { ascending: true })
+        .order("product_code", { ascending: true })
+    );
+    if (rows.length) {
+      const m: Record<string, number> = {};
+      for (const r of rows) {
+        const c = str(r.product_code);
+        if (!c) continue;
+        m[c] = (m[c] ?? 0) + (numOrNull(r.page_views) ?? 0);
+      }
+      site = m;
+    }
+  } catch (_e) {
+    site = null;
+  }
+  return {
+    traffic: { ebay, site },
+    ebay_status: ebayStatus,
+    counts: {
+      traffic_ebay_wired: ebay ? 1 : 0,
+      traffic_ebay_skus: ebay ? Object.keys(ebay).length : 0,
+      traffic_ebay_scope_missing: ebayStatus === "scope_missing" ? 1 : 0,
+      traffic_site_wired: site ? 1 : 0,
+      traffic_site_skus: site ? Object.keys(site).length : 0,
+    },
+  };
+}
 
 /** Reads every first-party source. Throws SourceError on any read error. */
 export async function loadSkuScoreSources(
@@ -716,6 +805,9 @@ export async function loadSkuScoreSources(
     };
   });
 
+  // ---- Plan 44: trailing 90-day traffic (fail open to unwired) ----
+  const trafficLoad = await loadTrafficCounts(sb, scoreDate);
+
   // ---- Deltas ----
   const prevScores: Record<string, number | null> = {};
   const existing = new Set<string>();
@@ -747,7 +839,9 @@ export async function loadSkuScoreSources(
     prevScores,
     scores7d,
     existingSkus: [...existing].sort(),
+    traffic: trafficLoad.traffic,
     counts: {
+      ...trafficLoad.counts,
       products: products.length,
       product_variants: variantRows.length,
       gallery_rows: galleryRows.length,
@@ -942,6 +1036,7 @@ async function runSkuScoreInner(sb: SupabaseClient, opts: RunSkuScoreOptions = {
       scores7d: src.scores7d,
       siteSalesLines: src.siteSalesLines,
       siteOrders: src.siteOrders,
+      traffic: src.traffic,
     });
     enrichStorageWhy(rows);
   } catch (e) {

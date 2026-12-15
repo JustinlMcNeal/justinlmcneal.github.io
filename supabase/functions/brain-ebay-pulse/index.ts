@@ -73,6 +73,16 @@ import { loadGovernorState } from "../_shared/brainGovernor.ts";
 import { createSupportDraft, ingestSupportMessages, isSupportAction, moveSupportDraft, parsePasteBody, SupportError } from "../_shared/brainSupport.ts";
 import { EBAY_API, getAccessToken } from "../_shared/ebayUtils.ts";
 import {
+  buildTrafficUrl,
+  classifyTrafficError,
+  importDays,
+  parseTrafficReport,
+  safeDetail as safeTrafficDetail,
+  TRAFFIC_MARKETPLACE,
+  type TrafficImportStatus,
+  type TrafficRow,
+} from "../_shared/ebayTrafficReport.ts";
+import {
   compareProfitDrift,
   PROFIT_DRIFT_ISSUE_KEY,
   PROFIT_DRIFT_WINDOW_DAYS,
@@ -267,7 +277,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
 /** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | SiteActMode | TrialMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | SiteActMode | TrialMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -1306,6 +1316,140 @@ async function runQtyRaiseScan(service: SupabaseClient, opts: { dryRun: boolean 
     },
   };
 }
+
+// BEGIN brain/44-traffic-impressions phase 5 — mode "traffic_import" (LIGHT)
+// Same cron-secret / admin-JWT auth as score. Dispatches BEFORE runAllSensors. Reads our own eBay listing traffic
+// (GET sell/analytics/v1/traffic_report, dimension LISTING, EBAY_US) for yesterday and the day before (ET),
+// maps listing_id through products.ebay_listing_id, upserts brain_ebay_listing_traffic, writes one
+// brain_traffic_import_status row per day, and deletes brain_site_page_views rows older than 90 days.
+// 401/403/scope error => status scope_missing (recorded; this mode never adds scopes; reconnect is an owner step).
+// dry_run writes nothing (no upsert, no status row, no prune) and makes no eBay call unless dry_run_read:true.
+// Never changes a listing, price, quantity, or ad.
+const TRAFFIC_IMPORT_MODE = "traffic_import";
+const TRAFFIC_LISTING_CHUNK = 200;
+const SITE_EVENT_RETENTION_DAYS = 90;
+
+async function runTrafficImport(
+  service: SupabaseClient,
+  opts: { dryRun: boolean; dryRunRead: boolean },
+): Promise<{ http: number; body: Record<string, unknown> }> {
+  const days = importDays();
+  const base = { mode: TRAFFIC_IMPORT_MODE, dry_run: opts.dryRun, days };
+  const { data: prodRows, error: prodErr } = await service
+    .from("products")
+    .select("code, ebay_listing_id")
+    .not("ebay_listing_id", "is", null);
+  if (prodErr) {
+    return { http: 500, body: { ok: false, ...base, error: "products_read_failed", detail: safeTrafficDetail(prodErr.message) } };
+  }
+  const productByListing = new Map<string, string>();
+  for (const p of (prodRows ?? []) as { code: string | null; ebay_listing_id: string | null }[]) {
+    const id = String(p.ebay_listing_id ?? "").trim();
+    if (/^\d+$/.test(id) && p.code) productByListing.set(id, String(p.code));
+  }
+  const listingIds = [...productByListing.keys()];
+  const chunks: string[][] = [];
+  for (let i = 0; i < listingIds.length; i += TRAFFIC_LISTING_CHUNK) chunks.push(listingIds.slice(i, i + TRAFFIC_LISTING_CHUNK));
+
+  const callEbay = chunks.length > 0 && (!opts.dryRun || opts.dryRunRead);
+  let token: string | null = null;
+  let tokenErr: string | null = null;
+  if (callEbay) {
+    try {
+      token = await getAccessToken(service);
+    } catch (e) {
+      tokenErr = safeTrafficDetail(e instanceof Error ? e.message : String(e), 240);
+    }
+  }
+
+  const perDay: Record<string, unknown>[] = [];
+  let anyError = false;
+  let scopeMissing = false;
+  for (const day of days) {
+    let status: TrafficImportStatus = "ok";
+    let detail: string | null = null;
+    const rows: TrafficRow[] = [];
+    if (!chunks.length) {
+      detail = "no_mapped_listings";
+    } else if (!callEbay) {
+      detail = "dry_run_no_read";
+    } else if (!token) {
+      status = classifyTrafficError(0, tokenErr ?? "");
+      detail = "token: " + (tokenErr ?? "missing");
+    } else {
+      for (const ids of chunks) {
+        const res = await fetch(buildTrafficUrl(day, ids), {
+          headers: { Authorization: "Bearer " + token, Accept: "application/json", "X-EBAY-C-MARKETPLACE-ID": TRAFFIC_MARKETPLACE },
+        });
+        const text = await res.text();
+        let parsed: unknown = text;
+        try { parsed = JSON.parse(text); } catch { /* keep raw text */ }
+        if (!res.ok) {
+          status = classifyTrafficError(res.status, parsed);
+          detail = "http " + res.status + ": " + safeTrafficDetail(parsed, 240);
+          rows.length = 0;
+          break;
+        }
+        rows.push(...parseTrafficReport(parsed, day, productByListing));
+      }
+    }
+
+    let stored = 0;
+    if (!opts.dryRun) {
+      if (status === "ok" && rows.length) {
+        const fetchedAt = new Date().toISOString();
+        const { error } = await service
+          .from("brain_ebay_listing_traffic")
+          .upsert(rows.map((r) => ({ ...r, fetched_at: fetchedAt })), { onConflict: "listing_id,metric_date" });
+        if (error) {
+          status = "error";
+          detail = "upsert: " + safeTrafficDetail(error.message, 240);
+        } else {
+          stored = rows.length;
+        }
+      }
+      const { error: stErr } = await service.from("brain_traffic_import_status").upsert({
+        metric_date: day,
+        status,
+        rows_stored: stored,
+        detail: detail ? safeTrafficDetail(detail, 480) : null,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "metric_date" });
+      if (stErr) {
+        anyError = true;
+        console.error(LOG_PREFIX, "traffic_status_write_failed", safeTrafficDetail(stErr.message));
+      }
+    }
+    if (status === "error") anyError = true;
+    if (status === "scope_missing") scopeMissing = true;
+    perDay.push({ metric_date: day, status, rows: rows.length, stored, would_store: opts.dryRun ? rows.length : undefined, detail });
+  }
+
+  // 90-day retention for raw site events (daily totals are kept).
+  const cutoff = new Date(Date.now() - SITE_EVENT_RETENTION_DAYS * 86400000).toISOString();
+  const prune: Record<string, unknown> = { cutoff };
+  if (opts.dryRun) {
+    const { count, error } = await service.from("brain_site_page_views").select("id", { count: "exact", head: true }).lt("seen_at", cutoff);
+    if (error) prune.error = safeTrafficDetail(error.message, 200);
+    else prune.would_delete = count ?? 0;
+  } else {
+    const { count, error } = await service.from("brain_site_page_views").delete({ count: "exact" }).lt("seen_at", cutoff);
+    if (error) {
+      anyError = true;
+      prune.error = safeTrafficDetail(error.message, 200);
+    } else {
+      prune.deleted = count ?? 0;
+    }
+  }
+
+  const ok = !anyError;
+  if (!ok) console.error(LOG_PREFIX, "traffic_import_error");
+  return {
+    http: ok ? 200 : 500,
+    body: { ok, ...base, mapped_listings: listingIds.length, scope_missing: scopeMissing, scopes_added: false, days_detail: perDay, prune },
+  };
+}
+// END brain/44-traffic-impressions phase 5
 
 // BEGIN brain/52-listing-create-after-receive phase 5 — mode "listing_create_after_receive" (LIGHT)
 // Same auth as store (cron secret, admin or exact service key). Dispatches BEFORE runAllSensors.
@@ -2926,6 +3070,8 @@ Deno.serve(async (req) => {
       ? "season_scan"
       : body?.mode === "season_upsert"
       ? "season_upsert"
+      : body?.mode === "traffic_import"
+      ? "traffic_import"
       : isParcelMode(body?.mode)
       ? body.mode
       : isTrialMode(body?.mode)
@@ -3442,6 +3588,19 @@ Deno.serve(async (req) => {
       const msg = e instanceof Error ? e.message : String(e);
       console.error(LOG_PREFIX, "restock_failed", msg);
       return json({ ok: false, mode: "restock", dry_run: dryRun, compute_only: true, error: "restock_failed", detail: msg, written: 0 }, 500);
+    }
+  }
+
+  // brain/44-traffic-impressions phase 5 — traffic_import (light). Same cron-secret / admin-JWT auth as score.
+  // Dispatches BEFORE runAllSensors. dry_run writes nothing; scope error => scope_missing, no scopes added.
+  if (mode === "traffic_import") {
+    try {
+      const res = await runTrafficImport(service, { dryRun, dryRunRead: reqBody.dry_run_read === true });
+      return json(res.body, res.http);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(LOG_PREFIX, "traffic_import_failed", safeTrafficDetail(msg));
+      return json({ ok: false, mode: "traffic_import", dry_run: dryRun, error: "traffic_import_failed", detail: safeTrafficDetail(msg) }, 500);
     }
   }
 

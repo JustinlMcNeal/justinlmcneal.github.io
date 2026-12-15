@@ -102,7 +102,7 @@ function merge(...parts) {
 // Contract constants
 // ---------------------------------------------------------------------------
 check("coefficients version + locked weights", () => {
-  eq(COEFFICIENTS_VERSION, "2026-12-v2");
+  eq(COEFFICIENTS_VERSION, "2026-12-v3");
   deq({ ...WEIGHTS }, { profit: 40, velocity: 25, listing: 15, stock: 15, cross: 5 });
   deq([...SETTLED_FINANCE_STATUSES], ["complete", "estimated_no_ad_fee"]);
   ok(isSettled("complete") && isSettled("estimated_no_ad_fee"));
@@ -149,7 +149,7 @@ check("hero: high score, high confidence, overall mirrors ebay", () => {
   ok("review_sentiment" in e.why && e.why.review_sentiment === null);
   ok("seasonal_tilt" in e.why && e.why.seasonal_tilt === null);
   eq(e.why.top_positive !== null, true);
-  eq(e.coefficients_version, "2026-12-v2");
+  eq(e.coefficients_version, "2026-12-v3");
 });
 
 check("site/amazon rows are unscored placeholders; no tiktok row by default", () => {

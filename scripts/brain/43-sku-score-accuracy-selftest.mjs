@@ -32,7 +32,7 @@ const row = (rows, sku, plat = "ebay") => rows.find((r) => r.sku === sku && r.pl
 const close = (a, b, eps = 0.01) => assert.ok(Math.abs(a - b) <= eps, a + " !~ " + b);
 
 check("version v2, weights unchanged, gap 20", () => {
-  assert.equal(COEFFICIENTS_VERSION, "2026-12-v2");
+  assert.equal(COEFFICIENTS_VERSION, "2026-12-v3");
   assert.deepEqual({ ...WEIGHTS }, { profit: 40, velocity: 25, listing: 15, stock: 15, cross: 5 });
   assert.equal(PLATFORM_GAP, 20);
   assert.equal(SITE_MIN_CONFIDENT_ORDERS, 5);
@@ -167,7 +167,7 @@ check("do-not-list stays excluded on eBay; site can still score it", () => {
 });
 
 check("every row passes validateScoreRow and carries v2", () => {
-  for (const r of [...mixRows, ...siteRows]) { assert.equal(validateScoreRow(r), null); assert.equal(r.coefficients_version, "2026-12-v2"); }
+  for (const r of [...mixRows, ...siteRows]) { assert.equal(validateScoreRow(r), null); assert.equal(r.coefficients_version, "2026-12-v3"); }
 });
 
 // ---------------------------------------------------------------------------
