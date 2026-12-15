@@ -21,3 +21,5 @@ No marketplace writes. No secrets printed.
 ## Phase 6 push + close (2026-12-14)
 
 Scoped push from a temp worktree off origin/main, no force: migration 20270228, SQL selftest/check, brainScoreCore.ts, brainScore.ts, scores.js, 43 selftest, runbook, plan 43 docs, three indexes. brain-ebay-pulse/index.ts unchanged vs origin/main, not pushed. Selftest and node --check re-run in worktree: PASS. README and three indexes Status Done (2026-12-14), Auto-chain off.
+
+Push commit: 8cb9cb1 (origin/main).
