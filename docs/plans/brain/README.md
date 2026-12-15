@@ -36,7 +36,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`25-profit-sot-audit/`](25-profit-sot-audit/) | Done (2026-12-09) | Audit the Orders-page profit number, drift check, gate tracker feed |
 | [`26-analytics-views/`](26-analytics-views/) | Done (2026-12-14) | One cheap SQL data layer for sensors, scores and the Brain page |
 | [`27-policy-guard/`](27-policy-guard/) | Done (2026-12-10) | Policy packs as data; policy_warning runs before every write |
-| [`28-listing-creation-pipeline/`](28-listing-creation-pipeline/) | Active | List-everywhere drafts from an admin product |
+| [`28-listing-creation-pipeline/`](28-listing-creation-pipeline/) | Done (2026-12-13) | List-everywhere drafts from an admin product |
 | [`29-image-pipeline/`](29-image-pipeline/) | Done (2026-12-13) | Improved photos with before/after approval and undo (creative decision) |
 | [`30-restock-raise-acts/`](30-restock-raise-acts/) | Done (2026-12-13) | Confirmed raise of eBay qty after parcels arrive |
 | [`31-parcel-automation/`](31-parcel-automation/) | Done (2026-12-14) | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
@@ -49,19 +49,22 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`38-crew-bots-and-mobile/`](38-crew-bots-and-mobile/) | Done (2026-12-10) | Real KK Crew departments, phone-first approvals, away mode |
 | [`39-brain-evals/`](39-brain-evals/) | Done (2026-12-14) | Golden cases, decision-quality score, pre-flight for new acts |
 | [`40-brain-end-game/`](40-brain-end-game/) | Not started | **Brain complete**: the whole end game accepted |
-| [`41-crew-specialist-bots/`](41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialist bots under Smojo: KK Support and KK Content/Marketing (drafts only; promote gate $150 + owner promote) |
-| [
+| [`41-crew-specialist-bots/`](41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialists under Smojo + Crew org chart (V1 / grayed V2) |
+| [`42-seller-initiated-offers/`](42-seller-initiated-offers/) | Done (2026-12-13) | eBay Negotiation API: send offers to interested buyers (confirm + auto) |
 | [`43-sku-score-accuracy/`](43-sku-score-accuracy/) | Done (2026-12-14) | More accurate nightly SKU scores: allocated profit, site score, overall weights |
+| [`44-traffic-impressions/`](44-traffic-impressions/) | Not started | First-party site traffic, eBay impressions, and score use after counts exist |
 | [`45-experiment-review/`](45-experiment-review/) | Done (2026-12-14) | More accurate daily experiment review, matching proposal apply, visible results, and a morning note |
 | [`47-ebay-order-finance-sync/`](47-ebay-order-finance-sync/) | Done (2026-12-13) | Keep eBay order and finance sync separate, run finance after orders, and settle labels and later order changes |
 | [`48-sale-channel-qty-sync/`](48-sale-channel-qty-sync/) | Done (2026-12-13) | Automatic quantity sync: sale/cancel/drift pushes current sellable stock, lowers first, capped auto-raise, no Confirm |
 | [`49-listing-text-optimizer/`](49-listing-text-optimizer/) | Done (2026-12-13) | Rewrite eBay titles and descriptions from sales data, apply without Confirm, judge on profit, and retry a later version against the winner |
 | [`50-revive-relist/`](50-revive-relist/) | Done (2026-12-14) | Start the next listing fix for a quiet SKU, count a try only after it ran, and propose an end only after applied tries fail |
-|
+| [`51-listing-photo-optimizer/`](51-listing-photo-optimizer/) | Done (2026-12-14) | Change one eBay photo for profit, store WebP, copy that change onto the same KK site product, and leave site-only photos alone while that channel is off |
 | [`52-listing-create-after-receive/`](52-listing-create-after-receive/) | Done (2026-12-13) | After receive, create a listing only when that channel has none, publish a complete draft, and leave an already listed SKU on quantity sync |
 | [`53-bundle-listing-create/`](53-bundle-listing-create/) | Done (2026-12-14) | Create a pack listing when the team marks it or the profit check says it is worth selling, and leave a weak pack for revive |
 | [`54-price-ads-offer-optimizer/`](54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
+| [`55-walmart-pod/`](55-walmart-pod/) | Backlog (Parked 2026-12-14) | Small Walmart Marketplace pod after Amazon: GS1/~$1k capital gate, seller API, lower-only qty (≤10 SKU smoke) |
 | [`56-brain-activity-log/`](56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; expand/SKU links; inline Approve/Deny; hold clarity; photo thumbs; soft-refresh 30s |
+| [`57-scores-tab-upgrade/`](57-scores-tab-upgrade/) | Backlog (Not started) | Performance tab: dense rows, proposals+Approve, multi-metric chart, experiment-end rescore |
 | [`58-autonomous-revive-qty-promos/`](58-autonomous-revive-qty-promos/) | Done | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
 | [`59-site-marketing-campaigns/`](59-site-marketing-campaigns/) | Backlog (Not started) | KK site marketing campaigns: goal + window + tactics (fire sale, consented SMS, banner, coupon), lift vs baseline, consent gaps, owner go per send |
 

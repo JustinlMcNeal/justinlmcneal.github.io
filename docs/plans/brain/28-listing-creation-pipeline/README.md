@@ -4,9 +4,9 @@
 
 **Done when:** A coverage view answers "listed everywhere?" per SKU; a draft refuses when landed cost is missing, when `evaluatePriceFloor` refuses, or when do-not-list or `site_only_backorder` blocks eBay; theme `listing_create` is on `PulseItem` and `THEME_LEVERS`; one gated smoke creates an eBay draft via `create_item` and `create_offer` and then removes it with `discard_draft`; a second gated smoke publishes one owner-picked SKU and then sets the act flag false; the decision log has both acts; no new edge function was added.
 
-**Status:** Active
+**Status:** Done (2026-12-13)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 12, 13, 14
 
@@ -14,7 +14,7 @@
 
 Phase 12 applies SQL and deploys `brain-safe-act`. Phases 13 and 14 create and publish a live eBay listing. Standing go does not cover those marketplace writes. Smojo stops at 12, 13, and 14 for owner go in that chat. This plan does not push to main.
 
-**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · channels [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · do-not-list [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md) · create path [`../../../supabase/functions/ebay-manage-listing/index.ts`](../../../supabase/functions/ebay-manage-listing/index.ts) · relist [`../../../supabase/functions/_shared/ebayRelistFromProduct.ts`](../../../supabase/functions/_shared/ebayRelistFromProduct.ts) · publish helper [`../../../supabase/functions/_shared/ebayListingPublishUtils.ts`](../../../supabase/functions/_shared/ebayListingPublishUtils.ts) · floors [`../16-pricing-ads-acts/`](../16-pricing-ads-acts/) · guard [`../27-policy-guard/`](../27-policy-guard/) · backorder [`../17-site-pod/`](../17-site-pod/)
+**Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · runbook [`RUNBOOK.md`](RUNBOOK.md) · evidence [`EVIDENCE.md`](EVIDENCE.md) · packs [`PACKS.md`](PACKS.md) · contract [`../ENDGAME.md`](../ENDGAME.md) · channels [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · do-not-list [`../01-foundation/DO-NOT-LIST.md`](../01-foundation/DO-NOT-LIST.md) · create path [`../../../supabase/functions/ebay-manage-listing/index.ts`](../../../supabase/functions/ebay-manage-listing/index.ts) · relist [`../../../supabase/functions/_shared/ebayRelistFromProduct.ts`](../../../supabase/functions/_shared/ebayRelistFromProduct.ts) · publish helper [`../../../supabase/functions/_shared/ebayListingPublishUtils.ts`](../../../supabase/functions/_shared/ebayListingPublishUtils.ts) · floors [`../16-pricing-ads-acts/`](../16-pricing-ads-acts/) · guard [`../27-policy-guard/`](../27-policy-guard/) · backorder [`../17-site-pod/`](../17-site-pod/)
 
 ## Why
 

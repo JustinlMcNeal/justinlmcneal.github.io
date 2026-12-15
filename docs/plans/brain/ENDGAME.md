@@ -64,7 +64,7 @@ Never auto, at any level: end listings, supplier switches, spend, gate raises, a
 | 27 | [`policy-guard`](27-policy-guard/) | Govern | 05, 09 | apply + deploy | policy packs as data, policy_warning, runs before every write |
 | 28 | [`listing-creation-pipeline`](28-listing-creation-pipeline/) | Operate | 14, 15, 27 | marketplace writes | list-everywhere drafts from an admin product |
 | 29 | [`image-pipeline`](29-image-pipeline/) | Act | 14, 07 | spend + marketplace writes | improved photos with before/after approval and undo |
-| 30 | [`restock-raise-acts`](30-restock-raise-acts/) | Act | 04, 09, 13 | marketplace writes | confirmed raise of eBay qty after parcels arrive |
+| 30 | [`restock-raise-acts`](30-restock-raise-acts/) | Act | 04, 09, 13, 17, 27 | marketplace writes | confirmed raise of eBay qty after parcels arrive |
 | 31 | [`parcel-automation`](31-parcel-automation/) | Operate | 13 | owner go | inbound tracking, door-time estimates, receiving, Baestao decision |
 | 32 | [`seasonal-engine`](32-seasonal-engine/) | Operate | 13, 14, 15 | none or deploy | season calendar, themed parcels, seasonal tilt |
 | 33 | [`market-intel`](33-market-intel/) | Sense | 07 | risk accept | approved-source comps and demand signals |
@@ -75,6 +75,8 @@ Never auto, at any level: end listings, supplier switches, spend, gate raises, a
 | 38 | [`crew-bots-and-mobile`](38-crew-bots-and-mobile/) | Operator | 10, 11, 18 | deploy | real KK Crew departments, phone-first approvals, away mode |
 | 39 | [`brain-evals`](39-brain-evals/) | Govern | 05, 07, 09 | apply | golden cases, decision-quality score, pre-flight for new acts |
 | 40 | [`brain-end-game`](40-brain-end-game/) | Close | 20, 24, 25-39 | owner sign-off | **Brain complete**: the whole end game accepted |
+| 41 | [`crew-specialist-bots`](41-crew-specialist-bots/) | Operator | 38, 12, 20 + promote | parked | KK Support + KK Listings/Merch under Smojo; Marketing deferred |
+| 42 | [`seller-initiated-offers`](42-seller-initiated-offers/) | Act | 07, 09, 16 | marketplace writes + cron | Negotiation API: offers to interested buyers (confirm + auto) |
 
 Existing: 01 foundation (Done), 01b dispatch bridge (Done), 02 ebay-pulse (Parked: email), 03 notifications (Active: first 7 AM run + bell check), 04 safe-acts (Active: phase 7 live smoke).
 
@@ -143,7 +145,11 @@ Safe to run side by side (different files, different tables): 08 with 09; 13 wit
 
 **23 tiktok-shop** (after Amazon is stable, owner go). Policy pack, listing sync, list-everywhere defaults.
 
-**24 brain-complete (Brain 2.0).** Audit across all pods (Amazon, social, TikTok), handoff, retire parked items, owner sign-off that all channels are accepted. Not the final close: plan 40 is.
+**55 walmart-pod** (after Amazon; Backlog). Small channel: no Walmart monthly fee, but ~$1k GS1/capital gate, seller approval, official Marketplace API, ≤10 SKU lower-only qty smoke. TikTok is not a hard depend — pick TikTok and/or Walmart after 21 based on cash and attention.
+
+**56 brain-activity-log** (Backlog). One Activity tab on the Brain page: proposals, Justin approvals, writes, offers, noise — filters + department; retires Today/Decisions/Experiments/Revive/Acts as separate tabs.
+
+**24 brain-complete (Brain 2.0).** Audit across all pods (Amazon, social, TikTok, and later Walmart if promoted), handoff, retire parked items, owner sign-off that all channels are accepted. Not the final close: plan 40 is.
 
 ## Owner decisions still open (each plan asks at its start, with a default)
 

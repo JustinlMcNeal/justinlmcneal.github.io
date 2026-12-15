@@ -16,12 +16,25 @@ Phase 10 pushes this plan's files to main. Preview must not print a label or ins
 
 ## Why
 
-MARKETING-CONTEXT already prints a thank-you insert plus a tracked QR. Marketplace labels are `channel_cta` and open `coupon.html?promo=direct15` (`js/admin/lineItemsOrders/labelPrint.js`). KK-site labels are `review_cta` and open the review page. Prints, links, and scans are `cta_label_prints`, `cta_label_links`, and `cta_label_scans` (migrations `20260517_cta_label_prints.sql` and `20260517_b_cta_label_links_scans.sql`). The check constraint allows only `review_cta` and `channel_cta`. Site orders store `orders` `coupon_code_used` (`stripe-webhook`). `promotions.usage_count` is an aggregate (`20251221_create_promotions.sql`), and `type` may be `free-shipping`. There is no scan-to-order foreign key.
+MARKETING-CONTEXT already prints a thank-you insert plus a tracked QR. Marketplace labels are `channel_cta` and open `coupon.html?promo=direct15` (`js/admin/lineItemsOrders/labelPrint.js`). KK-site labels are `review_cta` and open the review page. Prints, links, and scans are `cta_label_prints`, `cta_label_links`, and `cta_label_scans` (migrations `20260517_cta_label_prints.sql` and `20260517_b_cta_label_links_scans.sql`). The check constraint allows only `review_cta` and `channel_cta`. Site orders store `orders` `coupon_code_used` (`stripe-webhook`). `promotions.usage_count` is an aggregate (`20251221_create_promotions.sql`), and `type` may be `free-shipping`. The discount column is `promotions.value`. There is no scan-to-order foreign key.
+
+## What the 2026-12-09 audit fixed
+
+| Gap | Fix |
+|---|---|
+| Depends said "plans 17 and 07 Done" without requiring the log file at promote. | Hard-stop unless plans **17** and **07** Status start with `Done` and `_shared/brainLog.ts` exists. Do not recreate the log. |
+| Locks told workers to add themes on `PulseItem` / `THEME_LEVERS` in `brainPulseUtils.ts`, and solo-locked files this plan does not edit. | No new theme. Do not edit `brainPulseUtils.ts`, `brainLogCore.ts`, `adminNav.js`, `brainPulseSensors.ts`, `brainSiteSensors.ts`, `brain-safe-act`, or `labelPrint.js`. Solo locks: `brain-ebay-pulse` and `pages/admin/brain.html`. |
+| `cta_propose` could be read as a live offer change, including the 15% on `direct15`. | Propose-only. The only live propose is gated phase 12. It inserts one `proposed` test and one decision. It does not UPDATE `promotions` (`code`, `type`, or `value`) and does not edit print files. |
+| CTA levers were "not windowFor tokens" without naming the null result. | `canonicalLever` of `offer`, `insert_copy`, `qr_placement`, and `cta_offer` is null, so `windowFor` is null. The 28 days live only on `brain_cta_tests.window_days`. Do not copy plan 07's price window. Do not insert `brain_experiments`. |
+| Gated prompts said "Auto runs…" and named no CLI. Close used `-Chain`. | Phase 10 applies the three `20270221` files, deploys pulse, runs `--unauth-check`, then pushes only the named paths. Phase 11 is read-only. Phase 12 calls `cta_propose` once and re-reads `direct15`. Close marks Done without `-Chain`. |
+| Smojo slug was `complete plan brain/cta-ab-rotation`. | `"complete plan 34-cta-ab-rotation"`. |
+| Prefix `20270221` was only a reservation. | Free on 2026-12-09: no `supabase/migrations/20270221*` file. Neighbors: plan 33 `20270220`, plan 35 `20270222`. |
+| Gated work includes a push to main. | **Auto-run-gated** stays off. Standing go does not cover that push. |
 
 ## Not this plan
 
 - Editing `labelPrint.js`, `packingLabelPrint.js`, or `imgs/packing-label.png`.
-- Creating or editing a `promotions` row, including a free-shipping code.
+- Creating or editing a `promotions` row, including a free-shipping code or the `value` on `direct15` (the live 15% offer).
 - Adding a third `label_type`. Offer identity stays in the experiment row, not in a new check value.
 - SMS, email, or a push send. The phone path is the admin bell and the Brain tab.
 - Per-SKU experiments inside `brain_experiments`. Plan 07's unique open row is per SKU. A shop-wide insert test does not use a fake SKU.
@@ -31,14 +44,14 @@ MARKETING-CONTEXT already prints a thank-you insert plus a tracked QR. Marketpla
 
 | Topic | Decision |
 |---|---|
-| Depends | Plans 17 and 07 Done before promote. |
-| Who prints | Justin. The Brain proposes the week, the lever, and the words. It measures after he says he switched. |
+| Depends | Plans **17** and **07** Status start with `Done`, and `_shared/brainLog.ts` exists. Phase 1 stops and leaves Not started otherwise. Do not recreate the log. |
+| Who prints | Justin. The Brain proposes the week, the lever, and the words. It measures after he says he switched. Ungated phases do not call `cta_propose`. |
 | One lever | `offer`, `insert_copy`, or `qr_placement`. One open row in `brain_cta_tests`. A second open row is refused. |
-| Offers named | Control is today's `direct15` (15% off). Challengers he may print later: free-shipping, or the review-unlock path the KK label already uses. The Brain does not create those codes. |
-| Window | Default 28 days in one CTA constant because volume is low. These levers are not plan 07 `windowFor` tokens. Clock starts when he marks the test `active`, not when it is proposed. |
+| Offers named | Control stays today's `direct15` (15% off, `promotions.value`). Challengers he may print later: free-shipping, or the review-unlock path the KK label already uses. Those names are text on the test row. `cta_propose` does not INSERT or UPDATE `promotions`. |
+| Window | `canonicalLever` of these levers and of `cta_offer` is null, so `windowFor` is null. Default 28 days is only `brain_cta_tests.window_days`, because volume is low. Do not copy plan 07's price window. Clock starts when he marks the test `active`, not when it is proposed. |
 | Attribution | Cohort, written in `ATTRIBUTION.md`. Scans by `label_type` and week are a leading count. Purchases are `coupon_code_used` in the same window. A scan token is not joined to a later checkout. `channel_cta` means `direct15` until he records a different code on the test row. |
 | Outcome | `keep`, `revert`, or `inconclusive`, copied from plan 07's words. Revert means "go back to direct15 on the next print", which he does by hand. No auto-revert and no act-log undo, because nothing was written to a marketplace. |
-| Host | `mode:"cta_propose"` and `mode:"cta_close"` on `brain-ebay-pulse`. Admin JWT. No HTTP. Light (counts and rules). |
+| Host | `mode:"cta_propose"` and `mode:"cta_close"` on `brain-ebay-pulse`, both before `runAllSensors`. Admin JWT. No HTTP. Light (counts and rules). Propose-only until gated phase 12. |
 | Decision log | Lever `cta_offer`. `usage_class` light. Sku text `shop`. Platform `site`. |
 | Phone | The proposal and the counts use large targets on `js/admin/brain/cta.js`. |
 | Plan 17 | Its site CTA sensor may already propose a rotation. This plan does not edit `brainSiteSensors.ts`. |
@@ -50,7 +63,7 @@ MARKETING-CONTEXT already prints a thank-you insert plus a tracked QR. Marketpla
 - Workers never call `create-cta-label-link`, `cta-label-redirect`, `track-cta-label-print`, or `send-review-request`.
 - No new edge function.
 - Mounting the tab edits `pages/admin/brain.html` (plan 10). That phase is solo. The push is phase 10.
-- Kill switch: a proposal is not a marketplace write. Still log it. Do not block the proposal when `acts_enabled` is false. Do block nothing else.
+- Kill switch: a proposal is not a marketplace write and does not write `acts_enabled`. Still log it. Do not block the proposal when `acts_enabled` is false. Do not update `promotions.value`.
 
 ## Open owner questions
 
@@ -63,7 +76,7 @@ MARKETING-CONTEXT already prints a thank-you insert plus a tracked QR. Marketpla
 
 ## Shared files
 
-Touches `supabase/functions/brain-ebay-pulse/index.ts` and `pages/admin/brain.html`. Adds `supabase/functions/_shared/brainCtaProposal.ts` and `js/admin/brain/cta.js`. Does not touch `js/shared/adminNav.js`, `brainPulseSensors.ts`, `brainSiteSensors.ts`, `labelPrint.js`, `brain-safe-act`, `ebay-manage-listing`, or `ebay-manage-ads`.
+Touches `supabase/functions/brain-ebay-pulse/index.ts` and `pages/admin/brain.html`. Adds `supabase/functions/_shared/brainCtaProposal.ts` and `js/admin/brain/cta.js`. Does not touch `brainPulseUtils.ts`, `brainLogCore.ts`, `js/shared/adminNav.js`, `brainPulseSensors.ts`, `brainSiteSensors.ts`, `labelPrint.js`, `imgs/packing-label.png`, `brain-safe-act`, `amazonAuthUtils.ts`, `ebay-manage-listing`, or `ebay-manage-ads`.
 
 ## Parallel chats
 
@@ -80,23 +93,27 @@ Up to 3 chats.
 - Proof is Node 24: `node scripts/brain/34-cta-ab-rotation-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
 - SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
 - Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
-- `insertDecision` only with status `proposed` or `approved`. Later statuses use the plan 05 transition helper: `approved` to `acted`, `approved` to `inconclusive`, `acted` to `reverted`. No self-transition. Experiment outcome `keep` leaves an acted decision acted. `revert` transitions only when undo runs. `inconclusive` transitions a decision only from `approved` when the act never applied. Do not DELETE `brain_decisions`.
-- Every new `brain_notifications` row stamps `decision_id` and an idempotent `dedupe_key`. No bell with a null `decision_id`. New themes are added to `PulseItem["theme"]` and `THEME_LEVERS` in `brainPulseUtils.ts`. If this plan does not edit `js/shared/adminNav.js`, do not edit `BELL_THEME_PAGES` (plan 10 owns it).
-- Smoke rows set `payload.is_test` true. Score, profit, and cover queries skip them.
-- Fail closed unless `ebay_do_not_list === false`. Never auto-end a listing.
-- Solo locks: `brain-ebay-pulse`, `brain-safe-act`, `brainPulseSensors.ts`, `amazonAuthUtils.ts`, and `js/shared/adminNav.js`. Do not edit one of those beside another plan that touches it. Serialize pulse edits and pulse deploys with any neighbor that touches pulse. Keep modes `preview`, `send`, and `store`. Branch a special mode before `runAllSensors` when that mode must not scan.
-- A scan, dry run, or preview that finds nothing writes zero rows.
-- Reserved migration prefix `20270221`. Phase 1 confirms no file already uses it. A second file in this plan uses a letter suffix. Do not take another plan's prefix.
-- CTA levers (`offer`, `insert_copy`, `qr_placement`) are not `windowFor` tokens. One constant `WINDOW_DAYS = 28` lives in the CTA module and the column default. Do not also write plan 07's price window.
-- `cta_propose` inserts one `brain_cta_tests` row and one decision, and zero `promotions` rows. It does not change `labelPrint.js` or `imgs/packing-label.png`.
+- `insertDecision` only with status `proposed` or `approved`, lever `cta_offer`. Do not transition it in the propose path. Do not DELETE `brain_decisions`. Do not insert `brain_experiments`.
+- This plan adds no notification theme. Do not edit `PulseItem`, `THEME_LEVERS`, or `BELL_THEME_PAGES`.
+- The phase 12 row sets `is_test` true and status `proposed`. It is not marked `active`. Score and profit queries skip test rows.
+- Fail closed unless `ebay_do_not_list === false` stays the act plans' rule. This plan never auto-ends a listing and never calls a marketplace.
+- Solo locks for this plan: `brain-ebay-pulse/index.ts` and `pages/admin/brain.html`. Do not edit `brain-safe-act`, `brainPulseSensors.ts`, `brainPulseUtils.ts`, `brainLogCore.ts`, `brainSiteSensors.ts`, `amazonAuthUtils.ts`, `js/shared/adminNav.js`, `labelPrint.js`, or `imgs/packing-label.png`. Keep modes `preview`, `send`, and `store`. Branch `cta_propose` and `cta_close` before `runAllSensors`.
+- A propose that fails validation writes zero rows.
+- Reserved migration prefix `20270221`. Files: `20270221_v_brain_cta_weekly.sql`, `20270221b_v_brain_cta_purchases.sql`, `20270221c_brain_cta_tests.sql`. Phase 1 confirms no file and no other plan already uses `20270221`. Do not take plan 33's `20270220` or plan 35's `20270222`. Views set `security_invoker = true`, revoke anon and public, and grant authenticated SELECT.
+- `canonicalLever("offer")`, `canonicalLever("insert_copy")`, `canonicalLever("qr_placement")`, and `canonicalLever("cta_offer")` are null, so `windowFor` is null. `WINDOW_DAYS = 28` is only the `brain_cta_tests.window_days` default. Do not copy plan 07's price window.
+- `cta_propose` inserts one `brain_cta_tests` row and one decision, and zero `promotions` rows. It does not change `promotions.value` on `direct15` (the 15% offer). It does not change `labelPrint.js` or `imgs/packing-label.png`. Ungated phases do not invoke it.
 
 ## How to execute
 
-1. Leave **Auto-chain:** off until promote. Promote (phase 1, once Depends are Done) sets Status Active and **Auto-chain:** on, and leaves **Auto-run-gated** as written here.
-2. After promote, one command: tell Smojo `complete plan brain/cta-ab-rotation`. Smojo runs each eligible phase as its own job until the plan is Done or a phase is Blocked.
-3. Every phase marks itself with `scripts/kk-crew-dispatch/mark-phase.ps1` (the Chain line). Do not chain with only `next.ps1 -Send`.
-4. **Auto-run-gated:** off. Smojo stops at each gated phase and waits for owner go in that chat. Standing go does not cover it. After the go, run the local CLI in the PROMPTS block. Do not invent `supabase db push`.
-5. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off on this README, and Status Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated.
+1. Wait until plans **17** and **07** Status start with `Done` and `_shared/brainLog.ts` exists. Leave **Auto-chain:** off until promote.
+2. **One-command start (`Smojo`):** tell Smojo `"complete plan 34-cta-ab-rotation"`. Smojo verifies 17+07 are `Done` and no conflicting `brain-ebay-pulse` or `brain.html` plan is `Active`, sets `**Status:** Active` and `**Auto-chain:** on` (leaves `**Auto-run-gated:** off`), updates indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
+3. Chat slug: `Do KK brain/34-cta-ab-rotation phase N` (one phase per chat).
+4. **Auto-run-gated:** off. Smojo stops at gated phases 10–12 for Justin's go in that chat (standing go does not cover a push to main). After the go, run the local CLI in the PROMPTS block. Never `supabase db push`. Do not change the 15% on `direct15`.
+5. Close sets Status Done (YYYY-MM-DD) and `**Auto-chain:** off` here, plus Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated. The close mark-phase call has no `-Chain`.
+
+## Phase 1 findings
+
+Filled by phase 1. Empty until then.
 
 ## Inspiration
 
