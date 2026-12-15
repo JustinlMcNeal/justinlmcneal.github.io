@@ -134,7 +134,8 @@ export async function handleEbayRelistFromProduct(params: HandleRelistParams): P
   if (!product) {
     return finish(buildResponse({ status: "manual", productId, variantId, quantity: reqQty, message: "Product not found.", errors: ["product_not_found"], syncContext: syncCtx }));
   }
-  if (product.ebay_do_not_list === true) {
+  // Fail closed (2026-12-15, t210u): only exactly false is clear; null refuses too.
+  if (product.ebay_do_not_list !== false) {
     return finish(buildResponse({
       status: "skipped",
       productId,

@@ -741,6 +741,53 @@ async function delay(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Do-not-list guard (2026-12-15, t210u): KK-0005 was published on eBay by the backlog listing sweep
+// through plan 52 listing_create_auto. Any publish through this function now refuses when the SKU
+// resolves to a product whose ebay_do_not_list is not exactly false (true or null), and refuses when
+// the lookup fails. Unknown SKUs (no matching product) are left alone.
+async function doNotListPublishBlock(
+  skus: Array<string | null | undefined>,
+  groupKey?: string | null,
+): Promise<{ blocked: boolean; code: string | null; reason: string | null }> {
+  try {
+    const sb = createServiceClient();
+    const ids = new Set<string>();
+    const clean = [...new Set(skus.map((s) => String(s ?? "").trim()).filter(Boolean))];
+    for (const s of clean) {
+      const byCode = await sb.from("products").select("id").or(`code.eq.${s},ebay_sku.eq.${s}`);
+      if (byCode.error) throw new Error(byCode.error.message);
+      for (const r of (byCode.data ?? []) as Array<{ id: string }>) ids.add(String(r.id));
+      const byVariant = await sb.from("product_variants").select("product_id").eq("sku", s);
+      if (byVariant.error) throw new Error(byVariant.error.message);
+      for (const r of (byVariant.data ?? []) as Array<{ product_id: string | null }>) if (r.product_id) ids.add(String(r.product_id));
+    }
+    const gk = String(groupKey ?? "").trim();
+    if (gk) {
+      const byGroup = await sb.from("products").select("id").eq("ebay_item_group_key", gk);
+      if (byGroup.error) throw new Error(byGroup.error.message);
+      for (const r of (byGroup.data ?? []) as Array<{ id: string }>) ids.add(String(r.id));
+      const base = gk.replace(/-GROUP$/i, "");
+      if (base && base !== gk) {
+        const byBase = await sb.from("products").select("id").eq("code", base);
+        if (byBase.error) throw new Error(byBase.error.message);
+        for (const r of (byBase.data ?? []) as Array<{ id: string }>) ids.add(String(r.id));
+      }
+    }
+    if (!ids.size) return { blocked: false, code: null, reason: null };
+    const rows = await sb.from("products").select("id, code, ebay_do_not_list").in("id", [...ids]);
+    if (rows.error) throw new Error(rows.error.message);
+    for (const r of (rows.data ?? []) as Array<{ code: string | null; ebay_do_not_list: unknown }>) {
+      if (r.ebay_do_not_list !== false) {
+        return { blocked: true, code: r.code ?? null, reason: `${r.code ?? "SKU"} is flagged ebay_do_not_list (or the flag is not readable as false); publish refused.` };
+      }
+    }
+    return { blocked: false, code: null, reason: null };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { blocked: true, code: null, reason: `Could not verify ebay_do_not_list; publish refused. ${msg}` };
+  }
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -1065,6 +1112,18 @@ serve(async (req) => {
       const { offerId, sku, categoryId: pubCategoryId, priceCents: pubPriceCents, quantity: publishQty } = body;
       if (!offerId) throw new Error("offerId is required");
 
+      {
+        const offerForGuard = await ebayFetch(accessToken, "GET", `${INV_API}/offer/${encodeURIComponent(offerId)}`);
+        if (!offerForGuard.ok) {
+          return structuredOfferFailure("PUBLISH_DO_NOT_LIST", "Could not load the offer to verify ebay_do_not_list; publish refused.", { offerId, sku, status: offerForGuard.status ?? null });
+        }
+        const offerSku = offerForGuard.ok && isRecord(offerForGuard.data) && typeof offerForGuard.data.sku === "string" ? offerForGuard.data.sku : null;
+        const dnl = await doNotListPublishBlock([sku, offerSku]);
+        if (dnl.blocked) {
+          return structuredOfferFailure("PUBLISH_DO_NOT_LIST", dnl.reason || "Publish refused: ebay_do_not_list.", { offerId, sku, code: dnl.code });
+        }
+      }
+
       if (pubPriceCents !== undefined && pubPriceCents !== null) {
         if (!Number.isFinite(pubPriceCents) || pubPriceCents <= 0) {
           throw new Error("priceCents must be greater than 0");
@@ -1167,6 +1226,13 @@ serve(async (req) => {
     if (action === "publish_group") {
       const { inventoryItemGroupKey, sku, categoryId: grpCategoryId, priceCents: grpPriceCents, variantQuantities } = body;
       if (!inventoryItemGroupKey) throw new Error("inventoryItemGroupKey is required");
+
+      {
+        const dnl = await doNotListPublishBlock([sku], inventoryItemGroupKey);
+        if (dnl.blocked) {
+          return structuredOfferFailure("PUBLISH_DO_NOT_LIST", dnl.reason || "Publish refused: ebay_do_not_list.", { inventoryItemGroupKey, sku, code: dnl.code });
+        }
+      }
       if (grpPriceCents !== undefined && grpPriceCents !== null && (!Number.isFinite(grpPriceCents) || grpPriceCents <= 0)) {
         throw new Error("priceCents must be greater than 0");
       }

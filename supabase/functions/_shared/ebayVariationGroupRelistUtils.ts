@@ -171,6 +171,21 @@ export async function relistEbayVariationGroup(
     }));
   }
 
+  // Do-not-list guard (2026-12-15, t210u): fail closed; only exactly false is clear. Lookup error refuses.
+  {
+    const dnl = await supabase.from("products").select("code, ebay_do_not_list").eq("id", productId).maybeSingle();
+    if (dnl.error || !dnl.data || dnl.data.ebay_do_not_list !== false) {
+      return finish(buildResult({
+        status: "skipped",
+        productId,
+        groupKey: candidate.ebay_item_group_key ?? undefined,
+        message: "eBay do-not-list - variation group relist blocked for this product.",
+        errors: ["ebay_do_not_list"],
+        syncContext: syncCtx,
+        oldListingId: candidate.old_ebay_listing_id,
+      }));
+    }
+  }
   if (structural.skipped) {
     const status = structural.reason.includes("no_child") ? "skipped" : "skipped";
     return finish(buildResult({
