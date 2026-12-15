@@ -115,3 +115,50 @@ export function multiBuyActRecord(p: MultiBuyPlan) {
   return { act_type: MULTI_BUY_ACT_TYPE, sku: p.sku, lever: MULTI_BUY_EXPERIMENT_LEVER, tiers: volumeTiers(p), experiment: true,
     undo: "update_volume_discount restores previous tiers (or ends the new one)", hypothesis: `Buy ${p.tier} save ${p.pct}% lifts units/order without breaking the plan 54 floor` };
 }
+
+/**
+ * Plan 58 fix (2026-12-14): listings covered by an existing eBay volume or group discount
+ * (ebay_bundle_discount act rows, e.g. the charms "buy 2+" group) count as "already has multi-buy",
+ * even when products.ebay_volume_promo_id is null. Latest applied/undone row per promotion group wins;
+ * an undone row restores the prior promotion, so its members stay covered.
+ */
+export interface BundleDiscountActRow {
+  status?: string | null; undo_of?: string | null; after_text?: string | null; before_text?: string | null; created_at?: string | null;
+}
+export function groupDiscountCoverage(rows: BundleDiscountActRow[] | null | undefined): { productIds: Set<string>; listingIds: Set<string> } {
+  const productIds = new Set<string>();
+  const listingIds = new Set<string>();
+  const parse = (s: unknown): Record<string, unknown> | null => {
+    if (typeof s !== "string" || !s.trim().startsWith("{")) return null;
+    try { const o = JSON.parse(s); return o && typeof o === "object" ? o as Record<string, unknown> : null; } catch { return null; }
+  };
+  const sorted = [...(rows ?? [])].sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")));
+  const latestByGroup = new Map<string, BundleDiscountActRow>();
+  for (const r of sorted) {
+    if (r.status !== "applied" && r.status !== "undone") continue;
+    const side = parse(r.after_text) ?? parse(r.before_text);
+    const key = side && typeof side.group_key === "string" && side.group_key ? "group:" + side.group_key
+      : side && typeof side.promotion_id === "string" && side.promotion_id ? "promo:" + side.promotion_id : null;
+    if (!key) continue;
+    latestByGroup.set(key, r);
+  }
+  for (const r of latestByGroup.values()) {
+    for (const txt of [r.after_text, r.before_text]) {
+      const o = parse(txt);
+      if (!o) continue;
+      if (Array.isArray(o.member_product_ids)) for (const id of o.member_product_ids) if (typeof id === "string" && id) productIds.add(id);
+      const snap = o.snapshot && typeof o.snapshot === "object" ? o.snapshot as Record<string, unknown> : null;
+      const live = o.live && typeof o.live === "object" ? o.live as Record<string, unknown> : null;
+      for (const src of [snap, live, o]) {
+        const crit = src && src.inventoryCriterion && typeof src.inventoryCriterion === "object" ? src.inventoryCriterion as Record<string, unknown> : null;
+        const lids = (crit && Array.isArray(crit.listingIds) ? crit.listingIds : src && Array.isArray(src.listingIds) ? src.listingIds : []) as unknown[];
+        for (const l of lids) if (l !== null && l !== undefined && String(l)) listingIds.add(String(l));
+      }
+    }
+  }
+  return { productIds, listingIds };
+}
+
+export function coveredByGroupDiscount(cov: { productIds: Set<string>; listingIds: Set<string> }, productId: unknown, listingId: unknown): boolean {
+  return (!!productId && cov.productIds.has(String(productId))) || (!!listingId && cov.listingIds.has(String(listingId)));
+}

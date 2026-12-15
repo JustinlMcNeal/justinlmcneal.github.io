@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // KK Brain plan 58 phase 3 -- qty lower + multi-buy self-test (pure; no network/DB/eBay).
 // Run: node scripts/brain/58-autonomous-revive-qty-promos-p3-selftest.mjs
 import { readFileSync } from "node:fs";
@@ -50,6 +50,22 @@ check("do-not-list / unknown skipped", () => M.pickMultiBuy(mb({ ebay_do_not_lis
 check("backorder skipped", () => M.pickMultiBuy(mb({ site_only_backorder: true })).reason === "backorder_site_only");
 check("multi-variation clean skip", () => M.pickMultiBuy(mb({ is_variation: true })).reason === "multi_variation_skip");
 check("one active change: open experiment / revive / price lever / existing promo skip", () => ["open_experiment", "open_revive", "open_price_lever", "has_volume_promo"].every((k) => M.pickMultiBuy(mb({ [k]: true })).status === "skip"));
+// plan 58 fix: existing eBay group discount (charms buy 2+) covers a listing even when ebay_volume_promo_id is null
+check("existing eBay group discount (charms buy 2+, KK-0023) counts as already has multi-buy", () => {
+  const charms = { status: "applied", created_at: "2026-12-09T00:00:00Z",
+    after_text: JSON.stringify({ group_key: "charms", promotion_id: "1116564059707@EBAY_US", member_product_ids: ["p-kk-0023", "p-kk-0059"],
+      snapshot: { inventoryCriterion: { listingIds: ["377590225264", "377300355552"] } } }) };
+  const cov = M.groupDiscountCoverage([charms]);
+  const hit = M.coveredByGroupDiscount(cov, "p-kk-0023", null) && M.coveredByGroupDiscount(cov, "other-id", "377300355552") && !M.coveredByGroupDiscount(cov, "p-other", "111");
+  return hit && M.pickMultiBuy(mb({ sku: "KK-0023", has_volume_promo: M.coveredByGroupDiscount(cov, "p-kk-0023", "377590225264") })).reason === "already_has_multi_buy";
+});
+check("undone group discount still covers its members (prior promotion restored)", () => {
+  const cov = M.groupDiscountCoverage([
+    { status: "applied", created_at: "2026-12-09T00:00:00Z", after_text: JSON.stringify({ group_key: "g2", member_product_ids: ["px"] }) },
+    { status: "undone", undo_of: "x", created_at: "2026-12-10T00:00:00Z", before_text: JSON.stringify({ group_key: "g2", member_product_ids: ["px"] }) }]);
+  return M.coveredByGroupDiscount(cov, "px", null);
+});
+check("dry run reads group discounts for the skip", () => readFileSync(join(ROOT, "scripts/brain/58-qty-multibuy-p3-dry-run.mjs"), "utf8").includes("groupDiscountCoverage(groupActs)"));
 check("cost unknown skipped", () => M.pickMultiBuy(mb({ cpi_usd: null })).reason === "cost_unknown");
 check("volumeTiers shape", () => { const t = M.volumeTiers({ tier: 3, pct: 8 }); return t[0].minQuantity === 3 && t[0].percentOff === 8; });
 check("act record uses plan 15 act + experiment + undo", () => { const r = M.multiBuyActRecord({ sku: "KK-T1", tier: 2, pct: 5 }); return r.act_type === "ebay_bundle_discount" && r.experiment === true && /restores/.test(r.undo); });

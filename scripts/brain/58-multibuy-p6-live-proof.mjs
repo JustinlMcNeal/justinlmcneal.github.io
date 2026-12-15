@@ -42,6 +42,7 @@ const { rows: [p] } = await c.query("SELECT id, code, ebay_listing_id, ebay_stat
 if (!p?.ebay_listing_id || p.ebay_status !== "active") throw new Error("not active on eBay");
 if (p.ebay_do_not_list) throw new Error("do-not-list");
 if (p.ebay_volume_promo_id) throw new Error("already has volume promo " + p.ebay_volume_promo_id);
+{ const { rows: ga } = await c.query("SELECT status,undo_of,after_text,before_text,created_at FROM brain_act_log WHERE act_type='ebay_bundle_discount' AND status IN ('applied','undone')"); const M = await import("../../supabase/functions/_shared/brainQtyMultiBuyCore.ts"); if (M.coveredByGroupDiscount(M.groupDiscountCoverage(ga), p.id, p.ebay_listing_id)) throw new Error(CODE + " already covered by an eBay group/volume discount"); }
 const { rows: openExp } = await c.query("SELECT id FROM brain_experiments WHERE sku=$1 AND status='active'", [CODE]);
 if (openExp.length) throw new Error("open experiment on SKU");
 const { token, adminId } = await adminToken(env, c);

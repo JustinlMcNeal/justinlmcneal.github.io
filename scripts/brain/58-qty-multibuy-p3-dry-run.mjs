@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // KK Brain plan 58 phase 3 -- qty lower + multi-buy DRY RUN against live data (read-only; writes nothing, no eBay calls).
 // Run: node scripts/brain/58-qty-multibuy-p3-dry-run.mjs   Never prints keys.
 import { readFileSync } from "node:fs";
@@ -40,13 +40,15 @@ const openRev = new Set(bells.map((b) => b.sku).filter(Boolean));
 const vars = must(await sb.from("product_variants").select("product_id,unit_cost_override_cents").in("product_id", elig.map((p) => p.id)), "variants");
 const ovr = new Map(); for (const v of vars) { const o = Number(v.unit_cost_override_cents); if (o > 0) ovr.set(v.product_id, Math.max(ovr.get(v.product_id) ?? 0, o)); }
 const byCode = new Map(products.map((p) => [p.code, p]));
+const groupActs = must(await sb.from("brain_act_log").select("status,undo_of,after_text,before_text,created_at").eq("act_type", "ebay_bundle_discount").in("status", ["applied", "undone"]).limit(2000), "bundle discount acts");
+const groupCov = M.groupDiscountCoverage(groupActs);
 const plans = elig.map((p) => {
   const cpi = RC.landedCpi({ unit_cost_usd: p.unit_cost, unit_cost_override_cents: ovr.get(p.id) ?? null, weight_g: p.weight_g });
   const ps = pos.get(p.code), dm = dem.get(p.code);
   return M.pickMultiBuy({ sku: p.code, ebay_do_not_list: p.ebay_do_not_list, site_only_backorder: p.site_only_backorder === true, is_variation: false, /* variation listings (ebay_item_group_key) are tried; API rejection at apply time becomes multi_variation_skip */
     ebay_price_cents: p.ebay_price_cents, cpi_usd: cpi.cost_unknown ? null : cpi.cpi_usd, weight_g: p.weight_g, ad_rate_pct: p.ebay_ad_rate_pct ?? 0,
     sellable: sellable.get(p.id) ?? 0, sold_30d: dm?.ebay_units_30d ?? 0, sold_90d: dm?.ebay_units_90d ?? ps?.own_units_90d ?? null, watchers: null,
-    comp_median_cents: ps?.comp_median_cents ?? null, comp_count: ps?.comp_count ?? 0, has_volume_promo: !!p.ebay_volume_promo_id,
+    comp_median_cents: ps?.comp_median_cents ?? null, comp_count: ps?.comp_count ?? 0, has_volume_promo: !!p.ebay_volume_promo_id || M.coveredByGroupDiscount(groupCov, p.id, p.ebay_listing_id),
     open_experiment: openExp.has(p.code), open_revive: openRev.has(p.code), open_price_lever: false });
 });
 const tally = (st) => plans.filter((x) => x.status === st);
