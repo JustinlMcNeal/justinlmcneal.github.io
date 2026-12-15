@@ -35,6 +35,8 @@
 // runAllSensors and also runs at the end of mode:"store". Compares v_brain_order_profit_parts.profit_cents to
 // v_order_summary_plus.profit_cents (30 days). A break writes one decision + one health bell (dedupe
 // YYYY-MM-DD:profit-drift, ET date). Clean => writes nothing. Counts and cents only; no buyer data.
+// brain/33-market-intel phase 3: modes comps_ingest | comps_void (admin JWT or service key; cron 403). Paste/rows from
+// POLICY.md sources only via _shared/marketIntelCore.ts; no outbound HTTP; propose-only gap decisions per SKU per ET day.
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bearerToken, constantTimeEqual, corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { runAllSensors } from "../_shared/brainPulseSensors.ts";
@@ -115,6 +117,15 @@ import {
   type ScanProductRow,
   type ScanWorkspaceRow,
 } from "../_shared/brainImageGapScan.ts";
+import {
+  buildGapProposals,
+  buildIngestPlan,
+  buildVoidPlan,
+  COMPS_VOID_MODE,
+  MARKET_INTEL_ACTOR,
+  type PricePositionRow,
+  type TitleGapRow,
+} from "../_shared/marketIntelCore.ts";
 import {
   buildParcelGapScanRows,
   buildQtyRaiseScanRows,
@@ -252,7 +263,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
 /** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode | SiteActMode | TrialMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void"  | SiteActMode | TrialMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -882,6 +893,114 @@ async function countWouldLog(
 // failure => no bell. Max IMAGE_DRAFT_DAILY_CAP (3) image_draft bells per ET day. Nothing found =>
 // zero rows. Never calls eBay, never sends push, never uploads an image.
 // ---------------------------------------------------------------
+
+// brain/33-market-intel phase 3 — comps_ingest / comps_void (LIGHT). Admin JWT or the exact service key only
+// (cron secret => 403). Dispatch BEFORE runAllSensors. Sources limited to POLICY.md via _shared/marketIntelCore.ts.
+// No outbound HTTP at all (no eBay page fetch, no Apify). Gap outputs are PROPOSED decisions only (one per SKU per
+// ET day, never frozen coins / DO-NOT-LIST / backorder); nothing here changes a price, title or listing.
+async function runCompsMode(
+  service: SupabaseClient,
+  mode: "comps_ingest" | "comps_void",
+  opts: { adminUserId: string | null; body: Record<string, unknown>; dryRun: boolean },
+): Promise<{ http: number; body: Record<string, unknown> }> {
+  const etDate = easternDateKey();
+  const base = { ok: true, mode, dry_run: opts.dryRun, et_date: etDate };
+  const fail = (http: number, error: string, detail?: string) => ({ http, body: { ...base, ok: false, error, detail, written: 0 } });
+
+  if (mode === COMPS_VOID_MODE) {
+    const v = buildVoidPlan({ import_id: opts.body.import_id, reason: opts.body.reason });
+    if (!v.ok) return fail(400, v.error || "bad_request");
+    if (opts.dryRun) return { http: 200, body: { ...base, import_id: v.import_id, would_void: true, written: 0 } };
+    const now = new Date().toISOString();
+    const imp = await service.from("brain_market_imports")
+      .update({ voided_at: now, voided_by: opts.adminUserId, void_reason: v.reason })
+      .eq("id", v.import_id!).is("voided_at", null).select("id");
+    if (imp.error) return fail(500, "void_import_failed", imp.error.message);
+    const comps = await service.from("brain_market_comps").update({ voided_at: now })
+      .eq("import_id", v.import_id!).is("voided_at", null).select("id");
+    if (comps.error) return fail(500, "void_comps_failed", comps.error.message);
+    return { http: 200, body: { ...base, import_id: v.import_id, imports_voided: (imp.data || []).length, comps_voided: (comps.data || []).length, written: (imp.data || []).length } };
+  }
+
+  const plan = buildIngestPlan({
+    source: opts.body.source,
+    label: opts.body.label,
+    is_test: opts.body.is_test,
+    paste: opts.body.paste,
+    rows: opts.body.rows,
+  });
+  if (!plan.ok) return fail(400, plan.error || "bad_request", (plan.parse_errors || []).slice(0, 10).join(","));
+  const preview = (plan.comp_rows || []).slice(0, 20).map((r) => ({ sku: r.sku, title: r.title, price_cents: r.price_cents, sold_qty: r.sold_qty, observed_on: r.observed_on }));
+  if (opts.dryRun) {
+    return { http: 200, body: { ...base, source: plan.source, row_count: plan.import_row!.row_count, preview, parse_errors: plan.parse_errors, written: 0 } };
+  }
+
+  const imp = await service.from("brain_market_imports")
+    .insert({ ...plan.import_row!, imported_by: opts.adminUserId }).select("id").single();
+  if (imp.error || !imp.data) return fail(500, "import_insert_failed", imp.error?.message);
+  const importId = (imp.data as { id: string }).id;
+
+  // Map SKU -> product_id when the SKU matches products.code or ebay_sku (case-insensitive).
+  const skus = [...new Set((plan.comp_rows || []).map((r) => (r.sku || "").toUpperCase()).filter(Boolean))];
+  const prodBySku = new Map<string, string>();
+  if (skus.length) {
+    const pr = await service.from("products").select("id, code, ebay_sku");
+    if (!pr.error) {
+      for (const p of (pr.data || []) as Array<{ id: string; code: string | null; ebay_sku: string | null }>) {
+        if (p.code) prodBySku.set(p.code.toUpperCase(), p.id);
+        if (p.ebay_sku) prodBySku.set(p.ebay_sku.toUpperCase(), p.id);
+      }
+    } else console.warn(LOG_PREFIX, "comps_products_read_failed", pr.error.message);
+  }
+  const compRows = (plan.comp_rows || []).map((r) => {
+    const productId = r.sku ? prodBySku.get(r.sku.toUpperCase()) ?? null : null;
+    const row: Record<string, unknown> = { ...r, import_id: importId, product_id: productId };
+    if (!r.observed_on) delete row.observed_on;
+    return row;
+  });
+  const ins = await service.from("brain_market_comps").insert(compRows).select("id");
+  if (ins.error) {
+    // Roll the batch back by voiding it (never delete); report the failure.
+    await service.from("brain_market_imports").update({ voided_at: new Date().toISOString(), void_reason: "comps_insert_failed" }).eq("id", importId);
+    return fail(500, "comps_insert_failed", ins.error.message);
+  }
+
+  // Propose-only gaps for the products this batch touched (test batches are excluded by the views).
+  const productIds = [...new Set(compRows.map((r) => r.product_id).filter((x): x is string => typeof x === "string"))];
+  let proposed: Array<{ sku: string; decision_id: string | null }> = [];
+  let skipped: Array<{ sku: string; reason: string }> = [];
+  if (productIds.length && !plan.import_row!.is_test) {
+    const [pp, tg, today] = await Promise.all([
+      service.from("v_brain_market_price_position").select("product_id, sku, own_price_cents, comp_median_cents, comp_count, gap_pct, position, ebay_do_not_list, site_only_backorder").in("product_id", productIds),
+      service.from("v_brain_market_title_gaps").select("product_id, sku, keyword, comp_hits, ebay_do_not_list, site_only_backorder").in("product_id", productIds),
+      service.from("brain_decisions").select("dedupe_key").eq("actor", MARKET_INTEL_ACTOR).like("dedupe_key", "%:" + etDate),
+    ]);
+    if (pp.error || tg.error || today.error) {
+      skipped = [{ sku: "*", reason: "gap_read_failed" }];
+    } else {
+      const built = buildGapProposals({
+        prices: (pp.data || []) as PricePositionRow[],
+        gaps: (tg.data || []) as TitleGapRow[],
+        etDate,
+        existingKeys: ((today.data || []) as { dedupe_key: string }[]).map((r) => r.dedupe_key),
+      });
+      skipped = built.skipped;
+      for (const p of built.proposals) {
+        try {
+          const res = await insertDecision(service, p);
+          proposed.push({ sku: p.sku, decision_id: res.id });
+        } catch (e) {
+          skipped.push({ sku: p.sku, reason: "decision_failed" });
+          console.warn(LOG_PREFIX, "market_intel_decision_failed", errMsg(e));
+        }
+      }
+    }
+  }
+  return {
+    http: 200,
+    body: { ...base, import_id: importId, source: plan.source, row_count: compRows.length, matched_products: productIds.length, parse_errors: plan.parse_errors, proposed, skipped, written: compRows.length + 1 },
+  };
+}
 
 type ImageGapScanSkip = { sku: string; reason: string; detail?: string };
 
@@ -2768,6 +2887,10 @@ Deno.serve(async (req) => {
       ? "eval_weekly"
       : body?.mode === "eval_preflight"
       ? "eval_preflight"
+      : body?.mode === "comps_ingest"
+      ? "comps_ingest"
+      : body?.mode === "comps_void"
+      ? "comps_void"
       : isParcelMode(body?.mode)
       ? body.mode
       : isTrialMode(body?.mode)
@@ -3100,6 +3223,14 @@ Deno.serve(async (req) => {
     return json({ ok: true, mode: "heartbeat", dry_run: false, health, decision_id: decisionId, decision_created: decisionCreated, dedupe_key: dedupeKey, written: 1 }, 200);
   }
 
+
+  // brain/33-market-intel phase 3 — comps_ingest / comps_void (LIGHT). Admin JWT or service key only; cron => 403.
+  // Dispatches BEFORE runAllSensors. No outbound HTTP; propose-only gap decisions; dry_run => zero writes.
+  if (mode === "comps_ingest" || mode === "comps_void") {
+    if (isCron) return json({ ok: false, mode, error: "admin_or_service_only", written: 0 }, 403);
+    const res = await runCompsMode(service, mode, { adminUserId, body: reqBody, dryRun });
+    return json(res.body, res.http);
+  }
 
   // brain/25-profit-sot-audit phase 8 — profit_drift (light). Same auth as store (cron secret or admin).
   // Dispatches BEFORE runAllSensors. Clean => zero writes; dry_run => zero writes.

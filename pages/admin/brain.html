@@ -64,6 +64,7 @@
         <button type="button" role="tab" id="tab-chat" data-tab="chat" aria-controls="chat" aria-selected="false" class="brain-tab">Chat</button>
         <button type="button" role="tab" id="tab-support" data-tab="support" aria-controls="support" aria-selected="false" class="brain-tab">Support</button>
         <button type="button" role="tab" id="tab-site" data-tab="site" aria-controls="site" aria-selected="false" class="brain-tab">Site</button>
+        <button type="button" role="tab" id="tab-market" data-tab="market" aria-controls="market" aria-selected="false" class="brain-tab">Market</button>
       </nav>
 
       <section id="today" role="tabpanel" aria-labelledby="tab-today" data-panel="today" class="brain-panel"></section>
@@ -80,6 +81,8 @@
       <section id="support" role="tabpanel" aria-labelledby="tab-support" data-panel="support" class="brain-panel hidden"></section>
       <!-- Site mount (brain/17-site-pod phase 8): js/admin/brainSite.js -->
       <section id="site" role="tabpanel" aria-labelledby="tab-site" data-panel="site" class="brain-panel hidden"></section>
+      <!-- Market intel (brain/33-market-intel phase 4): js/admin/brain/marketIntel.js owns this tab. Paste preview then comps_ingest on brain-ebay-pulse. Proposals only; no eBay fetch. -->
+      <section id="market" role="tabpanel" aria-labelledby="tab-market" data-panel="market" class="brain-panel hidden"></section>
     </section>
     <!-- Sourcing (brain/19-new-item-sourcing phase 7): js/admin/brainSourcing.js. Trial modes on brain-ebay-pulse only. -->
     <section id="sourcing" aria-labelledby="sourcingTitle" class="mt-4 bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6">
@@ -98,6 +101,7 @@
   <script type="module" src="/js/admin/brain/index.js"></script>
   <script type="module" src="/js/admin/brainSourcing.js"></script>
   <script type="module" src="/js/admin/brain/policyPaste.js"></script>
+  <script type="module" src="/js/admin/brain/marketIntel.js"></script>
 <script type="module" src="/js/shared/pwa.js"></script>
 <!-- Crew tab wiring (brain/38-crew-bots-and-mobile phase 9). index.js TAB_IDS does not list crew, so this script owns its show/hide. Read-only: never calls brain-safe-act. -->
 <script type="module">
