@@ -34,6 +34,7 @@ import {
   isSettledFinanceStatus,
   type Judgment,
   judgeExperiment,
+  matchOpenExperiments,
   nextPolicyFlags,
   normalizeChangeFingerprint,
   stockoutSeen,
@@ -1376,6 +1377,23 @@ export async function writeExperimentEvalHealth(
  * changed since the check (no longer proposed, other SKU or lever) refuses as
  * open_experiment. With no match this is proposeExperiment.
  */
+/**
+ * Optimizer write gate (per SKU): an active row or a different-lever / multi open refuses;
+ * a single proposed row with the same canonical lever is a match to activate after write;
+ * no open row is fine (caller proposes fresh). Pass only this SKU's open rows.
+ */
+export function gateOpenExperimentForWrite(
+  rows: readonly { id?: string | null; sku?: string | null; lever?: string | null; status?: string | null }[] | null | undefined,
+  lever: unknown,
+  sku: string,
+): { ok: true; matchedId: string | null } | { ok: false; code: string; experiment_id: string | null } {
+  const wantSku = String(sku ?? '').trim();
+  const filtered = (rows ?? []).filter((r) => String(r?.sku ?? '').trim() === wantSku);
+  const m = matchOpenExperiments(filtered, lever);
+  if (!m.ok) return { ok: false, code: m.code, experiment_id: m.experiment_id };
+  return { ok: true, matchedId: m.matches[wantSku] ?? null };
+}
+
 export async function proposeOrMatchExperiment(
   sb: SupabaseClient,
   matchedId: string | null | undefined,

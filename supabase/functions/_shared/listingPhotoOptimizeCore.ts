@@ -7,6 +7,11 @@
  * exclusion, site-only and Amazon skip, one change per run, allowed edits only,
  * provenance check, candidate reject rules, fingerprints, champion and lost rules,
  * restore guard, nightly cap and ranking, health key.
+ *
+ * Plan 62 (brain/62-photo-impact-hero-first phase 2): pick rank by low CTR (impression
+ * floor), thin gallery, plan 61 photo cause, then score; edit order reorder -> crop ->
+ * brighten -> one append of an unused real photo when thin; brighten-only keep or
+ * inconclusive does not start the 14-day champion rest.
  */
 
 // ---------------------------------------------------------------------------
@@ -34,9 +39,9 @@ export const FLAG_KEYS = {
 export const FROZEN_COIN_SKUS: readonly string[] = ["KK-0067", "KK-0069", "KK-0067-0069B"];
 const FROZEN_COIN_PREFIXES: readonly string[] = ["KK-0067", "KK-0069"];
 
-export const PRIMARY_EDITS = ["reorder", "crop", "brighten"] as const;
+export const PRIMARY_EDITS = ["reorder", "crop", "brighten", "append"] as const;
 export type PrimaryEdit = (typeof PRIMARY_EDITS)[number];
-export const ALLOWED_OPS: readonly string[] = ["reorder", "crop", "brighten", "resize", "jpeg_encode"];
+export const ALLOWED_OPS: readonly string[] = ["reorder", "crop", "brighten", "append", "resize", "jpeg_encode"];
 export const FORBIDDEN_OPS: readonly string[] = [
   "generate", "generation", "inpaint", "outpaint", "background_replace", "background_remove",
   "recolor", "add_object", "remove_object", "text", "logo", "watermark", "upscale_ai", "redraw", "edit_content",
@@ -46,6 +51,11 @@ export const CROP_MIN_KEEP = 0.6;   // crop keeps at least 60% of width and heig
 export const BRIGHTEN_MIN = 0.85;   // exposure factor bounds
 export const BRIGHTEN_MAX = 1.35;
 export const RESIZE_MAX_PX = 2400;
+
+/** Plan 62: live photo count below this is a thin gallery (append one unused real). */
+export const THIN_BAR = 4;
+/** Plan 62: CTR counts only with at least this many impressions in the 30d traffic window. */
+export const IMPRESSION_FLOOR = 100;
 
 const GENERATOR_HINTS = /dall-?e|oaidalle|openai|midjourney|stability|replicate\.|leonardo\.ai|ideogram|firefly|\/generated\/|\/ai-gen|grok-image|imagine/i;
 
@@ -198,6 +208,9 @@ function validReorder(p: Record<string, unknown>, count: number): boolean {
   for (const v of o) { if (v === null || !Number.isInteger(v) || v < 0 || v >= count || seen.has(v)) return false; seen.add(v); }
   return o.some((v, i) => v !== i);
 }
+function validAppend(p: Record<string, unknown>): boolean {
+  return normUrl(p.url) !== "";
+}
 function validResize(p: Record<string, unknown>): boolean {
   const w = num(p.max_px ?? p.width);
   return w !== null && w > 0 && w <= RESIZE_MAX_PX;
@@ -220,6 +233,7 @@ export function validateEditList(editList: unknown, photoCount: number): Result<
     if (op === "crop" && !validCrop(p)) return { ok: false, reason: "crop_out_of_bounds" };
     if (op === "brighten" && !validBrighten(p)) return { ok: false, reason: "brighten_out_of_bounds" };
     if (op === "reorder" && !validReorder(p, photoCount)) return { ok: false, reason: "reorder_invalid" };
+    if (op === "append" && !validAppend(p)) return { ok: false, reason: "append_invalid" };
     if (op === "resize" && !validResize(p)) return { ok: false, reason: "resize_invalid" };
   }
   if (!primary) return { ok: false, reason: "no_primary_edit" };
@@ -255,6 +269,13 @@ export function checkCandidate(c: Candidate, live: LiveSet): Result<{ primary: P
   if (!pool.has(src)) return { ok: false, reason: "source_not_item_photo" };
   const v = validateEditList(c.edit_list, liveUrls.length);
   if (!v.ok) return v;
+  if (v.primary === "append") {
+    // Plan 62: the appended photo must come from the real pool and not already be live.
+    if (liveUrls.map(normUrl).includes(src)) return { ok: false, reason: "append_already_live" };
+    if (!urlList(live.real_photo_pool).map(normUrl).includes(src)) return { ok: false, reason: "append_not_in_pool" };
+    const ap = (c.edit_list as EditOp[]).find((e) => e && str(e.op).toLowerCase() === "append");
+    if (normUrl(ap?.params?.url) !== src) return { ok: false, reason: "append_source_mismatch" };
+  }
   const t = c.truth;
   if (!t || typeof t !== "object") return { ok: false, reason: "truth_check_missing" };
   if (t.color_changed !== false) return { ok: false, reason: "color_changed" };
@@ -262,7 +283,7 @@ export function checkCandidate(c: Candidate, live: LiveSet): Result<{ primary: P
   if (t.size_changed !== false) return { ok: false, reason: "size_changed" };
   if (t.appearance_changed !== false) return { ok: false, reason: "appearance_changed" };
   if (t.logo_detected === true || t.watermark_detected === true || t.text_added === true) return { ok: false, reason: "logo_or_watermark" };
-  if (v.primary !== "reorder") {
+  if (v.primary !== "reorder" && v.primary !== "append") {
     if (str(c.output_format).toLowerCase() !== OUTPUT_FORMAT) return { ok: false, reason: "not_jpeg" };
     const out = normUrl(c.output_url);
     if (!out || !/\.jpe?g$/.test(out)) return { ok: false, reason: "not_jpeg" };
@@ -285,22 +306,33 @@ export function applyReorder(urls: unknown, order: number[]): string[] {
   return order.map((i) => u[i]);
 }
 
+export type ChooseEditOpts = { unusedReals?: unknown; triedFingerprints?: readonly string[]; thinBar?: number };
+
 /**
- * Plan the single change for this run. Deterministic order: brighten main, crop main,
- * then promote photo 2 to main. Skips any edit whose fingerprint was lost.
+ * Plan the single change for this run (plan 62 order): (1) promote photo 2 to main when
+ * there are 2+ live photos, (2) safe border crop of main, (3) brighten main, (4) when the
+ * live set is thin (below thinBar) append one unused real photo from the product pool.
+ * Skips any edit whose fingerprint was lost or already tried. Append is its own change.
  */
-export function chooseEdit(urls: unknown, lostFingerprints: readonly string[] = []): { edit: EditOp; source_url: string; fingerprint: string } | null {
+export function chooseEdit(urls: unknown, lostFingerprints: readonly string[] = [], opts: ChooseEditOpts = {}): { edit: EditOp; source_url: string; fingerprint: string } | null {
   const u = urlList(urls);
   if (!u.length) return null;
-  const lost = new Set(lostFingerprints);
-  const options: { edit: EditOp; source_url: string }[] = [
-    { edit: { op: "brighten", params: { factor: 1.12 } }, source_url: u[0] },
-    { edit: { op: "crop", params: { x: 0.05, y: 0.05, w: 0.9, h: 0.9 } }, source_url: u[0] },
-  ];
+  const lost = new Set([...lostFingerprints, ...(opts.triedFingerprints ?? [])]);
+  const options: { edit: EditOp; source_url: string }[] = [];
   if (u.length >= 2) {
     const order = u.map((_, i) => i);
     order[0] = 1; order[1] = 0;
     options.push({ edit: { op: "reorder", params: { order } }, source_url: u[1] });
+  }
+  options.push({ edit: { op: "crop", params: { x: 0.05, y: 0.05, w: 0.9, h: 0.9 } }, source_url: u[0] });
+  options.push({ edit: { op: "brighten", params: { factor: 1.12 } }, source_url: u[0] });
+  const bar = Math.floor(num(opts.thinBar) ?? THIN_BAR);
+  if (u.length < bar) {
+    const liveSet = new Set(u.map(normUrl));
+    for (const real of urlList(opts.unusedReals)) {
+      if (liveSet.has(normUrl(real)) || GENERATOR_HINTS.test(real)) continue;
+      options.push({ edit: { op: "append", params: { url: real } }, source_url: real });
+    }
   }
   for (const o of options) {
     const fp = editFingerprint(o.edit, o.source_url);
@@ -331,17 +363,27 @@ export type ChampionAction = {
 };
 
 /**
- * After plan 45 judges a trial. keep: crown challenger, rest window + 14 days.
+ * Plan 62: when a kept or inconclusive trial may be challenged again. Brighten-only
+ * trials stay challengable once the window ends; reorder, crop and append rest 14 days.
+ */
+export function restUntil(primary: unknown, windowEndMs: number): number {
+  return str(primary).toLowerCase() === "brighten" ? windowEndMs : windowEndMs + REST_DAYS * DAY_MS;
+}
+
+/**
+ * After plan 45 judges a trial. keep: crown challenger, rest window + 14 days
+ * (plan 62: brighten-only keep or inconclusive leaves it challengable at window end).
  * inconclusive: keep live set, rest. revert/early_harm: restore champion (challenger)
  * or before set (initial) and record a lost fingerprint.
  */
 export function championDecision(input: {
   outcome: JudgeOutcome; role: "initial" | "challenger"; fingerprint: string;
-  beforeUrls: unknown; championUrls?: unknown; windowEndMs: number;
+  beforeUrls: unknown; championUrls?: unknown; windowEndMs: number; primary?: unknown;
 }): ChampionAction {
   const rest = input.windowEndMs + REST_DAYS * DAY_MS;
-  if (input.outcome === "keep") return { action: "crown", restore_urls: null, lost_fingerprint: null, next_challenge_at: rest, champion_outcome: "keep" };
-  if (input.outcome === "inconclusive") return { action: "rest", restore_urls: null, lost_fingerprint: null, next_challenge_at: rest, champion_outcome: "inconclusive" };
+  const keepRest = restUntil(input.primary, input.windowEndMs);
+  if (input.outcome === "keep") return { action: "crown", restore_urls: null, lost_fingerprint: null, next_challenge_at: keepRest, champion_outcome: "keep" };
+  if (input.outcome === "inconclusive") return { action: "rest", restore_urls: null, lost_fingerprint: null, next_challenge_at: keepRest, champion_outcome: "inconclusive" };
   if (input.outcome === "revert" || input.outcome === "early_harm") {
     const champ = urlList(input.championUrls);
     if (input.role === "challenger" && champ.length) {
@@ -378,13 +420,34 @@ export function siteCopyAllowed(flags: ChannelFlags, product: { site_active?: un
 // Cap and ranking
 // ---------------------------------------------------------------------------
 
-export type RankRow = { sku?: unknown; ebay_score?: unknown; trailing_profit_per_unit?: unknown };
+export type RankRow = {
+  sku?: unknown; ebay_score?: unknown; trailing_profit_per_unit?: unknown;
+  impressions?: unknown; views?: unknown; live_photo_count?: unknown; photo_cause?: unknown;
+};
 
-/** Lowest eBay score first, then lowest trailing settled profit per unit, then SKU. Nulls last. */
-export function rankAndCap<T extends RankRow>(rows: T[], cap: number = MAX_WRITES_PER_NIGHT): T[] {
+/** Plan 62: CTR (views / impressions) when impressions reach the floor, else null (unmeasured, not zero). */
+export function ctrOf(row: RankRow, floor: number = IMPRESSION_FLOOR): number | null {
+  const imp = num(row.impressions);
+  if (imp === null || imp < Math.max(1, floor)) return null;
+  const v = Math.max(0, num(row.views) ?? 0);
+  return v / imp;
+}
+
+/**
+ * Plan 62 rank: measured CTR rows first (lowest CTR), unmeasured after; then fewest live
+ * photos; then plan 61 photo cause; then lowest eBay score, lowest trailing settled
+ * profit per unit, SKU. Nulls last. Rows without traffic fields fall back to plan 51 order.
+ */
+export function rankAndCap<T extends RankRow>(rows: T[], cap: number = MAX_WRITES_PER_NIGHT, opts: { impressionFloor?: number } = {}): T[] {
   const n = (v: unknown) => { const x = num(v); return x === null ? Number.POSITIVE_INFINITY : x; };
   const c = Math.max(0, Math.min(MAX_WRITES_PER_NIGHT, Math.floor(num(cap) ?? MAX_WRITES_PER_NIGHT)));
+  const floor = num(opts.impressionFloor) ?? IMPRESSION_FLOOR;
+  const ctr = (r: T) => { const x = ctrOf(r, floor); return x === null ? Number.POSITIVE_INFINITY : x; };
+  const cause = (r: T) => (r.photo_cause === true ? 0 : 1);
   return [...rows].sort((a, b) =>
+    ctr(a) - ctr(b) ||
+    n(a.live_photo_count) - n(b.live_photo_count) ||
+    cause(a) - cause(b) ||
     n(a.ebay_score) - n(b.ebay_score) ||
     n(a.trailing_profit_per_unit) - n(b.trailing_profit_per_unit) ||
     normSku(a.sku).localeCompare(normSku(b.sku))

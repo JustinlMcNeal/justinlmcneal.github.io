@@ -1,8 +1,8 @@
-# Listing photo optimizer (plan 51)
+# Listing photo optimizer (plans 51, 62)
 
 ## Summary
 
-Nightly job that improves eBay listing photos one change at a time using only the listing's own real item photos. Each run makes one reorder, crop or brighten on at most 3 listings, stores new files as JPEG in the public `products` bucket, judges each change on settled profit (plan 45), keeps winners as champions, restores losers and copies the eBay set onto the KK site product. Plan: `docs/plans/brain/51-listing-photo-optimizer/README.md`.
+Nightly job that improves eBay listing photos one change at a time using only the listing's own real item photos. Each run makes one reorder, crop, brighten or thin-gallery append on at most 3 listings (lowest click-through first), stores new files as JPEG in the public `products` bucket, judges each change on settled profit (plan 45), keeps winners as champions, restores losers and copies the eBay set onto the KK site product. Plans: `docs/plans/brain/51-listing-photo-optimizer/README.md`, photo impact / hero-first `docs/plans/brain/62-photo-impact-hero-first/README.md`.
 
 ## Current Status
 
@@ -25,9 +25,9 @@ Nightly job that improves eBay listing photos one change at a time using only th
 ## Flow
 
 1. Cron `brain-listing-photo-optimize-daily` (`30 8,9 * * *` UTC, `x-cron-secret`, timeout 120000) posts `{"mode":"listing_photo_optimize"}` to `brain-ebay-pulse`. Only the run that is 4 AM ET (4:30) proceeds; the other returns `skipped: "not_eastern_run_hour"`.
-2. **Settle:** `image_auto` `{ action: "settle" }` reads closed image experiments. `keep` crowns the set as champion and rests it for the rest of the image window plus 14 days; `inconclusive` rests; `revert` or early harm restores the before set (or the champion for a losing challenger) only if the live URLs still equal `after_urls`, restores the site fields, and records the lost fingerprint. Restores need only the kill switch.
-3. **Pick:** `image_auto` `{ action: "pick" }` (read only): flag on, `ebay_status` active, `ebay_sku` present, `ebay_do_not_list` false, not backorder or hack-order, no `ebay_item_group_key`, sellable stock above 0, no open real experiment, not a frozen coin, champion not resting. Lowest eBay score first, at most 3.
-4. **Write:** `image_auto` `{ action: "write", product_id }` per pick: gate, guards, `get_item` (live set and quantity), choose one untried edit (brighten main, crop main, then promote photo 2), build the candidate from that real photo, JPEG upload to `products/brain-photo-optimizer/<product_id>/<trial_id>.webp`, provenance and truth check, ONE `update_item` (`imageUrls` + live quantity), read back, before/after `brain_act_log`, one image-lever experiment (`windowFor('image')`), site copy.
+2. **Settle:** `image_auto` `{ action: "settle" }` reads closed image experiments. `keep` crowns the set as champion and rests it for the rest of the image window plus 14 days; `inconclusive` rests (plan 62: a brighten-only trial gets no 14-day rest on keep or inconclusive and is challengable once its window ends); `revert` or early harm restores the before set (or the champion for a losing challenger) only if the live URLs still equal `after_urls`, restores the site fields, and records the lost fingerprint. Restores need only the kill switch.
+3. **Pick:** `image_auto` `{ action: "pick" }` (read only): flag on, `ebay_status` active, `ebay_sku` present, `ebay_do_not_list` false, not backorder or hack-order, no `ebay_item_group_key`, sellable stock above 0, no open real experiment, not a frozen coin, champion not resting. Rank (plan 62): lowest CTR (views / impressions, 30d `brain_ebay_listing_traffic`) among rows with at least 100 impressions, then fewest live photos, then plan 61 photo cause (`low_image_count`), then lowest eBay score, then SKU. Rows under the floor or with no traffic are unmeasured and sort after measured rows (still eligible). At most 3.
+4. **Write:** `image_auto` `{ action: "write", product_id }` per pick: gate, guards, `get_item` (live set and quantity), choose one untried edit in order: reorder (promote photo 2 to hero), safe border crop on main, brighten main, then (live set under 4 photos) append one unused real photo from the product pool / `brain_image_originals`, build the candidate from that real photo, JPEG upload to `products/brain-photo-optimizer/<product_id>/<trial_id>.webp`, provenance and truth check, ONE `update_item` (`imageUrls` + live quantity), read back, before/after `brain_act_log`, one image-lever experiment (`windowFor('image')`), site copy.
 5. **Health:** a failed run writes one health decision and bell, dedupe `listing-photo-optimize-fail:<eastern_date>`.
 
 ## Candidate rules
@@ -35,9 +35,9 @@ Nightly job that improves eBay listing photos one change at a time using only th
 | Rule | Detail |
 |---|---|
 | Source | One real photo of the same item: the live eBay set, `brain_image_originals` or the product gallery. |
-| Allowed edits | `reorder`, `crop` (keeps at least 60% per side), `brighten` (factor 0.85 to 1.35), `resize` (max 1600 px), `jpeg_encode`. |
+| Allowed edits | `reorder`, `crop` (keeps at least 60% per side), `append` (one unused real photo from the pool, not already live), `brighten` (factor 0.85 to 1.35), `resize` (max 1600 px), `jpeg_encode`. |
 | Rejected | Generated or edited content, missing provenance, color, count, size or appearance change, logo, watermark or text, repeat of a live photo or set, not JPEG, brighten that blows out more than 5% of pixels, output under 500 px. |
-| One change | One primary edit per listing per run; lost fingerprints are never retried. |
+| One change | One primary edit per listing per run; append is its own change, never combined with reorder, crop or brighten; lost fingerprints are never retried. |
 
 Rules: `supabase/functions/_shared/listingPhotoOptimizeCore.ts`. I/O: `supabase/functions/_shared/listingPhotoOptimize.ts`.
 
@@ -67,7 +67,7 @@ Gallery rows are not touched. The fields before the copy are stored on the `site
 
 ## Verification Steps
 
-1. `node scripts/brain/51-listing-photo-optimizer-selftest.mjs` exits 0.
+1. `node scripts/brain/51-listing-photo-optimizer-selftest.mjs` and `node scripts/brain/62-photo-impact-hero-first-selftest.mjs` exit 0.
 2. Unauthenticated `image_auto` returns 401.
 3. After the smoke, eBay and site photo fields match the before set.
 
@@ -83,3 +83,15 @@ Output files are JPEG. WebP source photos from site storage are decoded with the
 ## Crop guard (2026-12-14)
 
 A crop only trims near-uniform border or background. The content bounding box is detected from the border colour, a 3% safety margin is kept around it, and the crop never cuts inside it. If the subject touches an edge, the background is not uniform, or there is no real border to trim, the crop is skipped and the next edit is planned. The encoder re-checks the crop before cutting. Brighten stays behind the blow-out guard.
+
+## Photo impact / hero-first (plan 62, 2026-12-15)
+
+CTR and gallery coverage move search clicks more than exposure polish, so the nightly job now favors click impact. Code: `listingPhotoOptimizeCore.ts` (`IMPRESSION_FLOOR` 100, `THIN_BAR` 4, `rankAndCap`, `chooseEdit`) and `listingPhotoOptimize.ts`. No new Edge function, no new table.
+
+| Change | Detail |
+|---|---|
+| Pick rank | Lowest CTR with impressions at or above 100 in 30d traffic, then fewest live photos, then plan 61 photo cause, then lowest eBay score, then SKU. Missing traffic is unmeasured, not zero CTR. Cap stays 3 a night. |
+| Edit order | Reorder (photo 2 to hero) then crop then brighten last. |
+| Thin append | When the live set has fewer than 4 photos, one unused real photo from the same product pool is appended as that run's only change. Provenance must be in the real pool and not already live. |
+| Brighten rest | Brighten-only keep or inconclusive does not rest the champion 14 days. Revert or early harm still records the lost fingerprint. Reorder, crop and append keep the normal image window (`windowFor('image')`) plus 14-day rest. |
+| Unchanged | Real photos only, no generator or spend; frozen coins, do-not-list, backorder / hack-order and variation groups excluded; plan 45 settled-profit judge. |

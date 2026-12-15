@@ -4,9 +4,9 @@
 
 **Done when:** Pick ranking prefers low click-through (with impression floor), thin galleries, and plan 61 photo-cause hints over bare eBay score; `chooseEdit` order is reorder → crop → brighten (then append one unused real photo when the live set is thin); brighten-only keep/inconclusive does not set a 14-day champion rest; hero reorder and coverage still use the normal image window and rest; real-photo-only, frozen coins, DO-NOT-LIST and backorder rules unchanged; selftests exit 0; gated deploy smoke proves one dry pick order and one restored test write; runbook updated; every PHASES row Done.
 
-**Status:** Active
+**Status:** Done (2026-12-15)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 5 (apply if any, deploy, smoke), 6 (runbook sync, scoped push + close)
 
@@ -67,3 +67,42 @@ NOT:  solo + anything; shared-file edits; fourth chat; chaining phases
 2. Slug: `Do KK brain/photo-impact-hero-first phase N` — one phase per job.
 3. Mark Done only when Exit is true; then stop.
 4. Close phase marks plan README + top index + domain index (+ roadmap) Done.
+
+## Phase 1 findings
+
+**2026-12-15. Read-only sample** (SELECT via `brain-exec-sql --query`; nothing applied). The traffic is the sum of `brain_ebay_listing_traffic` over the last 30 days (latest metric_date is 2026-12-14; 47 SKUs covered). Live photos are counted the way `currentUrlsFromDb` does it: catalog, primary and hover images plus active gallery images. The photo cause is `v_brain_visibility_triage.issue_flags.low_image_count`.
+
+**Gate funnel:** 47 eBay listings are active. All 47 pass do-not-list. 44 are not frozen coins and 44 are not backorder. Only 22 are left once variation groups are excluded, and 21 of those have stock. No champion is resting. Of those 21, 18 have an open non-test experiment on some lever (price 11 proposed / 3 active, title 6, image 3, bundle 3, ads 2, multi_buy 2). That leaves **3 SKUs `image_auto` could pick tonight** (KK-1053, KK-0032, KK-0020). The table below ranks all 21 in-stock gated SKUs (the open-experiment gate is shown, not applied) so the rank change is visible.
+
+| New | Old | SKU | Open exp | Impr | Views | CTR % | Live | Unused | Cause |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1 | KK-0039 | image | 371 | 0 | 0.00 | 2 | 0 | Y |
+| 2 | 4 | KK-0071 | title | 124 | 0 | 0.00 | 3 | 0 | |
+| 3 | 5 | KK-0073 | title | 158 | 0 | 0.00 | 3 | 0 | |
+| 4 | 17 | KK-0013 | ads | 536 | 2 | 0.37 | 12 | 0 | |
+| 5 | 3 | KK-0008 | image | 204 | 1 | 0.49 | 8 | 0 | |
+| 6 | 2 | KK_0066 | price | 634 | 4 | 0.63 | 8 | 0 | |
+| 7 | 20 | KK_0064 | price | 558 | 6 | 1.08 | 4 | 0 | Y |
+| 8 | 21 | KK-0017B | price | 325 | 5 | 1.54 | 10 | 0 | |
+| 9 | 6 | KK-1013 | price | 2 | 0 | — | 3 | 0 | Y |
+| 10 | 18 | KK-0015 | price | 0 | 0 | — | 3 | 0 | Y |
+| 11 | 7 | KK-1052 | title | 0 | 0 | — | 4 | 0 | Y |
+| 12 | 19 | KK-1053 | — | 0 | 0 | — | 4 | 0 | |
+| 13 | 8 | KK-0046 | title | 0 | 1 | — | 5 | 0 | Y |
+| 14–21 | — | KK-0009, 0019, 0032, 0028, 0099, 0031, 0020, 0029 | mixed | ≤33 | ≤2 | — | 6–19 | 0 | |
+
+- **Thin (<4 live):** 5 of 21: KK-0039, KK-0071, KK-0073, KK-1013, KK-0015. None of the 3 SKUs pickable tonight is thin.
+- **Unused real photos in the pool:** 0 of 21. No inactive gallery rows exist, and `brain_image_originals` has only 4 rows (source `listing`), all already in the live set. So phase 2/3's thin append has nothing to add today. It must fail soft ("no unused real") and must never generate.
+- **Rank shift:** the new rank moves measured low-CTR SKUs up (KK-0013 17→4, KK_0064 20→7, KK-0017B 21→8). Under the old score-only rank, SKUs with a null score drop to the bottom. 7 of 21 have at least 100 impressions in 30 days.
+- **Durable view:** **not needed.** The candidate set is about 21 rows. Pick can load 30d traffic (one grouped read) and the triage photo flag in TS cheaply, so phase 3 should skip `20270249_v_brain_photo_impact_queue.sql` and document "no migration". Revisit only if the pool or traffic logic grows.
+- **Phase 3 (2026-12-15):** no migration. `20270249_v_brain_photo_impact_queue.sql` was not created; pick loads 30d traffic and the triage `low_image_count` flag in TS (fail soft), write passes the real pool (originals + site gallery) to the thin append, settle passes `edit_type` so brighten-only is not rested.
+- **Data gaps:**
+  1. **Scores:** `brain_sku_scores` has no score for KK_0064 or KK-0017B, which explains why underscore and B-suffix codes rank last.
+  2. **Trailing profit:** pick passes `trailing_profit_per_unit: null`, so the old tiebreak is effectively SKU.
+  3. **Photo-count mismatch:** the triage `low_image_count` flag disagrees with the DB live count (KK_0064 = 4, KK-1052 = 4, KK-0046 = 5 are flagged, yet KK-0071/0073 with 3 are not), so treat cause as a secondary key only.
+  4. **DB counts only:** live counts come from the DB, not from eBay's actual picture set.
+  5. **Open experiments:** the open-experiment gate excludes 18 of 21 SKUs, and this throttles the plan more than the rank does.
+
+## Owner go
+
+- **Owner go (phase 5):** Justin approved 2026-12-15 2:29 PM ET ("Go plan 62"): one live `is_test` eBay photo write and restore, plus deploy and dry pick. Phase 6 scoped push + close included.

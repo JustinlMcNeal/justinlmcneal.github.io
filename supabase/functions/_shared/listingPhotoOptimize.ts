@@ -1,9 +1,12 @@
 /**
  * KK Brain plan 51 -- listing photo optimizer I/O (brain/51-listing-photo-optimizer phase 4).
+ * Plan 62 (brain/62-photo-impact-hero-first phase 3): pick ranks by 30d CTR (impression floor), thin
+ * gallery, then plan 61 low_image_count cause; write plans reorder -> crop -> brighten -> append one unused
+ * real photo when the live set is thin; settle leaves brighten-only keep / inconclusive challengable.
  *
  * brain-safe-act mode "image_auto" (cron secret or exact service key only; checked in brain-safe-act):
  *   { action: "pick" }                 rank eligible single-SKU eBay listings (cap 3), read only
- *   { action: "write", product_id }    ONE reorder, crop or brighten of the listing's own real photo
+ *   { action: "write", product_id }    ONE reorder, crop, brighten or append (thin set) of the listing's own real photos
  *   { action: "settle" }               closed image experiments -> champion / rest / restore (+ site restore)
  *   { action: "restore", trial_id }    restore a forward trial's before set (smoke / manual undo)
  * All accept dry_run (nothing written, no upload). is_test marks smoke rows (flag bypass only, cap still applies).
@@ -26,6 +29,11 @@
  */
 
 import {
+  THIN_BAR,
+  IMPRESSION_FLOOR,
+  ctrOf,
+  DAY_MS,
+  normSku,
   applyReorder,
   canChallenge,
   canRestore,
@@ -54,7 +62,7 @@ import {
 import { buildImageUpdateBody, currentUrlsFromDb, readLiveImages } from "./brainImageAct.ts";
 import { checkDoNotList, checkNotGrouped, loadListingGuardRow } from "./brainListingGuard.ts";
 import { checkActGate, countActWritesToday, easternDayStartIso, hasGlobalCap, loadGovernorState } from "./brainGovernor.ts";
-import { activateExperiment, loadSellableByProductId, loadSkuScores, proposeExperiment, windowFor } from "./brainExperiment.ts";
+import { activateExperiment, gateOpenExperimentForWrite, loadSellableByProductId, loadSkuScores, proposeOrMatchExperiment, windowFor } from "./brainExperiment.ts";
 import { insertDecision } from "./brainLog.ts";
 
 // ---------------------------------------------------------------------------
@@ -362,7 +370,7 @@ function bytesHash(b: Uint8Array): string {
 
 /** Edit list recorded on the trial (provenance): the primary op plus resize / jpeg_encode for pixel edits. */
 export function editListFor(edit: EditOp): EditOp[] {
-  if (str(edit.op) === "reorder") return [edit];
+  if (str(edit.op) === "reorder" || str(edit.op) === "append") return [edit]; // plan 62: append adds a real photo as-is
   return [edit, { op: "resize", params: { max_px: OUTPUT_MAX_PX } }, { op: "jpeg_encode", params: { quality: JPEG_QUALITY } }];
 }
 
@@ -416,7 +424,14 @@ async function loadRealPhotoPool(service: any, productId: string): Promise<strin
   } catch {
     // optional pool
   }
-  return out;
+  try {
+    // Plan 62: site gallery rows (active or not) of the same product are real item photos too.
+    const g = await service.from("product_gallery_images").select("url").eq("product_id", productId).limit(100);
+    for (const r of g.data ?? []) if (str(r.url)) out.push(str(r.url));
+  } catch {
+    // optional pool
+  }
+  return [...new Set(out)];
 }
 
 // deno-lint-ignore no-explicit-any
@@ -511,6 +526,51 @@ export async function restoreSite(deps: ImageAutoDeps, sourceTrialId: string, dr
 // Action: pick (read only)
 // ---------------------------------------------------------------------------
 
+/** Plan 62: 30d eBay traffic window for the pick rank. */
+export const TRAFFIC_DAYS = 30;
+
+/**
+ * Plan 62: 30d traffic per product code (plan 44 brain_ebay_listing_traffic) and the plan 61
+ * low_image_count flag (v_brain_visibility_triage). Fail soft: missing traffic is unmeasured, not zero CTR.
+ */
+// deno-lint-ignore no-explicit-any
+export async function loadPhotoImpactContext(service: any, nowMs: number): Promise<{ traffic: Map<string, { impressions: number; views: number }>; cause: Set<string>; notes: string[] }> {
+  const traffic = new Map<string, { impressions: number; views: number }>();
+  const cause = new Set<string>();
+  const notes: string[] = [];
+  const since = new Date(nowMs - TRAFFIC_DAYS * DAY_MS).toISOString().slice(0, 10);
+  try {
+    for (let from = 0; from < 50000; from += 1000) {
+      const r = await service.from("brain_ebay_listing_traffic").select("product_code, impressions, views").gte("metric_date", since)
+        .order("listing_id", { ascending: true }).order("metric_date", { ascending: true }).range(from, from + 999);
+      if (r.error) { notes.push("traffic_unreadable"); break; }
+      for (const t of r.data ?? []) {
+        const k = normSku(t.product_code);
+        if (!k) continue;
+        const e = traffic.get(k) ?? { impressions: 0, views: 0 };
+        e.impressions += num(t.impressions) ?? 0;
+        e.views += num(t.views) ?? 0;
+        traffic.set(k, e);
+      }
+      if ((r.data ?? []).length < 1000) break;
+    }
+  } catch (e) {
+    notes.push("traffic_unreadable: " + clip(errMsg(e), 120));
+  }
+  try {
+    const v = await service.from("v_brain_visibility_triage").select("sku, issue_flags");
+    if (v.error) notes.push("triage_unreadable");
+    for (const t of v.data ?? []) {
+      const f = t.issue_flags;
+      const arr = Array.isArray(f) ? f.map(String) : typeof f === "string" ? f.split(/[^a-z0-9_]+/i) : [];
+      if (arr.includes("low_image_count")) cause.add(normSku(t.sku));
+    }
+  } catch (e) {
+    notes.push("triage_unreadable: " + clip(errMsg(e), 120));
+  }
+  return { traffic, cause, notes };
+}
+
 export async function runImageAutoPick(deps: ImageAutoDeps, b: Record<string, unknown>): Promise<AutoResult> {
   const service = deps.service;
   const nowMs = (deps.now ?? Date.now)();
@@ -526,36 +586,50 @@ export async function runImageAutoPick(deps: ImageAutoDeps, b: Record<string, un
   const ids = products.map((p) => str(p.id));
   const stock = await loadSellableByProductId(service, ids);
   const skus = products.map((p) => str(p.ebay_sku)).filter(Boolean);
-  const [open, gal, champs, scores] = await Promise.all([
-    service.from("brain_experiments").select("sku").in("status", ["proposed", "active"]).eq("is_test", false).in("sku", skus.length ? skus : ["-"]),
+  const [open, gal, champs, scores, impact] = await Promise.all([
+    service.from("brain_experiments").select("id, sku, lever, status").in("status", ["proposed", "active"]).eq("is_test", false).in("sku", skus.length ? skus : ["-"]),
     service.from("product_gallery_images").select("product_id, url, position, is_active").in("product_id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]),
     service.from(CHAMPIONS_TABLE).select("product_id, next_challenge_at").eq("channel", "ebay"),
     loadSkuScores(service, skus).catch(() => new Map()),
+    loadPhotoImpactContext(service, nowMs),
   ]);
   if (open.error || gal.error || champs.error) {
     return { status: 500, body: { ok: false, mode: IMAGE_AUTO_MODE, action: "pick", error: "context_unreadable", detail: errMsg(open.error ?? gal.error ?? champs.error) } };
   }
-  const openSkus = new Set((open.data ?? []).map((r: any) => str(r.sku)));
+  const openRows = (open.data ?? []) as Array<{ id?: string; sku?: string; lever?: string; status?: string }>;
   const champBy = new Map((champs.data ?? []).map((c: any) => [str(c.product_id), c]));
   const skipped: Record<string, number> = {};
   const rows: Array<Record<string, unknown>> = [];
   for (const p of products) {
     const gallery = (gal.data ?? []).filter((g: any) => str(g.product_id) === str(p.id));
+    const expSku = str(p.code) || str(p.ebay_sku);
+    const gate = gateOpenExperimentForWrite(
+      openRows.filter((r) => str(r.sku) === expSku || str(r.sku) === str(p.ebay_sku)),
+      EXPERIMENT_LEVER,
+      expSku,
+    );
     const row = {
       sku: p.code, ebay_sku: p.ebay_sku, ebay_status: p.ebay_status, ebay_do_not_list: p.ebay_do_not_list,
       ebay_item_group_key: p.ebay_item_group_key, is_backorder: p.site_only_backorder !== false,
-      sellable_qty: stock.get(str(p.id)) ?? null, open_experiment: openSkus.has(str(p.ebay_sku)),
+      sellable_qty: stock.get(str(p.id)) ?? null, open_experiment: !gate.ok,
       photo_urls: currentUrlsFromDb(p, gallery),
     };
     const e = ebayEligible(row, effective);
     if (!e.ok) { skipped[e.reason] = (skipped[e.reason] ?? 0) + 1; continue; }
     if (!canChallenge(champBy.get(str(p.id)) ?? null, nowMs)) { skipped.champion_resting = (skipped.champion_resting ?? 0) + 1; continue; }
     const sc = (scores as Map<string, Record<string, unknown>>).get(str(p.ebay_sku)) ?? {};
-    rows.push({ product_id: p.id, sku: p.ebay_sku, ebay_score: sc.score_ebay ?? sc.score_overall ?? null, trailing_profit_per_unit: null });
+    const tk = impact.traffic.get(normSku(p.code)) ?? impact.traffic.get(normSku(p.ebay_sku)) ?? null;
+    rows.push({
+      product_id: p.id, sku: p.ebay_sku, ebay_score: sc.score_ebay ?? sc.score_overall ?? null, trailing_profit_per_unit: null,
+      // Plan 62 rank inputs: 30d traffic (null = unmeasured), DB live photo count, plan 61 photo cause.
+      impressions: tk ? tk.impressions : null, views: tk ? tk.views : null,
+      live_photo_count: Array.isArray(row.photo_urls) ? row.photo_urls.length : null,
+      photo_cause: impact.cause.has(normSku(p.code)) || impact.cause.has(normSku(p.ebay_sku)),
+    });
   }
   const cap = Math.min(MAX_WRITES_PER_NIGHT, Math.max(0, Math.floor(num(b.limit) ?? MAX_WRITES_PER_NIGHT)));
-  const picks = rankAndCap(rows, cap);
-  return { status: 200, body: { ok: true, mode: IMAGE_AUTO_MODE, action: "pick", flag_ebay: flags.ebay, considered: products.length, eligible: rows.length, picks, skipped } };
+  const picks = rankAndCap(rows, cap, { impressionFloor: IMPRESSION_FLOOR }).map((r) => ({ ...r, ctr: ctrOf(r, IMPRESSION_FLOOR) }));
+  return { status: 200, body: { ok: true, mode: IMAGE_AUTO_MODE, action: "pick", flag_ebay: flags.ebay, considered: products.length, eligible: rows.length, picks, skipped, rank: "plan62_ctr_thin_cause_score", ...(impact.notes.length ? { impact_notes: impact.notes } : {}) } };
 }
 
 // ---------------------------------------------------------------------------
@@ -595,8 +669,12 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
   // 3) Context: stock, open experiments, lost fingerprints, real photo pool.
   const stock = await loadSellableByProductId(service, [productId]).catch(() => null);
   if (!stock) return refusal("write", "stock_unreadable", "Could not read sellable stock.", base);
-  const open = await service.from("brain_experiments").select("id").eq("sku", sku).in("status", ["proposed", "active"]).eq("is_test", false).limit(1);
+  const expSku = str(product.code) || sku;
+  const open = await service.from("brain_experiments").select("id, sku, lever, status").in("sku", [...new Set([expSku, sku].filter(Boolean))]).in("status", ["proposed", "active"]).eq("is_test", false).limit(5);
   if (open.error) return refusal("write", "experiments_unreadable", "Could not check open experiments.", base);
+  const openGate = gateOpenExperimentForWrite(open.data ?? [], EXPERIMENT_LEVER, expSku);
+  if (!openGate.ok) return refusal("write", "open_experiment", "Listing is not eligible: open_experiment.", { ...base, detail: openGate.code });
+  const matchedExperimentId = openGate.matchedId;
   const lost = await loadLostFingerprints(service, productId);
   if (lost.error) return refusal("write", "trials_unavailable", "Could not read brain_listing_photo_trials (migration 20270236 applied?).", { ...base, detail: lost.error });
   const champ = await service.from(CHAMPIONS_TABLE).select("id, champion_urls, next_challenge_at").eq("product_id", productId).eq("channel", "ebay").maybeSingle();
@@ -609,12 +687,15 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
   const elig = ebayEligible({
     sku: product.code, ebay_sku: sku, ebay_status: product.ebay_status, ebay_do_not_list: product.ebay_do_not_list,
     ebay_item_group_key: product.ebay_item_group_key, is_backorder: product.site_only_backorder !== false,
-    sellable_qty: stock.get(productId) ?? null, open_experiment: (open.data ?? []).length > 0, photo_urls: live.imageUrls,
+    sellable_qty: stock.get(productId) ?? null, open_experiment: false, photo_urls: live.imageUrls,
   }, isTest ? { ...gate.flags, ebay: true } : gate.flags);
   if (!elig.ok) return refusal("write", elig.reason, "Listing is not eligible: " + elig.reason + ".", base);
 
   // 5) One change, never a lost fingerprint.
-  let plan = chooseEdit(live.imageUrls, lost.fps);
+  // Plan 62: real pool (originals + site gallery) feeds the thin-set append; chooseEdit drops anything already live.
+  const pool = await loadRealPhotoPool(service, productId);
+  const editOpts = { unusedReals: pool, thinBar: THIN_BAR };
+  let plan = chooseEdit(live.imageUrls, lost.fps, editOpts);
   if (!plan) return refusal("write", "no_untried_edit", "Every planned edit already lost on this listing.", base);
   // Crop guard (2026-12-14): a crop only trims near-uniform border around the content box plus margin.
   // If there is no real border to trim, skip the crop and plan the next edit instead.
@@ -633,7 +714,7 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
       plan = { edit: { op: "crop", params: { ...analysis.safe.crop } }, source_url: plan.source_url, fingerprint: editFingerprint({ op: "crop", params: { ...analysis.safe.crop } }, plan.source_url) };
       if (lost.fps.includes(plan.fingerprint)) return refusal("write", "no_untried_edit", "The safe border crop already lost on this listing.", base);
     } else {
-      const next = chooseEdit(live.imageUrls, [...lost.fps, plan.fingerprint]);
+      const next = chooseEdit(live.imageUrls, [...lost.fps, plan.fingerprint], editOpts);
       if (!next || str(next.edit.op) === "crop") return refusal("write", "crop_skipped_" + analysis.safe.reason, "Crop skipped: " + analysis.safe.reason + ".", base);
       plan = next;
       cropGuard.crop_skipped = analysis.safe.reason;
@@ -669,6 +750,9 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
   const op = str(plan.edit.op);
   if (op === "reorder") {
     afterUrls = applyReorder(live.imageUrls, (plan.edit.params as { order: number[] }).order);
+  } else if (op === "append") {
+    // Plan 62: one unused real photo from the product pool, added as-is (no pixels changed, no upload).
+    afterUrls = [...live.imageUrls, plan.source_url];
   } else {
     const fetchImpl = deps.fetchImpl ?? fetch;
     let src: Uint8Array;
@@ -695,9 +779,8 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
 
   // 7) Provenance + truth check (core). Anything not derived from a real item photo is discarded.
   const truth = truthFor(plan.edit, enc);
-  const pool = await loadRealPhotoPool(service, productId);
   const chk = checkCandidate({
-    provenance: PROVENANCE_REAL, source_url: plan.source_url, edit_list: editList, output_format: op === "reorder" ? null : OUTPUT_FORMAT,
+    provenance: PROVENANCE_REAL, source_url: plan.source_url, edit_list: editList, output_format: (op === "reorder" || op === "append") ? null : OUTPUT_FORMAT,
     output_url: outputUrl, after_urls: afterUrls, content_hash: contentHash, generated: false, truth: truth as never,
   }, { urls: live.imageUrls, real_photo_pool: pool });
   if (!chk.ok) return await refuse(chk.reason, "checkCandidate");
@@ -707,7 +790,7 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
   const w = await writeSet(deps, sku, afterUrls, live.quantity);
   if (!w.ok) {
     await service.from("brain_act_log").insert({ act_type: ACT_TYPE, product_id: productId, sku, lever: EXPERIMENT_LEVER, status: "failed", error: w.error, created_by: null });
-    await patchTrial(service, trialId, { status: "failed", output_format: op === "reorder" ? null : OUTPUT_FORMAT, after_urls: afterUrls, last_error: w.error, attempt_count: 1 }, errors);
+    await patchTrial(service, trialId, { status: "failed", output_format: (op === "reorder" || op === "append") ? null : OUTPUT_FORMAT, after_urls: afterUrls, last_error: w.error, attempt_count: 1 }, errors);
     return refusal("write", "update_failed", "eBay did not accept the photo change; the old set should still be live.", { ...base, detail: w.error });
   }
   const writtenAt = isoAt((deps.now ?? Date.now)());
@@ -726,8 +809,8 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
   const windowDays = windowFor(EXPERIMENT_LEVER);
   if (readBackOk) {
     try {
-      const p = await proposeExperiment(service, {
-        sku, lever: EXPERIMENT_LEVER, platform: "ebay",
+      const p = await proposeOrMatchExperiment(service, matchedExperimentId, {
+        sku: expSku, lever: EXPERIMENT_LEVER, platform: "ebay",
         hypothesis: "A clearer real-photo set (" + op + ") lifts settled profit on " + sku,
         change_text: "photo " + op + " (" + live.imageUrls.length + " photos)",
         before_patch: { imageUrls: live.imageUrls }, after_patch: { imageUrls: afterUrls },
@@ -746,7 +829,7 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
     }
   }
   await patchTrial(service, trialId, {
-    status: readBackOk ? "live" : "readback_failed", output_format: op === "reorder" ? null : OUTPUT_FORMAT,
+    status: readBackOk ? "live" : "readback_failed", output_format: (op === "reorder" || op === "append") ? null : OUTPUT_FORMAT,
     after_urls: afterUrls, after_fingerprint: isTest ? null : afterFp, written_at: writtenAt, read_back_at: readBackOk ? isoAt((deps.now ?? Date.now)()) : null,
     act_log_id: actLogId, experiment_id: experimentId, attempt_count: 1,
     validation: { edit_fingerprint: plan.fingerprint, truth, output_url: outputUrl, content_hash: contentHash, quantity_from_get_item: live.quantity },
@@ -835,7 +918,7 @@ export async function runImageAutoSettle(deps: ImageAutoDeps, b: Record<string, 
   const errors: string[] = [];
   const items: Array<Record<string, unknown>> = [];
   let q = service.from(TRIALS_TABLE)
-    .select("id, product_id, sku, role, status, is_test, before_urls, after_urls, after_fingerprint, validation, experiment_id, act_log_id, champion_id")
+    .select("id, product_id, sku, role, edit_type, status, is_test, before_urls, after_urls, after_fingerprint, validation, experiment_id, act_log_id, champion_id")
     .eq("kind", "forward").eq("channel", "ebay").eq("status", "live").not("experiment_id", "is", null);
   if (b.include_test !== true) q = q.eq("is_test", false);
   const tr = await q.order("written_at", { ascending: true }).limit(100);
@@ -860,7 +943,7 @@ export async function runImageAutoSettle(deps: ImageAutoDeps, b: Record<string, 
     const champ = await service.from(CHAMPIONS_TABLE).select("id, champion_urls, profit_per_unit, challenges_lost").eq("product_id", t.product_id).eq("channel", "ebay").maybeSingle();
     if (champ.error) { item.result = "champion_unreadable"; continue; }
     const windowEnd = Date.parse(str(e.window_ends_at)) || nowMs;
-    const d = championDecision({ outcome: verdict, role: str(t.role) === "challenger" ? "challenger" : "initial", fingerprint: str(t.validation?.edit_fingerprint), beforeUrls: t.before_urls, championUrls: champ.data?.champion_urls, windowEndMs: windowEnd });
+    const d = championDecision({ outcome: verdict, role: str(t.role) === "challenger" ? "challenger" : "initial", fingerprint: str(t.validation?.edit_fingerprint), beforeUrls: t.before_urls, championUrls: champ.data?.champion_urls, windowEndMs: windowEnd, primary: t.edit_type }); // plan 62: brighten-only keep/inconclusive is not rested
     item.action = d.action;
     if (dryRun) continue;
     const decided = { experiment_outcome: verdict, decided_at: isoAt(nowMs), profit_per_unit_after: ppu, champion_profit_per_unit: num(champ.data?.profit_per_unit) };

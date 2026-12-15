@@ -29,7 +29,7 @@ check("no eBay, generator or db calls", () => !/api\.ebay|images\/generations|ch
 
 // Constants
 check("constants", () => C.MAX_WRITES_PER_NIGHT === 3 && C.REST_DAYS === 14 && C.SAFE_ACT_MODE === "image_auto" && C.PULSE_MODE === "listing_photo_optimize" && C.OUTPUT_FORMAT === "jpeg");
-check("allowed ops are exactly reorder/crop/brighten/resize/jpeg_encode", () => eq([...C.ALLOWED_OPS].sort(), ["brighten", "crop", "jpeg_encode", "reorder", "resize"]));
+check("allowed ops are exactly reorder/crop/brighten/append/resize/jpeg_encode (append: plan 62)", () => eq([...C.ALLOWED_OPS].sort(), ["append", "brighten", "crop", "jpeg_encode", "reorder", "resize"]));
 
 // Flags
 const ALL_ON = C.readFlags({ image_optimize_ebay: true, image_optimize_site: true, image_optimize_amazon: true, image_sync_site_from_ebay: true });
@@ -106,8 +106,8 @@ check("repeat of live set rejected", () => rej(C.checkCandidate({ ...CAND, after
 // Fingerprints and one change
 check("set fingerprint is order-sensitive and query-insensitive", () => C.setFingerprint(P) === C.setFingerprint(P.map((u) => u + "?v=2")) && C.setFingerprint(P) !== C.setFingerprint([P[1], P[0], P[2]]));
 check("edit fingerprint differs by op/params/source", () => { const a = C.editFingerprint({ op: "brighten", params: { factor: 1.12 } }, P[0]); return a === C.editFingerprint({ op: "brighten", params: { factor: 1.12 } }, P[0]) && a !== C.editFingerprint({ op: "brighten", params: { factor: 1.2 } }, P[0]) && a !== C.editFingerprint({ op: "brighten", params: { factor: 1.12 } }, P[1]); });
-check("chooseEdit returns exactly one change", () => { const c = C.chooseEdit(P); return c && c.edit.op === "brighten" && c.source_url === P[0] && C.validateEditList([c.edit], 3).ok; });
-check("chooseEdit skips lost fingerprints", () => { const a = C.chooseEdit(P); const b = C.chooseEdit(P, [a.fingerprint]); const d = C.chooseEdit(P, [a.fingerprint, b.fingerprint]); return b.edit.op === "crop" && d.edit.op === "reorder" && eq(C.applyReorder(P, d.edit.params.order), [P[1], P[0], P[2]]); });
+check("chooseEdit returns exactly one change (plan 62: reorder first)", () => { const c = C.chooseEdit(P); return c && c.edit.op === "reorder" && c.source_url === P[1] && eq(C.applyReorder(P, c.edit.params.order), [P[1], P[0], P[2]]) && C.validateEditList([c.edit], 3).ok; });
+check("chooseEdit skips lost fingerprints", () => { const a = C.chooseEdit(P); const b = C.chooseEdit(P, [a.fingerprint]); const d = C.chooseEdit(P, [a.fingerprint, b.fingerprint]); return b.edit.op === "crop" && d.edit.op === "brighten" && d.source_url === P[0]; });
 check("chooseEdit null when all lost or no photos", () => { const a = C.chooseEdit([P[0]]); const b = C.chooseEdit([P[0]], [a.fingerprint]); return C.chooseEdit([P[0]], [a.fingerprint, b.fingerprint]) === null && C.chooseEdit([]) === null; });
 
 // Restore
