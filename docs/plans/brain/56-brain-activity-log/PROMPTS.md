@@ -2,7 +2,7 @@
 
 Chat slug: `Do KK brain/activity-log phase N`.
 
-Usage-lean: read `docs/plans/brain/DO-NOT-LIST.md`, this plan's README and PHASES, and only the block below and the files it edits. Hard rules: read-only admin UI and one read view; no marketplace writes; no customer email or push; no spend; no new edge function; no new eBay OAuth scopes or buyer identity; view is `security_invoker` with anon revoked and authenticated SELECT only; never print or open `bots.json` or `.env`; no `supabase db push`; SQL through `node scripts/supabase/brain-exec-sql.mjs`; back up before editing; push only from a temp worktree off `origin/main`, no force; keep `products.html` and `listingDraft.js` off main. Gated phases 5 and 6 are owner-approved (t189u); run them. Mark Exit true only; on failure mark Blocked without `-Chain`. Evidence in `EVIDENCE.md`.
+Usage-lean: read `docs/plans/brain/DO-NOT-LIST.md`, this plan's README and PHASES, and only the block below and the files it edits. Hard rules: read-only admin UI and one read view; no marketplace writes; no customer email or push; no spend; no new edge function; no new eBay OAuth scopes or buyer identity; view is `security_invoker` with anon revoked and authenticated SELECT only; Tools phase is placement only (do not rewrite sourcing or policy paste behavior); never print or open `bots.json` or `.env`; no `supabase db push`; SQL through `node scripts/supabase/brain-exec-sql.mjs`; back up before editing; push only from a temp worktree off `origin/main`, no force; keep `products.html` and `listingDraft.js` off main. Gated phases 5 and 7 are owner-approved (t189u); run them. Mark Exit true only; on failure mark Blocked without `-Chain`. Evidence in `EVIDENCE.md`.
 
 ## Phase 1 — Promote + findings
 
@@ -75,17 +75,31 @@ On hard failure mark Blocked without -Chain.
 Then stop.
 ```
 
-## Phase 6 — Push UI + close (GATED)
+## Phase 6 — Tools tab relocate sourcing + policy
 
 ```text
 Do KK brain/activity-log phase 6. SOLO.
+
+Read: this plan's README Amend + lock 3b and PHASES phase 6, plus only the files that phase edits (brain.html, index.js, marketIntel.js chrome, RUNBOOK).
+
+Do: exactly the PHASES phase 6 row. Placement only — keep brainSourcing.js and policyPaste.js behavior; move Find supplier alts and Policy notice into #tools.
+
+Chain: powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/56-brain-activity-log -Phase 6 -Status Done -Chain
+On hard failure mark Blocked without -Chain.
+Then stop.
+```
+
+## Phase 7 — Push UI + close (GATED)
+
+```text
+Do KK brain/activity-log phase 7. SOLO.
 Auto-run-gated: on (owner approval t189u).
 
-Read: this plan's README and PHASES phase 6.
+Read: this plan's README and PHASES phase 7.
 
-Do: exactly the PHASES phase 6 row.
+Do: exactly the PHASES phase 7 row.
 
-Chain: powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/56-brain-activity-log -Phase 6 -Status Done
+Chain: powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/56-brain-activity-log -Phase 7 -Status Done
 No -Chain.
 Then stop.
 ```

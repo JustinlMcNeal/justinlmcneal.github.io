@@ -61,7 +61,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/52-listing-create-after-receive/`](brain/52-listing-create-after-receive/) | Done (2026-12-13) | After receive, create a listing only when that channel has none, publish a complete draft, and leave an already listed SKU on quantity sync |
 | [`brain/53-bundle-listing-create/`](brain/53-bundle-listing-create/) | Done (2026-12-14) | Create a pack listing when the team marks it or the profit check says it is worth selling, and leave a weak pack for revive |
 | [`brain/54-price-ads-offer-optimizer/`](brain/54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
-| [`brain/56-brain-activity-log/`](brain/56-brain-activity-log/) | Active | One Brain-page Activity tab: what the Brain / KK Crew did (proposals, approvals, writes, offers), in plain English with filters |
+| [`brain/56-brain-activity-log/`](brain/56-brain-activity-log/) | Done (2026-12-14) | One Brain-page Activity tab: what the Brain / KK Crew did (proposals, approvals, writes, offers), in plain English with filters |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 

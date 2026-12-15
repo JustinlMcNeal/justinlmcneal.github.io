@@ -2,19 +2,19 @@
 
 **Goal:** One Brain-page **Activity** tab that shows what the Brain / KK Crew did — proposals, approvals, marketplace writes, offers, messages, read-only noise — with filters, action-type color, status marks, department (and specialist when present), and plain-English lines so Justin is not stuck decoding raw decision jargon.
 
-**Done when:** `#activity` is the default Brain tab; Today / Decisions / Experiments / Revive / Acts are removed from the tab bar (old hashes redirect to `#activity`); a live feed shows proposal → Justin approve/deny → acted write as linked rows where that path exists; filters cover type, department, status, SKU, date, and noise; seller offers link to the listing/offer surface without requiring new eBay OAuth scopes for buyer identity; Scores / Gate / Usage / Chat / Support / Site / Crew stay; `EVIDENCE.md` records a phone + desktop pass; indexes Done.
+**Done when:** `#activity` is the default Brain tab; Today / Decisions / Experiments / Revive / Acts are removed from the tab bar (old hashes redirect to `#activity`); a live feed shows proposal → Justin approve/deny → acted write as linked rows where that path exists; filters cover type, department, status, SKU, date, and noise; seller offers link to the listing/offer surface without requiring new eBay OAuth scopes for buyer identity; **Find supplier alts** and **Policy notice** are no longer always-visible sections under the Brain card — they live on a **Tools** tab (`#tools`) as two sections in one panel; Scores / Gate / Usage / Chat / Support / Site / Crew / Market / Tools stay; `EVIDENCE.md` records a phone + desktop pass; indexes Done.
 
-**Status:** Active
+**Status:** Done (2026-12-14)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
-**Gated phases:** 5, 6
+**Gated phases:** 5, 7
 
 **Auto-run-gated:** on
 
-**Owner approval:** Justin, 2026-12-14 (t189u via parent): do plan 56 the same lean way as the batches, with the same blanket approval. It does not lift DO-NOT-LIST, the frozen coin listings, no customer email or push, or no spend.
+**Owner approval:** Justin, 2026-12-14 (t189u via parent): do plan 56 the same lean way as the batches, with the same blanket approval. It does not lift DO-NOT-LIST, the frozen coin listings, no customer email or push, or no spend. Same blanket covers phase 6 (Tools tab relocate) and phase 7 (push + close).
 
-Phase 8 applies the activity view (if any) and deploys only if an edge change is required (prefer none). Phase 9 pushes Brain page files to main. Standing go does not cover push.
+Phase 5 applies the activity view. Phase 6 relocates sourcing + policy into Tools. Phase 7 pushes Brain page files to main. Standing go does not cover push.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · desk [`../10-brain-page/`](../10-brain-page/) · decisions [`../05-decision-log/`](../05-decision-log/) · acts [`../04-safe-acts/`](../04-safe-acts/) · experiments [`../07-learning-loop/`](../07-learning-loop/) · revive [`../08-revive-workflow/`](../08-revive-workflow/) · crew [`../38-crew-bots-and-mobile/`](../38-crew-bots-and-mobile/) · offers [`../42-seller-initiated-offers/`](../42-seller-initiated-offers/) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
 
@@ -24,6 +24,12 @@ Phase 8 applies the activity view (if any) and deploys only if an edge change is
 - Conflict check: plans 05, 10, 38 Done (soft 04, 07, 08, 42 Done). Active plans 20 (waiting on time-gated owner sign-off) and 28 (runbook/close docs) do not edit `brain.html` or `js/admin/brain/index.js`.
 - Migration prefix `20270242` free on 2026-12-14.
 - Core purpose is an admin Activity tab; no spend, no customer email or push.
+
+## Amend 2026-12-14 (Tools tab — owner while Active)
+
+- Owner: Find supplier alts + Policy notice do not belong as always-on chrome under the Brain card; put them somewhere that makes sense (own tab).
+- Lock: one **Tools** tab (`#tools`) with both sections inside (sourcing then policy). Not two extra tabs. Not parked under Market or Support.
+- Inserted phase **6** (Tools relocate, not gated). Old push+close becomes phase **7** (gated). Gated list: **5, 7**.
 
 ## Why (owner 2026-12-14)
 
@@ -36,6 +42,7 @@ The Brain desk grew **many tabs for event classes** (Today, Decisions, Experimen
 | 1 | Done | An **acted** write is “done.” A **proposal** is a log row with status (proposed / denied / accepted). Accept → a **second** row for the real change. Ideal end-state: trusted crew auto-acts; Confirm path stays for gated types. |
 | 2 | Noise | Include read-only / sensor noise; default filter can hide it; filter **Noise** / **Read-only** available. |
 | 3 | Retire | Fold **Today, Decisions, Experiments, Revive, Acts** into Activity. Keep **Scores, Gate, Usage, Chat, Support, Site, Crew**. |
+| 3b | Tools home | **Find supplier alts** (`#sourcing` / `brainSourcing.js`, plan 19) and **Policy notice** (`#policy` / `policyPaste.js`, plan 27) leave the always-visible below-card slots. One new tab **Tools** (`#tools`) holds both as stacked sections. Behavior of each tool stays; only chrome/placement changes. Crew/Market special hide of floating `#sourcing`/`#policy` goes away — normal tab show/hide owns visibility. |
 | 4 | Surface | New tab `#activity` (label **Activity**). Default tab = Activity (replaces Today as home). |
 | 5 | Who | Show **department** always; column/field for **specialist** when a bot name exists later. |
 | 6 | Justin | Proposal by crew → **Approved/Denied by Justin** → write by crew/auto. |
@@ -61,7 +68,8 @@ The Brain desk grew **many tabs for event classes** (Today, Decisions, Experimen
 - Building specialist bots (plan 41). Only reserve the specialist display field.
 - Expanding eBay OAuth for buyer PII.
 - Changing marketplace write rules or auto-trust (when Confirm vs auto stays owned by each act plan).
-- Removing Scores / Gate / Usage / Chat / Support / Site / Crew.
+- Removing Scores / Gate / Usage / Chat / Support / Site / Crew / Market / Tools.
+- Rewriting sourcing or policy paste behavior (plans 19 / 27) — placement only.
 - Rewriting `brainLog` insert contracts beyond optional `department` / `specialist` columns if phase 1 proves gaps (prefer map-from-lever first).
 
 ## Decisions / locked
@@ -69,7 +77,8 @@ The Brain desk grew **many tabs for event classes** (Today, Decisions, Experimen
 | Topic | Decision |
 |---|---|
 | Depends | Plans **05**, **10**, **38** Done (decision log, Brain page, crew scoreboard). Soft: **04**, **07**, **08**, **42** for richer row types. Phase 1 stops if Brain page or `brain_decisions` missing. |
-| Tab bar after | Activity (default), Scores, Gate, Usage, Chat, Support, Site, Crew (+ any already-added tabs that are not retired). |
+| Tab bar after | Activity (default), Crew, Scores, Gate, Usage, Chat, Support, Site, Market, **Tools** (order may match current bar + Tools at end). |
+| Tools tab | `#tools` panel contains the existing Find supplier alts mount and Policy notice mount (same scripts). No new edge function. `#sourcing` / `#policy` hashes may redirect to `#tools` or scroll within Tools. |
 | Department map | Reuse plan 38 ROUTING / scoreboard lever→department map. Unknown → `other` / Pulse. |
 | Actor display | `Justin` when `created_by` / approver is the admin user; else department (+ specialist if set); cron shows as department + source `cron`. |
 | Offers | Rows from `brain_seller_offer_log` (+ decision if linked). Link = eBay listing or Seller Hub offer URL pattern phase 1 documents. No buyer name required. |
@@ -85,7 +94,7 @@ The Brain desk grew **many tabs for event classes** (Today, Decisions, Experimen
 
 ## Shared files
 
-Touches `pages/admin/brain.html`, `js/admin/brain/index.js`, new `js/admin/brain/activity.js`, CSS in brain.html as needed. May add `supabase/migrations/YYYYMMDD_v_brain_activity.sql`. Does **not** edit pulse sensors or marketplace clients. Solo vs other Brain-page editors.
+Touches `pages/admin/brain.html`, `js/admin/brain/index.js`, new `js/admin/brain/activity.js`, CSS in brain.html as needed. Phase 6 also touches Crew/Market chrome that toggles `#sourcing`/`#policy` (inline crew script in `brain.html`, `js/admin/brain/marketIntel.js`) and keeps `brainSourcing.js` / `policyPaste.js` mounts working inside `#tools`. May add `supabase/migrations/YYYYMMDD_v_brain_activity.sql`. Does **not** edit pulse sensors or marketplace clients. Solo vs other Brain-page editors.
 
 ## Parallel chats
 

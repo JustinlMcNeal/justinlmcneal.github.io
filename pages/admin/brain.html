@@ -52,13 +52,9 @@
       </div>
 
       <nav class="brain-tabs mb-4" role="tablist" aria-label="Brain tabs">
-        <button type="button" role="tab" id="tab-today" data-tab="today" aria-controls="today" aria-selected="true" class="brain-tab">Today</button>
+        <button type="button" role="tab" id="tab-activity" data-tab="activity" aria-controls="activity" aria-selected="true" class="brain-tab">Activity</button>
         <button type="button" role="tab" id="tab-crew" data-tab="crew" aria-controls="crew" aria-selected="false" class="brain-tab">Crew</button>
-        <button type="button" role="tab" id="tab-decisions" data-tab="decisions" aria-controls="decisions" aria-selected="false" class="brain-tab">Decisions</button>
-        <button type="button" role="tab" id="tab-experiments" data-tab="experiments" aria-controls="experiments" aria-selected="false" class="brain-tab">Experiments</button>
         <button type="button" role="tab" id="tab-scores" data-tab="scores" aria-controls="scores" aria-selected="false" class="brain-tab">Scores</button>
-        <button type="button" role="tab" id="tab-revive" data-tab="revive" aria-controls="revive" aria-selected="false" class="brain-tab">Revive</button>
-        <button type="button" role="tab" id="tab-acts" data-tab="acts" aria-controls="acts" aria-selected="false" class="brain-tab">Acts</button>
         <button type="button" role="tab" id="tab-gate" data-tab="gate" aria-controls="gate" aria-selected="false" class="brain-tab">Gate</button>
         <button type="button" role="tab" id="tab-usage" data-tab="usage" aria-controls="usage" aria-selected="false" class="brain-tab">Usage</button>
         <button type="button" role="tab" id="tab-chat" data-tab="chat" aria-controls="chat" aria-selected="false" class="brain-tab">Chat</button>
@@ -67,14 +63,11 @@
         <button type="button" role="tab" id="tab-market" data-tab="market" aria-controls="market" aria-selected="false" class="brain-tab">Market</button>
       </nav>
 
-      <section id="today" role="tabpanel" aria-labelledby="tab-today" data-panel="today" class="brain-panel"></section>
+      <!-- Activity (brain/56-brain-activity-log phase 3): js/admin/brain/activity.js reads v_brain_activity. Default tab; #today #decisions #experiments #revive #acts redirect here. -->
+      <section id="activity" role="tabpanel" aria-labelledby="tab-activity" data-panel="activity" class="brain-panel"></section>
       <!-- Crew tab (brain/38-crew-bots-and-mobile phase 9): js/admin/brain/crewMobile.js. Needs-me renders first, then the scoreboard. -->
       <section id="crew" role="tabpanel" aria-labelledby="tab-crew" data-panel="crew" class="brain-panel hidden"></section>
-      <section id="decisions" role="tabpanel" aria-labelledby="tab-decisions" data-panel="decisions" class="brain-panel hidden"></section>
-      <section id="experiments" role="tabpanel" aria-labelledby="tab-experiments" data-panel="experiments" class="brain-panel hidden"></section>
       <section id="scores" role="tabpanel" aria-labelledby="tab-scores" data-panel="scores" class="brain-panel hidden"></section>
-      <section id="revive" role="tabpanel" aria-labelledby="tab-revive" data-panel="revive" class="brain-panel hidden"></section>
-      <section id="acts" role="tabpanel" aria-labelledby="tab-acts" data-panel="acts" class="brain-panel hidden"></section>
       <section id="gate" role="tabpanel" aria-labelledby="tab-gate" data-panel="gate" class="brain-panel hidden"></section>
       <section id="usage" role="tabpanel" aria-labelledby="tab-usage" data-panel="usage" class="brain-panel hidden"></section>
       <section id="chat" role="tabpanel" aria-labelledby="tab-chat" data-panel="chat" class="brain-panel hidden"></section>
