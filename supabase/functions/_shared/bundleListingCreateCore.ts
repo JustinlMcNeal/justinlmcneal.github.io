@@ -1,0 +1,313 @@
+// KK Brain bundle listing create -- pure pack rules (brain/53-bundle-listing-create phase 3).
+// Pure module: no Deno, no URL imports, no node: imports, no I/O, no network.
+// Only sibling pure imports: plan 16 profit math, plan 54 hard floor, plan 52 IP/VeRO matcher and real-photo filter.
+// Money is integer cents unless a name ends in Usd. Ad rates are percent points (8 = 8%).
+
+import { evaluatePriceFloor, estimateLabelCost } from "./brainPriceFloor.ts";
+import { hardFloorCents } from "./priceOfferOptimizeCore.ts";
+import { filterRealPhotos, matchIpRisk } from "./listingCreateAfterReceiveCore.ts";
+
+// ---------- Constants (README Locked decisions, audit 2026-12-14) ----------
+
+export const BUNDLE_LISTING_MODE = "bundle_listing_create";
+export const BUNDLE_LISTING_ACT = "bundle_create_auto";
+export const BUNDLE_LISTING_FLAG = "bundle_listing_auto";
+export const BUNDLE_LISTING_THEME = "bundle_draft";
+export const HOLD_BELL_PREFIX = "bundle-listing-create-hold";
+export const HEALTH_FAIL_PREFIX = "bundle-listing-create-fail";
+export const NIGHTLY_PACK_CAP = 2;
+export const PROFIT_BAR_USD = 2;
+export const SAME_PACK_SIZE = 2;
+export const MIXED_MAX_MEMBERS = 3;
+export const PACK_CODE_SUFFIX = "B";
+
+export const FROZEN_COIN_CODES: readonly string[] = ["KK-0067", "KK-0069", "KK-0067-0069B"];
+export const LOCKED_PACK_CODES: readonly string[] = ["KK-0016B", "KK-0017B", "KK-0059B"];
+
+export type PackSource = "team_mark" | "profit_check";
+export type PackKind = "same_2pack" | "mixed";
+
+/** Refusals: the pack never lists. First match wins, in this order. */
+export const REFUSE_REASON_ORDER = [
+  "frozen_coin", "locked_pack", "do_not_list", "backorder", "open_experiment", "ip_risk",
+  "floor_unknown", "below_floor", "not_worth_selling",
+] as const;
+export type RefuseReason = (typeof REFUSE_REASON_ORDER)[number];
+
+/** Holds: the pack waits with one bell per Eastern day. */
+export const HOLD_REASON_ORDER = ["no_real_photos", "no_stock", "missing_required_field"] as const;
+export type HoldReason = (typeof HOLD_REASON_ORDER)[number];
+
+/** Skips: not a candidate yet (or already done). No bell. */
+export const SKIP_REASON_ORDER = ["single_not_live", "no_sale", "pack_already_active", "cap_reached"] as const;
+export type SkipReason = (typeof SKIP_REASON_ORDER)[number];
+
+const isNum = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+const r2 = (n: number): number => Math.round(n * 100) / 100;
+function str(v: unknown): string { return v === null || v === undefined ? "" : String(v).trim(); }
+function toNum(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function normCode(code: unknown): string { return str(code).toUpperCase(); }
+export function isFrozenCoin(code: unknown): boolean { return FROZEN_COIN_CODES.includes(normCode(code)); }
+export function isLockedPack(code: unknown): boolean { return LOCKED_PACK_CODES.includes(normCode(code)); }
+
+// ---------- Who / when ----------
+
+export interface StartInput {
+  source: PackSource | string;
+  singleLive: boolean;
+  /** Non-cancelled sales of the single (profit-check packs need at least one). */
+  singleSales?: number | null;
+  /** Pack listing already active on eBay or site. */
+  packActive?: boolean;
+}
+export type StartResult = { ok: true } | { ok: false; reason: SkipReason | "bad_source" };
+
+/** A pack starts only after the single is live; team marks still go through the profit check later. */
+export function canStart(i: StartInput): StartResult {
+  if (i.source !== "team_mark" && i.source !== "profit_check") return { ok: false, reason: "bad_source" };
+  if (i.packActive === true) return { ok: false, reason: "pack_already_active" };
+  if (i.singleLive !== true) return { ok: false, reason: "single_not_live" };
+  if (i.source === "profit_check") {
+    const s = toNum(i.singleSales);
+    if (s === null || s < 1) return { ok: false, reason: "no_sale" };
+  }
+  return { ok: true };
+}
+
+// ---------- Kind ----------
+
+export interface KindInput {
+  source: PackSource | string;
+  markedKind?: PackKind | string | null;
+  singleCode: string;
+  /** Other member codes for a mixed pack (excluding the single). */
+  mixedWith?: readonly string[] | null;
+  /** Expected profit of the mixed pack per sale (USD), when known. */
+  mixedProfitUsd?: number | null;
+}
+export interface PackMember { code: string; qty: number; }
+export type KindResult = { ok: true; kind: PackKind; members: PackMember[] } | { ok: false; reason: "bad_members" };
+
+/** Same-item 2-pack preferred. Mixed only when marked, or clearly worth it (profit at least twice the bar). Max 3 distinct members. */
+export function chooseKind(i: KindInput): KindResult {
+  const single = normCode(i.singleCode);
+  if (!single) return { ok: false, reason: "bad_members" };
+  const others = Array.from(new Set((i.mixedWith ?? []).map(normCode).filter((c) => c && c !== single)));
+  const markedMixed = i.source === "team_mark" && i.markedKind === "mixed";
+  const clearlyWorth = isNum(i.mixedProfitUsd) && i.mixedProfitUsd >= 2 * PROFIT_BAR_USD;
+  if (others.length > 0 && (markedMixed || clearlyWorth)) {
+    if (others.length + 1 > MIXED_MAX_MEMBERS) return { ok: false, reason: "bad_members" };
+    return { ok: true, kind: "mixed", members: [{ code: single, qty: 1 }, ...others.map((code) => ({ code, qty: 1 }))] };
+  }
+  if (markedMixed) return { ok: false, reason: "bad_members" };
+  return { ok: true, kind: "same_2pack", members: [{ code: single, qty: SAME_PACK_SIZE }] };
+}
+
+// ---------- Shell code ----------
+
+/** Same-item 2-pack code is <single>B when free. Locked or taken codes return null (no reuse). */
+export function shellCodeFor(singleCode: unknown, takenCodes: readonly unknown[] = []): string | null {
+  const s = normCode(singleCode);
+  if (!s || s.endsWith(PACK_CODE_SUFFIX)) return null;
+  const code = s + PACK_CODE_SUFFIX;
+  if (isLockedPack(code) || isFrozenCoin(code)) return null;
+  if (takenCodes.map(normCode).includes(code)) return null;
+  return code;
+}
+
+// ---------- Floor and worth ----------
+
+export interface MemberUnitCost {
+  code: string;
+  qty: number;
+  landedUsd: number | null | undefined;
+  labelUsd?: number | null;
+  weightG?: number | null;
+  /** Current single price in cents (for the beats-singles check). */
+  singlePriceCents?: number | null;
+}
+
+/** Sum of plan 54 hard floors per member unit. Any unknown member floor -> null (refuse). */
+export function summedFloorCents(members: readonly MemberUnitCost[], channel: "ebay" | "site", adPct = 0): number | null {
+  if (!members.length) return null;
+  let sum = 0;
+  for (const m of members) {
+    const qty = toNum(m.qty);
+    if (qty === null || qty < 1 || !Number.isInteger(qty)) return null;
+    const f = hardFloorCents({ channel, landedUsd: m.landedUsd ?? null, labelUsd: m.labelUsd ?? null, weightG: m.weightG ?? null, adPct });
+    if (f === null) return null;
+    sum += f * qty;
+  }
+  return sum;
+}
+
+export interface WorthInput {
+  packPriceCents: number;
+  members: readonly MemberUnitCost[];
+  /** Pack outbound label; estimated from summed member weight when missing. */
+  packLabelUsd?: number | null;
+  adPct?: number | null;
+}
+export type WorthResult =
+  | { ok: true; floorCents: number; packProfitUsd: number; singlesProfitUsd: number }
+  | { ok: false; reason: "floor_unknown" | "below_floor" | "not_worth_selling"; floorCents: number | null; packProfitUsd: number | null; singlesProfitUsd: number | null };
+
+/**
+ * Worth selling = price above the summed plan 54 eBay floor AND plan 15 bar:
+ * expected pack profit >= $2 and at least the profit of selling the members as separate singles.
+ */
+export function checkWorth(i: WorthInput): WorthResult {
+  const adPct = isNum(i.adPct) && i.adPct >= 0 ? i.adPct : 0;
+  const floor = summedFloorCents(i.members, "ebay", adPct);
+  if (floor === null) return { ok: false, reason: "floor_unknown", floorCents: null, packProfitUsd: null, singlesProfitUsd: null };
+  if (!isNum(i.packPriceCents) || i.packPriceCents <= floor) {
+    return { ok: false, reason: "below_floor", floorCents: floor, packProfitUsd: null, singlesProfitUsd: null };
+  }
+  let landed = 0, weight = 0, weightKnown = true, singles = 0, singlesKnown = true;
+  for (const m of i.members) {
+    landed += (m.landedUsd as number) * m.qty;
+    const w = toNum(m.weightG);
+    if (w === null || w <= 0) weightKnown = false; else weight += w * m.qty;
+    const sp = toNum(m.singlePriceCents);
+    if (sp === null || sp <= 0) { singlesKnown = false; continue; }
+    const f = evaluatePriceFloor({ priceCents: sp, adPct, label: m.labelUsd ?? null, weightG: m.weightG ?? null, landed: m.landedUsd as number });
+    if (f.profit === null) singlesKnown = false; else singles += f.profit * m.qty;
+  }
+  const label = isNum(i.packLabelUsd) && i.packLabelUsd >= 0 ? i.packLabelUsd : (weightKnown ? estimateLabelCost(weight) : null);
+  if (label === null) return { ok: false, reason: "floor_unknown", floorCents: floor, packProfitUsd: null, singlesProfitUsd: null };
+  const p = evaluatePriceFloor({ priceCents: i.packPriceCents, adPct, label, landed: r2(landed) });
+  if (p.profit === null) return { ok: false, reason: "floor_unknown", floorCents: floor, packProfitUsd: null, singlesProfitUsd: null };
+  const packProfit = r2(p.profit);
+  const singlesProfit = singlesKnown ? r2(singles) : null;
+  if (packProfit < PROFIT_BAR_USD || singlesProfit === null || packProfit < singlesProfit) {
+    return { ok: false, reason: "not_worth_selling", floorCents: floor, packProfitUsd: packProfit, singlesProfitUsd: singlesProfit };
+  }
+  return { ok: true, floorCents: floor, packProfitUsd: packProfit, singlesProfitUsd: singlesProfit };
+}
+
+// ---------- Guards ----------
+
+export interface GuardMember {
+  code: string;
+  name?: string | null;
+  /** Must be exactly false to pass (fail closed). */
+  ebayDoNotList?: boolean | null;
+  backorder?: boolean | null;
+  hackOrder?: boolean | null;
+  openExperiment?: boolean | null;
+}
+export interface GuardInput {
+  packCode?: string | null;
+  packTitle?: string | null;
+  packDoNotList?: boolean | null;
+  members: readonly GuardMember[];
+  /** Item specifics values for the pack listing. */
+  specifics?: readonly unknown[] | null;
+}
+export type GuardResult = { ok: true } | { ok: false; reason: RefuseReason; code: string | null; term?: string | null };
+
+/** Fail-closed guards. Frozen coins, locked packs, DNL, backorder/hack-order, open experiments, VeRO-risk licensed terms. */
+export function checkGuards(g: GuardInput): GuardResult {
+  const codes = [normCode(g.packCode), ...g.members.map((m) => normCode(m.code))].filter(Boolean);
+  for (const c of codes) if (isFrozenCoin(c)) return { ok: false, reason: "frozen_coin", code: c };
+  const pc = normCode(g.packCode);
+  if (pc && isLockedPack(pc)) return { ok: false, reason: "locked_pack", code: pc };
+  if (!g.members.length) return { ok: false, reason: "do_not_list", code: pc || null };
+  if (pc && g.packDoNotList !== false) return { ok: false, reason: "do_not_list", code: pc };
+  for (const m of g.members) if (m.ebayDoNotList !== false) return { ok: false, reason: "do_not_list", code: normCode(m.code) };
+  for (const m of g.members) if (m.backorder === true || m.hackOrder === true) return { ok: false, reason: "backorder", code: normCode(m.code) };
+  for (const m of g.members) if (m.openExperiment === true) return { ok: false, reason: "open_experiment", code: normCode(m.code) };
+  const texts: Array<[string | null, unknown]> = [[pc || null, g.packTitle], ...g.members.map((m): [string | null, unknown] => [normCode(m.code), m.name]), ...(g.specifics ?? []).map((s): [string | null, unknown] => [pc || null, s])];
+  for (const [code, t] of texts) {
+    const ip = matchIpRisk(t);
+    if (ip.risk) return { ok: false, reason: "ip_risk", code, term: ip.term };
+  }
+  return { ok: true };
+}
+
+// ---------- Photos, stock, required fields ----------
+
+/** Real member photos only (never generated). */
+export function packPhotos(memberPhotoUrls: readonly unknown[] | null | undefined): string[] {
+  return filterRealPhotos(memberPhotoUrls);
+}
+
+/** Pack quantity from plan 48 get_channel_sync_available_qty. Null, error or <= 0 holds. */
+export function packQty(r: { data?: unknown; error?: unknown } | null | undefined): number | null {
+  if (!r || r.error) return null;
+  const n = toNum(Array.isArray(r.data) ? r.data[0] : r.data);
+  if (n === null || n <= 0) return null;
+  return Math.floor(n);
+}
+
+export const REQUIRED_FIELDS = ["title", "categoryId", "priceCents", "weightG", "condition"] as const;
+
+export function missingRequired(f: Record<string, unknown>): string[] {
+  return REQUIRED_FIELDS.filter((k) => {
+    const v = f[k];
+    if (k === "priceCents" || k === "weightG") { const n = toNum(v); return n === null || n <= 0; }
+    return str(v) === "";
+  });
+}
+
+export type HoldResult = { hold: false } | { hold: true; reason: HoldReason; detail?: string };
+
+export function holdReason(i: { photos: readonly string[]; qty: number | null; fields: Record<string, unknown> }): HoldResult {
+  if (!i.photos.length) return { hold: true, reason: "no_real_photos" };
+  if (i.qty === null || i.qty <= 0) return { hold: true, reason: "no_stock" };
+  const miss = missingRequired(i.fields);
+  if (miss.length) return { hold: true, reason: "missing_required_field", detail: miss.join(",") };
+  return { hold: false };
+}
+
+// ---------- Cap and dedupe ----------
+
+/** At most NIGHTLY_PACK_CAP pack listings per night. */
+export function capRemaining(createdTonight: number): number {
+  const n = isNum(createdTonight) && createdTonight > 0 ? Math.floor(createdTonight) : 0;
+  return Math.max(0, NIGHTLY_PACK_CAP - n);
+}
+
+export function easternDate(ms: number): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+}
+export function holdBellDedupeKey(packKey: string, ms: number): string { return HOLD_BELL_PREFIX + ":" + str(packKey) + ":" + easternDate(ms); }
+export function healthDedupeKey(ms: number): string { return HEALTH_FAIL_PREFIX + ":" + easternDate(ms); }
+
+// ---------- One-shot decision ----------
+
+export interface DecideInput {
+  start: StartInput;
+  guards: GuardInput;
+  worth: WorthInput;
+  photos: readonly unknown[];
+  qty: { data?: unknown; error?: unknown } | null | undefined;
+  fields: Record<string, unknown>;
+  createdTonight: number;
+}
+export type Decision =
+  | { action: "skip"; reason: SkipReason | "bad_source" }
+  | { action: "refuse"; reason: RefuseReason; code?: string | null }
+  | { action: "hold"; reason: HoldReason; detail?: string }
+  | { action: "publish"; qty: number; photos: string[]; floorCents: number; packProfitUsd: number };
+
+/** Order: start -> guards -> floor/worth -> holds -> cap. Publish without Confirm when everything passes. */
+export function decidePack(i: DecideInput): Decision {
+  const s = canStart(i.start);
+  if (!s.ok) return { action: "skip", reason: s.reason };
+  const g = checkGuards(i.guards);
+  if (!g.ok) return { action: "refuse", reason: g.reason, code: g.code };
+  const w = checkWorth(i.worth);
+  if (!w.ok) return { action: "refuse", reason: w.reason };
+  const photos = packPhotos(i.photos);
+  const qty = packQty(i.qty);
+  const h = holdReason({ photos, qty, fields: i.fields });
+  if (h.hold) return { action: "hold", reason: h.reason, detail: h.detail };
+  if (capRemaining(i.createdTonight) <= 0) return { action: "skip", reason: "cap_reached" };
+  return { action: "publish", qty: qty as number, photos, floorCents: w.floorCents, packProfitUsd: w.packProfitUsd };
+}

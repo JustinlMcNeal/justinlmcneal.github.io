@@ -221,6 +221,7 @@ import {
   type NightlyProduct as PriceNightlyProduct,
   type NightlyTrial as PriceNightlyTrial,
 } from "../_shared/priceOfferOptimizeNightly.ts";
+import { PULSE_MODE as BUNDLE_LISTING_PULSE_MODE, runBundleListingCreatePulse } from "../_shared/bundleListingCreate.ts";
 import { isParcelMode, type ParcelMode } from "../_shared/brainParcelInboundCore.ts";
 import { runParcelMode } from "../_shared/brainParcelInbound.ts";
 import { collectTickFailures, SELLER_OFFER_AUTO_MODE, SELLER_OFFER_TICK_MODE, writeSellerOfferHealthNote } from "../_shared/brainSellerOffer.ts";
@@ -251,7 +252,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
 /** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode | SiteActMode | TrialMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode | SiteActMode | TrialMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -2759,6 +2760,8 @@ Deno.serve(async (req) => {
       ? "listing_photo_optimize"
       : body?.mode === "price_offer_optimize"
       ? "price_offer_optimize"
+      : body?.mode === "bundle_listing_create"
+      ? "bundle_listing_create"
       : body?.mode === "seller_offer_tick"
       ? "seller_offer_tick"
       : body?.mode === "eval_weekly"
@@ -3153,6 +3156,27 @@ Deno.serve(async (req) => {
       return json({ ok: false, mode: "price_offer_optimize", error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", written: 0 }, 403);
     }
     const res = await runPriceOfferOptimize(service, { dryRun, force: reqBody.force === true, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
+    return json(res.body, res.http);
+  }
+
+  // brain/53-bundle-listing-create phase 4 — bundle_listing_create (light). Real runs: cron secret or the exact
+  // service key; an admin JWT may only dry_run. 5 AM ET hour guard (dry_run / force skip it). Dispatches BEFORE
+  // runAllSensors. Calls brain-safe-act bundle_create_auto once; a failed call writes one health note per ET day.
+  if (mode === "bundle_listing_create") {
+    if (adminUserId && !dryRun) {
+      return json({ ok: false, mode: BUNDLE_LISTING_PULSE_MODE, error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", published: 0 }, 403);
+    }
+    const res = await runBundleListingCreatePulse(service, {
+      dryRun,
+      force: reqBody.force === true,
+      isTest: reqBody.is_test === true,
+      markId: typeof reqBody.mark_id === "string" ? reqBody.mark_id : null,
+      supabaseUrl,
+      serviceKey: supabaseServiceKey,
+      cronSecret,
+      // deno-lint-ignore no-explicit-any
+      insertDecision: (svc: any, row: any) => insertDecision(svc, row),
+    });
     return json(res.body, res.http);
   }
 

@@ -359,6 +359,7 @@ import {
 import { LISTING_AUTO_MODE, runListingAuto } from "../_shared/listingTextOptimize.ts";
 import { IMAGE_AUTO_MODE, runImageAuto } from "../_shared/listingPhotoOptimize.ts";
 import { PRICE_AUTO_APPLY_MODE, runPriceAutoApply } from "../_shared/priceOfferOptimize.ts";
+import { BUNDLE_CREATE_AUTO_MODE, runBundleCreateAuto } from "../_shared/bundleListingCreate.ts";
 import { runSellerOfferAuto, runSellerOfferConfirm, runSellerOfferPreview, SELLER_OFFER_AUTO_MODE } from "../_shared/brainSellerOffer.ts";
 import { ACT_TYPE as LISTING_TEXT_AUTO_ACT } from "../_shared/listingTextOptimizeCore.ts";
 import {
@@ -4531,6 +4532,8 @@ async function handleListingCreateAuto(
   // deno-lint-ignore no-explicit-any
   body: any,
   ctx: ListingCtx,
+  // brain/53 phase 4: internal only (bundle_create_auto); never read from a request body.
+  bundleOpts?: { bundlePack?: boolean },
 ): Promise<Response> {
   const now = new Date();
   const base: Record<string, unknown> = { mode: LISTING_CREATE_AUTO_MODE, published: false, ebay_create_call: false };
@@ -4635,7 +4638,10 @@ async function handleListingCreateAuto(
   facts.received_at = received.at;
   const proofBypass = proofResume && ladder.action === "resume_publish";
   facts.proof_resume = proofBypass;
-  if (!proofBypass && !isGoLiveEligible(received.at, goLive.at)) {
+  // brain/53 phase 4: a bundle pack shell has no receive row; only bundle_create_auto sets bundlePack.
+  const packBypass = bundleOpts?.bundlePack === true;
+  facts.bundle_pack = packBypass;
+  if (!proofBypass && !packBypass && !isGoLiveEligible(received.at, goLive.at)) {
     return await skip(BEFORE_GO_LIVE, goLive.error ?? (goLive.at ? `received ${received.at ?? "never"} < go_live ${goLive.at}` : "go_live_at not set"));
   }
 
@@ -8130,8 +8136,35 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
       console.log(LOG_PREFIX, SELLER_OFFER_AUTO_MODE, r.body?.ok === true ? "ok" : String(r.body?.error ?? r.body?.skipped ?? "refused"));
       return json(r.body, r.status);
     }
+    if (autoBody?.mode === BUNDLE_CREATE_AUTO_MODE) {
+      // brain/53 phase 4: nightly bundle pack (shell + virtual bundle rules + plan 48 qty) published through the
+      // plan 52 listing_create_auto path. Away gate first (it creates and publishes). Never ends a listing.
+      const bundleService = createClient(supabaseUrl, supabaseServiceKey);
+      const awayBundle = await listingCreateAutoAwayRefusal(bundleService);
+      if (awayBundle) return awayBundle;
+      const bundleCtx: ListingCtx = {
+        supabaseUrl,
+        supabaseAnonKey: supabaseServiceKey, // apikey must match the non-JWT service bearer at the gateway (brain/49 p7)
+        authHeader: `Bearer ${supabaseServiceKey}`,
+      };
+      const r = await runBundleCreateAuto(bundleService, autoBody, {
+        insertDecision: (svc, row) => insertDecision(svc, row as DecisionInsert),
+        publish: async (packProductId) => {
+          const res = await handleListingCreateAuto(bundleService, { product_id: packProductId }, bundleCtx, { bundlePack: true });
+          let parsed: Record<string, unknown> | null = null;
+          try {
+            parsed = await res.json();
+          } catch {
+            parsed = null;
+          }
+          return { http: res.status, body: parsed };
+        },
+      });
+      console.log(LOG_PREFIX, BUNDLE_CREATE_AUTO_MODE, r.body?.ok === true ? "ok" : String(r.body?.error ?? "refused"));
+      return json(r.body, r.status);
+    }
     if (autoBody?.mode !== "listing_create_auto") {
-      return refuse("auto_caller_mode_refused", "Cron and service-key callers may run only listing_create_auto, listing_auto, price_auto_apply, seller_offer_auto or image_auto.", {}, 403);
+      return refuse("auto_caller_mode_refused", "Cron and service-key callers may run only listing_create_auto, listing_auto, price_auto_apply, seller_offer_auto, image_auto or bundle_create_auto.", {}, 403);
     }
     const autoService = createClient(supabaseUrl, supabaseServiceKey);
     // Away mode refuses (listing_create_confirm and listing_create_publish are in AWAY_PRICE_ACTS; unreadable refuses).
@@ -8161,6 +8194,10 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     body = await req.json();
   } catch {
     return refuse("invalid_json", "Body must be JSON: { mode, notification_id } or { mode: \"undo\", act_log_id }.", {}, 400);
+  }
+  if (body?.mode === "bundle_create_auto") {
+    // brain/53 phase 4: the automatic bundle pack run is cron secret or exact service key only (handled before admin auth).
+    return refuse("unauthorized", "bundle_create_auto runs only from the cron secret or the service key.", { mode: "bundle_create_auto" }, 401);
   }
   const mode: Mode | null = body?.mode === "preview"
     ? "preview"

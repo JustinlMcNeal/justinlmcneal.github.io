@@ -307,6 +307,15 @@ export const AUTOMATION_GROUPS = [
         plan: "54",
       },
       {
+        name: "Bundle pack listing create",
+        when: "Daily at 5:30 AM ET (cron brain-bundle-listing-create-daily), once armed in plan 53 phase 5",
+        does: "Turns a team mark or a passing profit check into a pack listing after the single is live: creates the missing pack product, one variant and virtual bundle rules, takes pack quantity only from channel sync, and publishes on eBay and the KK site without Confirm. At most 2 packs a night; price must beat the summed hard profit floor of the members. Never bundles frozen coins, locked packs, do-not-list, backorder or licensed items; real photos only; never ends a listing. A missing piece holds the pack with one bell a day.",
+        status: "off",
+        now: "Built in plan 53 phase 4 (brain-ebay-pulse bundle_listing_create, brain-safe-act bundle_create_auto). Not deployed or scheduled yet; flag bundle_listing_auto seeded false.",
+        later: "KK Listings/Merch watches bundle_draft hold bells and the health bell.",
+        plan: "53",
+      },
+      {
         name: "Bounded price auto",
         when: "Only after the trust milestone and an auto flag",
         does: "Would reprice without Confirm. The mode exists and refuses every call.",
