@@ -4,7 +4,7 @@
 
 **Done when:** `v_brain_visibility_triage` is live and a SELECT returns the ranked queue; the Tools section shows the funnel, queue, cause and owner per listing on a phone-width layout; `VISIBILITY-FINDINGS.md` records cohort A and B causes; a dry `mode:"visibility"` run writes no listing; any live category or specifics fix is within the cap, logged with undo and tracked as a plan 45 experiment (or 0 changes with a reason); no scraping, no spend, and no do-not-list, backorder or frozen-coin SKU was touched. Every earlier PHASES row is Done.
 
-**Status:** Waiting (after 60 Done)
+**Status:** Active
 
 **Auto-chain:** on
 
