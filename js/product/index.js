@@ -1,6 +1,7 @@
 // /js/product/index.js
 import { initNavbar } from "../shared/navbar.js";
 import { initFooter } from "../shared/footer.js";
+import { recordSiteView } from "../shared/siteTraffic.js";
 
 import {
   fetchProductBySlug,
@@ -617,6 +618,11 @@ async function initProductPage() {
 
     show(els.loading, false);
     show(els.wrap, true);
+
+    // KK Brain first-party product view (never blocks render)
+
+    recordSiteView({ productCode: product.code });
+
 
     // Meta Pixel: ViewContent
     if (typeof fbq === "function") {

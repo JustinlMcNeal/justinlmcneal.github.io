@@ -7,7 +7,7 @@
  * #policy land on #tools and scroll to that section.
  */
 
-export const TAB_IDS = ["activity", "performance", "gate", "usage", "chat", "support", "site", "tools"];
+export const TAB_IDS = ["activity", "performance", "gate", "usage", "chat", "support", "site", "traffic", "tools"];
 export const DEFAULT_TAB = "activity";
 export const RETIRED_TABS = ["today", "decisions", "experiments", "revive", "acts"];
 /** Old floating-section hashes that now live inside the Tools tab. */

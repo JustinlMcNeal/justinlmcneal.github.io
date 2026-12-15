@@ -20,6 +20,7 @@ const LOADERS = {
   chat: () => import("./chat.js"), // plan 11 phase 7
   support: () => import("./support.js"), // plan 12 phase 7
   site: () => import("../brainSite.js"), // plan 17 phase 8
+  traffic: () => import("./traffic.js"), // plan 44 phase 7
   // tools: static panel (plan 56 phase 6); brainSourcing.js + policyPaste.js self-mount.
 };
 
