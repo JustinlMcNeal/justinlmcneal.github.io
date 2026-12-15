@@ -4,9 +4,9 @@
 
 **Done when:** `#activity` is the default Brain tab; Today / Decisions / Experiments / Revive / Acts are removed from the tab bar (old hashes redirect to `#activity`); a live feed shows proposal → Justin approve/deny → acted write as linked rows where that path exists; filters cover type, department, status, SKU, date, and noise; seller offers link to the listing/offer surface without requiring new eBay OAuth scopes for buyer identity; **Find supplier alts** and **Policy notice** are no longer always-visible sections under the Brain card — they live on a **Tools** tab (`#tools`) as two sections in one panel; Scores / Gate / Usage / Chat / Support / Site / Crew / Market / Tools stay; `EVIDENCE.md` records a phone + desktop pass; indexes Done.
 
-**Status:** Done (2026-12-14)
+**Status:** Active
 
-**Auto-chain:** off
+**Auto-chain:** on
 
 **Gated phases:** 5, 7
 
