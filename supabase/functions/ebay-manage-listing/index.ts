@@ -615,7 +615,7 @@ function missingItemSpecificNames(data: unknown): string[] {
 
 function normalizeProductAspects(aspects: unknown, title?: unknown, requiredAspectNames: string[] = []): Record<string, unknown> {
   const normalized = isRecord(aspects) ? { ...aspects } : {};
-  for (const aspectName of ["Brand", "Type", "Department", ...requiredAspectNames]) {
+  for (const aspectName of ["Brand", "Type", "Department", "Color", ...requiredAspectNames]) {
     if (!hasAspectValue(normalized, aspectName)) normalized[aspectName] = [defaultRequiredAspectValue(aspectName, title)];
   }
   return normalized;
@@ -631,7 +631,7 @@ async function ensureInventoryItemRequiredAspects(accessToken: string, sku: stri
   const item = currentItem.data;
   const product = isRecord(item.product) ? { ...item.product } : {};
   const before = isRecord(product.aspects) ? product.aspects : {};
-  const required = ["Brand", "Type", "Department", ...requiredAspectNames].filter((name, index, arr) => arr.findIndex((v) => v.toLowerCase() === name.toLowerCase()) === index);
+  const required = ["Brand", "Type", "Department", "Color", ...requiredAspectNames].filter((name, index, arr) => arr.findIndex((v) => v.toLowerCase() === name.toLowerCase()) === index);
   const after = normalizeProductAspects(before, product.title, requiredAspectNames);
   const missingAspects = required.filter((name) => !hasAspectValue(before, name));
   if (!missingAspects.length) return { ok: true, repaired: false };
@@ -2506,11 +2506,21 @@ serve(async (req) => {
       if (!inventoryItemGroupKey) throw new Error("inventoryItemGroupKey is required");
       if (!variantSKUs?.length) throw new Error("variantSKUs array is required");
 
+      const groupAspects = normalizeProductAspects(aspects, title);
+      // eBay rejects Color in common aspects when Color is the variation specification.
+      const variesNames = Array.isArray((variesBy as { specifications?: Array<{ name?: string }> } | undefined)?.specifications)
+        ? ((variesBy as { specifications: Array<{ name?: string }> }).specifications).map((s) => String(s?.name || "").toLowerCase())
+        : [];
+      if (variesNames.includes("color")) {
+        for (const key of Object.keys(groupAspects)) {
+          if (key.toLowerCase() === "color") delete groupAspects[key];
+        }
+      }
       const groupBody: Record<string, unknown> = {
         title: title || "",
         description: description || "",
         imageUrls: imageUrls || [],
-        aspects: normalizeProductAspects(aspects, title),
+        aspects: groupAspects,
         variantSKUs,
         variesBy: variesBy || {},
       };
