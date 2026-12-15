@@ -127,6 +127,10 @@ function legendHtml(model) {
 }
 
 function section(title, body) {
+  return '<div class="min-w-0"><p class="text-[11px] font-bold uppercase text-gray-500">' + esc(title) + "</p>" + body + "</div>";
+}
+
+function changesHtml(model, sku) {
   const items = [];
   for (const m of [...model.markers].reverse()) for (const it of m.items) items.push({ day: m.day, it });
   if (!items.length) return "";

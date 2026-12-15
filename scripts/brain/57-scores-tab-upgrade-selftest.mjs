@@ -132,4 +132,55 @@ st.ctl = { busy: () => false, track() {}, state: () => null };
 scoreRows = [];
 ok((await softRefresh(panel, st)) === false && st.rows.length === 6, "empty/failed read keeps last good rows");
 
+
+// 2026-12-15 regression (live ReferenceError: changesHtml is not defined): render the chart block and the
+// expand body on sample data, and scan the Performance modules for calls to undeclared identifiers.
+{
+  const { readFileSync } = await import("node:fs");
+  const here = new URL(".", import.meta.url);
+  const { chartHtml } = await import("../../js/admin/brain/performanceChart.js");
+  const { expandHtml } = await import("../../js/admin/brain/performanceExpand.js");
+  const now = new Date("2026-12-15T15:00:00Z");
+  const chart = {
+    sku: "KK-0001",
+    history: [{ platform: "overall", score_date: "2026-12-10", score: 40 }, { platform: "overall", score_date: "2026-12-14", score: 45 }],
+    lines: [{ order_date: "2026-12-13T15:00:00Z", quantity: 2 }],
+    changes: [{ kind: "write", status: "applied", lever: "price", action_type: "ebay_price", ts: "2026-12-13T15:00:00Z", sku: "KK-0001", title_raw: "Price change" }],
+  };
+  const rendered = chartHtml(chart, "overall", "30", now);
+  ok(rendered.includes("<svg") && rendered.includes(">Changes<"), "chartHtml renders the svg and the Changes section");
+  for (const d of [undefined, { sku: "KK-0001", failed: true }, { sku: "KK-0001", history: [], lines: [], changes: [] }]) {
+    ok(typeof chartHtml(d, "overall", "30", now) === "string", "chartHtml renders loading/failed/empty states");
+  }
+  const expand = { sku: "KK-0001", experiments: [{ sku: "KK-0001", platform: "ebay", lever: "title", started_at: "2026-12-12T14:00:00Z", window_days: 14, days_in: 4, days_left: 10, metrics_before: { baseline_units_per_day: 0.5, score_ebay: 40 } }], proposals: [] };
+  const ex = expandHtml(expand, () => null, chart);
+  ok(ex.includes("Open experiments") && ex.includes("data-perf-progress") && ex.includes("day 4 of 14"), "expandHtml renders experiments with the day progress strip");
+  ok(typeof expandHtml(expand, () => null, undefined) === "string" && typeof expandHtml(null) === "string", "expandHtml renders while chart data loads");
+
+  const BUILTIN = new Set(("if for while switch catch return typeof function await import new in of do else try finally throw void delete instanceof yield async " +
+    "Math Number String Boolean Array Object JSON Date Map Set WeakMap Promise RegExp Error TypeError Intl isNaN isFinite parseInt parseFloat " +
+    "encodeURIComponent decodeURIComponent setTimeout clearTimeout setInterval console structuredClone Symbol BigInt").split(" "));
+  const undefinedCalls = (src) => {
+    let s = src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:])\/\/.*$/gm, "$1 ");
+    s = s.replace(/`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, '""');
+    const decl = new Set();
+    const add = (n) => { n = String(n || "").trim().replace(/^\.\.\./, "").split("=")[0].trim(); if (/^[A-Za-z_$][\w$]*$/.test(n)) decl.add(n); };
+    for (const m of s.matchAll(/\b(?:function\s*\*?\s*|class\s+)([A-Za-z_$][\w$]*)/g)) decl.add(m[1]);
+    for (const m of s.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) decl.add(m[1]);
+    for (const m of s.matchAll(/\b(?:const|let|var)\s*[\{\[]([^}\]]*)[\}\]]/g)) for (const p of m[1].split(",")) add(p.split(":").pop());
+    for (const m of s.matchAll(/import\s+([\s\S]*?)\s+from/g)) for (const p of m[1].replace(/[\{\}\*]/g, " ").split(/,|\s+as\s+|\s+/)) add(p);
+    for (const m of s.matchAll(/\(([^()]*)\)\s*=>/g)) for (const p of m[1].split(",")) add(p);
+    for (const m of s.matchAll(/([A-Za-z_$][\w$]*)\s*=>/g)) decl.add(m[1]);
+    for (const m of s.matchAll(/function[^(]*\(([^)]*)\)/g)) for (const p of m[1].split(",")) for (const q of p.replace(/[\{\}\[\]]/g, ",").split(",")) add(q.split(":").pop());
+    for (const m of s.matchAll(/catch\s*\(\s*([A-Za-z_$][\w$]*)/g)) decl.add(m[1]);
+    const bad = new Set();
+    for (const m of s.matchAll(/(^|[^\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (!decl.has(m[2]) && !BUILTIN.has(m[2])) bad.add(m[2]);
+    return [...bad];
+  };
+  for (const f of ["performanceChart.js", "performanceExpand.js", "performanceProgress.js", "performanceChartData.js", "scores.js"]) {
+    const bad = undefinedCalls(readFileSync(new URL("../../js/admin/brain/" + f, here), "utf8"));
+    ok(bad.length === 0, f + " has no calls to undeclared identifiers" + (bad.length ? ": " + bad.join(", ") : ""));
+  }
+}
+
 console.log("57 scores-tab-upgrade selftest: " + n + " checks passed");

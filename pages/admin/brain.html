@@ -182,12 +182,12 @@
 
   <div id="kkFooterMount"></div>
 
-  <script type="module" src="/js/admin/brain/index.js?v=20261215grid"></script>
-  <script type="module" src="/js/admin/brainSourcing.js?v=20261215grid"></script>
-  <script type="module" src="/js/admin/brain/policyPaste.js?v=20261215grid"></script>
-  <script type="module" src="/js/admin/brain/marketIntel.js?v=20261215grid"></script>
-  <script type="module" src="/js/admin/brainSeasons.js?v=20261215grid"></script>
-<script type="module" src="/js/shared/pwa.js?v=20261215grid"></script>
+  <script type="module" src="/js/admin/brain/index.js?v=20261215fix"></script>
+  <script type="module" src="/js/admin/brainSourcing.js?v=20261215fix"></script>
+  <script type="module" src="/js/admin/brain/policyPaste.js?v=20261215fix"></script>
+  <script type="module" src="/js/admin/brain/marketIntel.js?v=20261215fix"></script>
+  <script type="module" src="/js/admin/brainSeasons.js?v=20261215fix"></script>
+<script type="module" src="/js/shared/pwa.js?v=20261215fix"></script>
 <!-- Crew tab wiring (brain/38-crew-bots-and-mobile phase 9). index.js TAB_IDS does not list crew, so this script owns its show/hide. Read-only: never calls brain-safe-act. -->
 <script type="module">
   import { mount as mountCrew } from "/js/admin/brain/crewMobile.js";
@@ -230,7 +230,7 @@
 <!-- Performance tab fallback (plan 57 follow-up, 2026-12-14): a browser holding a pre-plan-57 index.js/tabs.js (Cloudflare max-age 4h, scripts had no ?v) never wired tab-performance. If a Performance click or #performance hash leaves the button unselected, this shows the panel and mounts the versioned scores.js. replaceState fires no hashchange, so stale modules do not bounce it back. With current modules the button is selected synchronously, so this does nothing. -->
 <script>
 (function () {
-  var V = "?v=20261215grid";
+  var V = "?v=20261215fix";
   function parts() { return { btn: document.getElementById("tab-performance"), panel: document.querySelector('[data-panel="performance"]') }; }
   function show() {
     var p = parts();

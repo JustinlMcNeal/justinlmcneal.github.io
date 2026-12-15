@@ -8,7 +8,7 @@
 
 import { invokeSafeAct as clientSafeAct, safeActMessage } from "./client.js";
 import { describe } from "./activityCopy.js";
-import { progressHtml } from "./performanceProgress.js?v=20261215grid";
+import { progressHtml } from "./performanceProgress.js?v=20261215fix";
 import {
   choiceFor, choiceHtml, confirmBody, loadNotifs, noChoiceHtml, noChoiceReason, notifFor, previewBody, previewOk,
 } from "./activity.js";

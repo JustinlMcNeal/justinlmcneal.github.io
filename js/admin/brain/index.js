@@ -14,7 +14,7 @@ export { TAB_IDS, tabFromHash };
 
 const LOADERS = {
   activity: () => import("./activity.js"), // plan 56 phase 3
-  performance: () => import("./scores.js?v=20261215grid"), // plan 57 phase 2 (was #scores)
+  performance: () => import("./scores.js?v=20261215fix"), // plan 57 phase 2 (was #scores)
   gate: () => import("./gate.js"),
   usage: () => import("./usage.js"),
   chat: () => import("./chat.js"), // plan 11 phase 7
