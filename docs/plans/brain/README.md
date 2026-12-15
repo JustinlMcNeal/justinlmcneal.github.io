@@ -67,7 +67,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`57-scores-tab-upgrade/`](57-scores-tab-upgrade/) | Done (2026-12-14) | Performance tab: dense rows, proposals+Approve, multi-metric chart, experiment-end rescore |
 | [`58-autonomous-revive-qty-promos/`](58-autonomous-revive-qty-promos/) | Done | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
 | [`59-site-marketing-campaigns/`](59-site-marketing-campaigns/) | Backlog (Not started) | KK site marketing campaigns: goal + window + tactics (fire sale, consented SMS, banner, coupon), lift vs baseline, consent gaps, owner go per send |
-| [`60-ebay-label-cost-cut/`](60-ebay-label-cost-cut/) | Active | Cut eBay label cost: Shippo rate quotes per weight tier, cheaper-service picker, capped shipping-service changes with undo. Label spend is 3.7x net profit on 88 orders |
+| [`60-ebay-label-cost-cut/`](60-ebay-label-cost-cut/) | Done (2026-12-15) | Cut eBay label cost: Shippo rate quotes per weight tier, cheaper-service picker, capped shipping-service changes with undo. Label spend is 3.7x net profit on 88 orders |
 | [`61-ebay-visibility-triage/`](61-ebay-visibility-triage/) | Waiting (after 60 Done) | Triage why 24 of 46 eBay listings get under 50 impressions (13,924 impressions, 54 views in 30 days): lost-click queue, cause and owner, official-API rank probe, capped category/specifics fixes |
 
 **Status** values: `Not started` · `Active` · `Paused` · `Done (YYYY-MM-DD)`. Keep in sync with the top index and each plan README — [`.cursor/rules/plans.mdc`](../../../.cursor/rules/plans.mdc).

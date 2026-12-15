@@ -4,9 +4,9 @@
 
 **Done when:** `v_brain_label_cost` is live and a SELECT returns per-SKU label spend; the Tools section shows label spend vs net profit and the suggested service per SKU on a phone-width layout; `LABEL-FINDINGS.md` names which weight tiers are go / no-go from real rate quotes; any live shipping change is within the cap, logged with undo and tracked as a plan 45 experiment (or 0 changes with a recorded reason); no label was bought by the Brain; no do-not-list, backorder or frozen-coin SKU was touched. Every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-15)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 5 (apply, deploy, evidence, capped live shipping-service change), 6 (runbook, scoped push + close)
 
@@ -51,3 +51,8 @@ Plans 47 and 25 count the label cost as a profit input. Plan 54 tunes price, ads
 - Live eBay shipping-service writes: max 3 per day, 10 total, undo kept, plan 45 experiment per change, restore losers.
 - New view: security_invoker, revoke PUBLIC/anon, GRANT SELECT admin/service_role. Migrations `20270245*` (free on 2026-12-15; last used is `20270244`).
 - No new cron. UI is a section in the existing Tools tab; no new tab.
+
+
+## Phase 1 findings
+
+2026-12-15: see [LABEL-FINDINGS.md](LABEL-FINDINGS.md). Today: 88 orders, 86 labels $495.85, net $132.40; light (<= 85 g) listable labels 22 / $127.11. Ground Advantage is already the cheapest parcel service, so 86-210 g tiers and non-flat light items are no-go. Only cut: eBay Standard Envelope ($1.07 paid on KK-0067) for flat (<= 1/4 in), <= 85 g, <= $20 SKUs, go only for SKUs confirmed flat (likely KK-0018, KK-0019, KK-0032, KK-0015). Shippo live quotes not run (key is server-side only); evidence is paid labels.
