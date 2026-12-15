@@ -4,7 +4,7 @@
 
 **Done when:** `v_brain_label_cost` is live and a SELECT returns per-SKU label spend; the Tools section shows label spend vs net profit and the suggested service per SKU on a phone-width layout; `LABEL-FINDINGS.md` names which weight tiers are go / no-go from real rate quotes; any live shipping change is within the cap, logged with undo and tracked as a plan 45 experiment (or 0 changes with a recorded reason); no label was bought by the Brain; no do-not-list, backorder or frozen-coin SKU was touched. Every earlier PHASES row is Done.
 
-**Status:** Waiting (after 37 Done)
+**Status:** Active
 
 **Auto-chain:** on
 
