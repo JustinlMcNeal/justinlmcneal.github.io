@@ -83,7 +83,7 @@ import {
 import { checkDoNotList, loadListingGuardRow } from "./brainListingGuard.ts";
 import { checkActGate, checkAwayGate, countActWritesToday, easternDayStartIso, hasGlobalCap, loadGovernorState } from "./brainGovernor.ts";
 import { easternDateKey } from "./brainGovernorCore.ts";
-import { activateExperiment, baselineFromOrders, loadSellableByProductId, loadSkuScores, loadWindowOrders, proposeExperiment } from "./brainExperiment.ts";
+import { activateExperiment, baselineFromOrders, gateOpenExperimentForWrite, loadSellableByProductId, loadSkuScores, loadWindowOrders, proposeOrMatchExperiment } from "./brainExperiment.ts";
 import { windowFor } from "./brainExperimentCore.ts";
 import { insertDecision, transitionDecision } from "./brainLog.ts";
 import {
@@ -993,7 +993,7 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
     siteOnly: product.site_only_backorder !== false,
     listingId: str(product.ebay_listing_id) || null,
     offerId: str(product.ebay_offer_id) || null,
-    openExperiment: (Array.isArray(open.data) ? open.data : []).length > 0,
+    openExperiment: (Array.isArray(open.data) ? open.data : []).some((r: { status?: string }) => String(r?.status ?? "") === "active"),
     lastTextChangeAt: lastText,
     lastLeverChangeAt,
     campaignIds: [],
@@ -1057,6 +1057,12 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
   }
   if (LEVER_CHANNEL[lever] !== channelReq) return refusal("channel_mismatch", "The lever does not belong to this channel.", base);
   base.lever = lever;
+  {
+    const expSku = code || ebaySku;
+    const openGate = gateOpenExperimentForWrite(open.data ?? [], EXPERIMENT_LEVER[lever].lever, expSku);
+    if (!openGate.ok) return refusal("open_experiment", "Not eligible for an automatic change: open_experiment.", { ...base, detail: openGate.code });
+    (base as Record<string, unknown>).matched_experiment_id = openGate.matchedId;
+  }
   if (leverInChurn(cand, lever, nowMs)) return refusal("lever_churn", "This lever changed on this listing in the last 14 days.", base);
 
   // 8) Gate (kill switch, flag unless is_test, away mode except Best Offer, lever daily cap, nightly cap).
@@ -1256,7 +1262,7 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
       if (channelReq === "site") {
         metricsBefore = { source: "site_orders", baseline_units: profit90?.units ?? 0, baseline_orders: profit90?.orders ?? 0, baseline_profit_per_unit_cents: profit90?.profitPerUnitCents ?? null, baseline_days: PROFIT_DAYS, baseline_units_per_day: Math.round(((profit90?.units ?? 0) / PROFIT_DAYS) * 1000) / 1000 };
       }
-      const p = await proposeExperiment(service, {
+      const p = await proposeOrMatchExperiment(service, (base.matched_experiment_id as string | null | undefined) ?? null, {
         sku: code || ebaySku,
         lever: expLever.lever,
         platform: expLever.platform,

@@ -55,7 +55,7 @@ import {
   loadSellableByProductId,
   loadSkuScores,
   loadWindowOrders,
-  proposeExperiment,
+  gateOpenExperimentForWrite, proposeOrMatchExperiment,
   windowFor,
 } from "./brainExperiment.ts";
 import { insertDecision, transitionDecision } from "./brainLog.ts";
@@ -543,8 +543,12 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
   // 3) Context reads (each fails closed).
   const stock = await loadSellableByProductId(service, [productId]).catch((e: unknown) => ({ error: errMsg(e) }));
   if (!(stock instanceof Map)) return refusal("stock_unreadable", "Could not read sellable stock.", { ...base, detail: (stock as { error: string }).error });
-  const open = await service.from("brain_experiments").select("id").eq("sku", sku).in("status", ["proposed", "active"]).eq("is_test", false).limit(1);
+  const expSku = str(product.code) || sku;
+  const open = await service.from("brain_experiments").select("id, sku, lever, status").in("sku", [...new Set([expSku, sku].filter(Boolean))]).in("status", ["proposed", "active"]).eq("is_test", false).limit(5);
   if (open.error) return refusal("experiments_unreadable", "Could not check open experiments.", { ...base, detail: errMsg(open.error) });
+  const openGate = gateOpenExperimentForWrite(open.data ?? [], EXPERIMENT_LEVER, expSku);
+  if (!openGate.ok) return refusal("open_experiment", "Listing is not eligible: open_experiment.", { ...base, detail: openGate.code });
+  const matchedExperimentId = openGate.matchedId;
   const trials = await loadTrials(service, productId);
   if (trials.error) return refusal("trials_unavailable", "Could not read brain_listing_text_trials (migration 20270234 applied?).", { ...base, detail: trials.error });
   const champs = await loadChampions(service, productId);
@@ -581,7 +585,7 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
     site_only_backorder: product.site_only_backorder,
     ebay_item_group_key: product.ebay_item_group_key,
     sellable_qty: stock.get(productId) ?? 0,
-    has_open_experiment: Array.isArray(open.data) && open.data.length > 0,
+    has_open_experiment: false,
     trials: realTrials.filter((t) => t.kind === "forward" && WRITTEN_STATUSES.includes(str(t.status))).map((t) => ({ kind: t.kind, written_at: t.written_at })),
     recorded_title: recordedText(trials.rows, "ebay_title"),
     recorded_description: recordedText(trials.rows, "ebay_description"),
@@ -775,8 +779,8 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
   const windowDays = windowFor(EXPERIMENT_LEVER);
   if (readBackOk) {
     try {
-      const p = await proposeExperiment(service, {
-        sku,
+      const p = await proposeOrMatchExperiment(service, matchedExperimentId, {
+        sku: expSku,
         lever: EXPERIMENT_LEVER,
         platform: "ebay",
         hypothesis: "A clearer eBay " + (lever === "ebay_title" ? "title" : "description") + " lifts settled profit on " + sku,

@@ -255,7 +255,10 @@ export function buildNotificationRows(
       if (!(hasRevive && NOTIFY_KEEP_INFO_IDS.has(item.id))) continue;
     }
     // Plan 58: revive rows keep one undated key per SKU ('revive-KK-0001', 'revive-more').
-    const dedupe_key = item.theme === "revive" ? item.id : `${createdForDate}:${item.id}`;
+    // Site fire-sale same idea: one open info proposal per SKU, not a new dated copy every night.
+    const undated =
+      item.theme === "revive" || String(item.id || "").startsWith("site-fire-sale-");
+    const dedupe_key = undated ? item.id : `${createdForDate}:${item.id}`;
     if (seen.has(dedupe_key)) continue;
     seen.add(dedupe_key);
     rows.push({

@@ -21,7 +21,7 @@ async function check(name, fn) {
 }
 
 const NOW = new Date("2026-12-09T12:00:00Z");
-const ALLOWED = new Set(["v_order_summary_plus", "promotions", "reviews", "cta_label_scans", "products"]);
+const ALLOWED = new Set(["v_order_summary_plus", "promotions", "reviews", "cta_label_scans", "products", "brain_experiments"]);
 
 // Fake read-only client. tables: name -> {data, error} or (filters) => {data, error}. No write methods exist.
 function fakeClient(tables, opts = {}) {
@@ -170,6 +170,13 @@ await check("fire sale: only candidates clearing ~$2 after 20% / 14d, in stock, 
   assert.equal(s.fireSaleProfitCents(null, 5), null);
   // $20 -> 1600c sale, fee round(46.4)+30=76, cost 500 -> 1024
   assert.equal(s.fireSaleProfitCents(20, 5), 1024);
+});
+
+await check("fire sale: skips SKUs with an open experiment", async () => {
+  const t = base();
+  t.brain_experiments = { data: [{ sku: "KK-0100", status: "active", is_test: false }], error: null };
+  const items = await s.sensorSiteFireSale(fakeClient(t));
+  assert.deepEqual(items.map((i) => i.sku), []);
 });
 
 await check("backorder: missing column -> no items, no throw", async () => {

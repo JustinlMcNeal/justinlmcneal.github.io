@@ -263,7 +263,9 @@ function activeStock(p: ProductRow): number {
   return s;
 }
 
-/** Fire-sale candidates (site_profit lever): only when ~$2 still clears after 20% off for 14 days. */
+/** Fire-sale candidates (site_profit lever): only when ~$2 still clears after 20% off for 14 days.
+ * Skips SKUs with any open Brain experiment (proposed|active) — same lock as auto fire-sale / price optimize.
+ * Busy SKUs should not mint daily info-only noise while a test is already running. */
 export async function sensorSiteFireSale(client: Sb): Promise<SitePulseItem[]> {
   const { data, error } = await client
     .from("products")
@@ -274,9 +276,19 @@ export async function sensorSiteFireSale(client: Sb): Promise<SitePulseItem[]> {
     return [gap("site-fire-sale-gap", "site_profit", "Fire-sale candidate read failed", errMsg(error),
       "Fix products access; then list fire-sale candidates that clear ~$2 after the discount.")];
   }
+  // Fail-open on experiment read: still propose candidates rather than hide the sensor.
+  const ex = await client.from("brain_experiments").select("sku, status, is_test").in("status", ["proposed", "active"]).limit(2000);
+  const exRows = ex?.error ? [] : (Array.isArray(ex?.data) ? ex.data : []);
+  const openExp = new Set(
+    exRows
+      .filter((e: { is_test?: unknown }) => e && e.is_test !== true)
+      .map((e: { sku?: unknown }) => String(e.sku || "").toUpperCase())
+      .filter(Boolean),
+  );
   const cands = ((data || []) as ProductRow[])
     .map((p) => ({ p, stock: activeStock(p), profit: fireSaleProfitCents(p.price, p.unit_cost) }))
     .filter((c) => c.stock > 0 && c.profit != null && c.profit >= SITE_SOFT_PROFIT_CENTS)
+    .filter((c) => !openExp.has(String(c.p.code || "").toUpperCase()))
     .sort((a, b) => b.stock - a.stock || (b.profit as number) - (a.profit as number))
     .slice(0, FIRE_SALE_CAP);
   return cands.map(({ p, stock, profit }) => ({
