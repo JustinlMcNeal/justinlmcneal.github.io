@@ -4,9 +4,9 @@
 
 **Done when:** `EXPENSES-CONTRACT.md` states what the later expenses-page rework must keep and says it must not become a profit source of truth; `v_brain_true_pl.report_label` is the constant `not_the_gate` and the view does not recompute fees or subtract landed CPI or eBay fees a second time; the phone screen shows the Orders-page profit beside that labelled total; a tax-year CSV download starts with "Not tax advice"; a mileage bell can record one test miles row and the same visit voids it; Plaid is absent; `pages/admin/expenses.html` is unchanged. Every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-15)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 5 (apply, deploy, read-only evidence), 6 (runbook, scoped push + close)
 
