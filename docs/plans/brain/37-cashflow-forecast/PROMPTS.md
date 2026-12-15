@@ -93,7 +93,7 @@ Do KK brain/cashflow-forecast phase 6. SOLO. GATED: covered by Justin t208u appr
 
 Read: this plan's README (locks and approval) and PHASES phase 6.
 
-Do: exactly the PHASES phase 6 row. PUSH RULE (lesson from the 44/57/32 batch): push code only from a temp worktree off origin/main, no force, merging only this plan's additions into shared files (brain-ebay-pulse, brainLogCore.ts, brain.html, tabs.js, index.js, adminNav.js); never copy local checkout shared files over main. Every deployed backend change must also land on main; after the push confirm origin/main matches what was deployed.
+Do: exactly the PHASES phase 6 row. PUSH RULE (lesson from the 44/57/32 batch): push code only from a temp worktree off origin/main, no force, merging only this plan's additions into shared files (brain-ebay-pulse, brainLogCore.ts, brain.html, tabs.js, index.js, adminNav.js); never copy local checkout shared files over main. Every deployed backend change must also land on main; after the push confirm origin/main matches what was deployed. After close, release plan 60: set its phase 1 from `Waiting (after 37 Done)` to `Not started`, set its Status Active in its README and the three indexes, fast-forward Justin's local checkout to origin/main (keep never-push files), then run `next.ps1 -Send -Plan brain/60-ebay-label-cost-cut`.
 
 Exit when: the PHASES phase 6 Exit column is true.
 
