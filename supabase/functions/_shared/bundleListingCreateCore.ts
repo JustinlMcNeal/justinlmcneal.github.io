@@ -311,3 +311,65 @@ export function decidePack(i: DecideInput): Decision {
   if (capRemaining(i.createdTonight) <= 0) return { action: "skip", reason: "cap_reached" };
   return { action: "publish", qty: qty as number, photos, floorCents: w.floorCents, packProfitUsd: w.packProfitUsd };
 }
+
+// ---------------------------------------------------------------------------
+// Pack item specifics (2026-12-14 gap fix): copy the single's live eBay specifics.
+// ---------------------------------------------------------------------------
+
+export const PACK_ASPECT_SECTION = "ebay_aspect";
+export const PACK_BUNDLE_ASPECTS = ["Bundle Description", "Number in Pack", "Set Includes"] as const;
+
+export type PackAspectsResult = { ok: true; aspects: Record<string, string[]>; added: string[] } | { ok: false; reason: string };
+
+function aspectValues(v: unknown): string[] {
+  const arr = Array.isArray(v) ? v : [v];
+  return arr.map((x) => (x === null || x === undefined ? "" : String(x).trim())).filter(Boolean);
+}
+
+/**
+ * Pack specifics = the single's live eBay specifics (copied as-is), with MPN set to the pack code when the single had an MPN.
+ * Bundle aspects are set only when the category lists them: Bundle Description, Number in Pack, Set Includes.
+ * Never adds a Brand that the single did not have. Returns ok false when the single has no specifics to copy.
+ */
+export function packAspectsFromSingle(i: {
+  singleAspects: Record<string, unknown> | null | undefined;
+  categoryAspectNames: readonly string[];
+  packCode: string;
+  kind: string;
+  memberNames: readonly string[];
+  memberQtyTotal: number;
+}): PackAspectsResult {
+  const src = i.singleAspects && typeof i.singleAspects === "object" ? i.singleAspects : {};
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(src)) {
+    const vals = aspectValues(v);
+    if (k.trim() && vals.length) out[k.trim()] = vals;
+  }
+  if (!Object.keys(out).length) return { ok: false, reason: "single_specifics_unavailable" };
+  const findKey = (name: string) => Object.keys(out).find((k) => k.toLowerCase() === name.toLowerCase());
+  const mpnKey = findKey("MPN");
+  if (mpnKey) out[mpnKey] = [i.packCode];
+  const names = i.categoryAspectNames.map((n) => String(n ?? "").trim()).filter(Boolean);
+  const catHas = (name: string) => names.some((n) => n.toLowerCase() === name.toLowerCase());
+  const count = Math.max(1, Math.floor(i.memberQtyTotal || 1));
+  const members = i.memberNames.map((n) => String(n ?? "").trim()).filter(Boolean);
+  const added: string[] = [];
+  if (catHas("Number in Pack") && !findKey("Number in Pack")) { out["Number in Pack"] = [String(count)]; added.push("Number in Pack"); }
+  if (catHas("Bundle Description") && !findKey("Bundle Description")) {
+    out["Bundle Description"] = [i.kind === "same_2pack" ? `${count} x ${members[0] ?? "item"}` : members.join(" + ") || `${count} items`];
+    added.push("Bundle Description");
+  }
+  if (catHas("Set Includes") && !findKey("Set Includes")) {
+    out["Set Includes"] = [i.kind === "same_2pack" ? `${count} x ${members[0] ?? "item"}` : members.join(", ") || `${count} items`];
+    added.push("Set Includes");
+  }
+  return { ok: true, aspects: out, added };
+}
+
+/** Section rows that store pack specifics on the pack product (one row per value). */
+export function packAspectSectionRows(productId: string, aspects: Record<string, string[]>): Array<{ product_id: string; section: string; content: string; position: number }> {
+  const rows: Array<{ product_id: string; section: string; content: string; position: number }> = [];
+  let pos = 0;
+  for (const [k, vals] of Object.entries(aspects)) for (const v of vals) rows.push({ product_id: productId, section: PACK_ASPECT_SECTION, content: `${k}: ${v}`, position: pos++ });
+  return rows;
+}

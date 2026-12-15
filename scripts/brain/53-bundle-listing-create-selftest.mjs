@@ -177,5 +177,34 @@ for (const [n, s] of [["schedule script", SCHED], ["cron SQL", CRON_SQL]]) {
 }
 check("p4: runbook exists", () => readFileSync(join(ROOT, "docs", "ops", "bundle-listing-create.md"), "utf8").includes("bundle_create_auto"));
 
+// Specifics gap fix (2026-12-14)
+{
+  const D = await import(pathToFileURL(join(SHARED, "brainListingCreateDraft.ts")).href);
+  const single = { Brand: ["Unbranded"], Type: ["Bag Charm / Keychain"], Department: ["Women"], Color: ["Red, Gold, White"], Material: ["Resin"], MPN: ["KK-0013"] };
+  const cat = ["Brand", "Type", "Color", "Department", "Material", "MPN"];
+  check("specifics: pack copies the single's live specifics and sets MPN to the pack code", () => {
+    const r = C.packAspectsFromSingle({ singleAspects: single, categoryAspectNames: cat, packCode: "KK-0013B", kind: "same_2pack", memberNames: ["Cherry Bag Charm"], memberQtyTotal: 2 });
+    return r.ok && r.aspects.Type[0] === "Bag Charm / Keychain" && r.aspects.Color[0] === "Red, Gold, White" && r.aspects.Department[0] === "Women" && r.aspects.Brand[0] === "Unbranded" && r.aspects.MPN[0] === "KK-0013B" && r.added.length === 0;
+  });
+  check("specifics: bundle aspects set only when the category lists them", () => {
+    const r = C.packAspectsFromSingle({ singleAspects: single, categoryAspectNames: [...cat, "Number in Pack", "Bundle Description"], packCode: "KK-0013B", kind: "same_2pack", memberNames: ["Cherry Bag Charm"], memberQtyTotal: 2 });
+    const s = C.packAspectsFromSingle({ singleAspects: single, categoryAspectNames: [...cat, "Set Includes"], packCode: "KK-X", kind: "mixed", memberNames: ["Cherry Bag Charm", "Pearl Keychain"], memberQtyTotal: 2 });
+    return r.ok && r.aspects["Number in Pack"][0] === "2" && r.aspects["Bundle Description"][0] === "2 x Cherry Bag Charm" && !("Set Includes" in r.aspects) && s.ok && s.aspects["Set Includes"][0] === "Cherry Bag Charm, Pearl Keychain";
+  });
+  check("specifics: never adds a Brand the single did not have; no single specifics -> not ok", () => {
+    const r = C.packAspectsFromSingle({ singleAspects: { Type: ["Keychain"], Color: ["Red"], Department: ["Women"] }, categoryAspectNames: cat, packCode: "KK-0013B", kind: "same_2pack", memberNames: ["Cherry Bag Charm"], memberQtyTotal: 2 });
+    const none = C.packAspectsFromSingle({ singleAspects: null, categoryAspectNames: cat, packCode: "KK-0013B", kind: "same_2pack", memberNames: [], memberQtyTotal: 2 });
+    return r.ok && !("Brand" in r.aspects) && none.ok === false;
+  });
+  check("specifics: stored ebay_aspect rows fill required aspects in buildListingAspects", () => {
+    const rows = C.packAspectSectionRows("pid", { Brand: ["Unbranded"], Type: ["Bag Charm / Keychain"], Department: ["Women"], Color: ["Red, Gold, White"] });
+    const a = D.buildListingAspects({ name: "2-Pack Cherry Bag Charm" }, rows, null);
+    return rows.every((r) => r.section === "ebay_aspect") && a.Type[0] === "Bag Charm / Keychain" && a.Department[0] === "Women" && a.Color[0] === "Red, Gold, White" && a.Brand[0] === "Unbranded";
+  });
+  check("specifics: products without ebay_aspect rows keep the old aspects", () => {
+    const a = D.buildListingAspects({ name: "Cherry Bag Charm" }, [], null);
+    return a.Brand[0] === "Unbranded" && !("Department" in a);
+  });
+}
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

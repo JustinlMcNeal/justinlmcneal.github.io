@@ -8149,6 +8149,12 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
       };
       const r = await runBundleCreateAuto(bundleService, autoBody, {
         insertDecision: (svc, row) => insertDecision(svc, row as DecisionInsert),
+        // Specifics gap fix: read-only get_item of the single to copy its live eBay specifics onto the pack.
+        readItem: async (sku: string) => {
+          const r = await callListingCreateEbay(bundleCtx, { action: "get_item", sku }, ["get_item"]);
+          const aspects = r.data?.item?.product?.aspects;
+          return { ok: r.httpStatus >= 200 && r.httpStatus < 300 && !!aspects && typeof aspects === "object", aspects: aspects && typeof aspects === "object" ? aspects : null };
+        },
         publish: async (packProductId) => {
           const res = await handleListingCreateAuto(bundleService, { product_id: packProductId }, bundleCtx, { bundlePack: true });
           let parsed: Record<string, unknown> | null = null;

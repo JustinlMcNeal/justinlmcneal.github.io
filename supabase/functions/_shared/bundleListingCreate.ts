@@ -21,6 +21,9 @@ import {
   isFrozenCoin,
   isLockedPack,
   normCode,
+  packAspectsFromSingle,
+  packAspectSectionRows,
+  PACK_ASPECT_SECTION,
   shellCodeFor,
   type Decision,
   type GuardMember,
@@ -138,6 +141,52 @@ export function mixedPackCode(single: unknown, others: readonly unknown[]): stri
 export function slugFor(code: string, title: string): string {
   const base = `${code} ${title}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   return clip(base, 90).replace(/-+$/g, "");
+}
+
+
+// ---------------------------------------------------------------------------
+// Specifics gap fix (2026-12-14): copy the single's live eBay item specifics onto the pack shell.
+// ---------------------------------------------------------------------------
+
+async function loadPackSpecifics(
+  // deno-lint-ignore no-explicit-any
+  service: any, deps: BundleAutoDeps, single: Record<string, unknown>, shell: Record<string, unknown> | null,
+  packCode: string, kind: { kind: string; members: Array<{ code: string; qty: number }> }, memberProducts: Record<string, unknown>[],
+): Promise<{ ok: true; aspects: Record<string, string[]>; added: string[] } | { ok: false; reason: string }> {
+  let singleAspects: Record<string, unknown> | null = null;
+  const sku = str(single.ebay_sku) || str(single.code);
+  if (deps.readItem && sku) {
+    try { const r = await deps.readItem(sku); if (r.ok) singleAspects = r.aspects; } catch { singleAspects = null; }
+  }
+  if (!singleAspects && shell?.id) {
+    // Fall back to specifics already stored on the pack shell.
+    const ex = await service.from("product_section_items").select("content").eq("product_id", shell.id).eq("section", PACK_ASPECT_SECTION);
+    const stored: Record<string, string[]> = {};
+    for (const r of ex.data || []) { const m = /^([^:]{1,65})\s*:\s*(.+)$/.exec(str(r.content)); if (m) (stored[m[1].trim()] ||= []).push(m[2].trim()); }
+    if (Object.keys(stored).length) singleAspects = stored;
+  }
+  let names: string[] = [];
+  const cat = str(single.ebay_category_id);
+  if (cat) {
+    const cc = await service.from("ebay_category_cache").select("aspects").eq("category_id", cat).maybeSingle();
+    const arr = Array.isArray(cc.data?.aspects) ? cc.data.aspects : [];
+    // deno-lint-ignore no-explicit-any
+    names = arr.map((a: any) => str(a?.name ?? a?.localizedAspectName)).filter(Boolean);
+  }
+  const nameOf = new Map(memberProducts.map((p) => [normCode(p.code), str(p.name)]));
+  const memberNames = kind.members.map((m) => nameOf.get(normCode(m.code)) || m.code);
+  const memberQtyTotal = kind.members.reduce((s, m) => s + (Number(m.qty) || 0), 0);
+  return packAspectsFromSingle({ singleAspects, categoryAspectNames: names, packCode, kind: kind.kind, memberNames, memberQtyTotal });
+}
+
+// deno-lint-ignore no-explicit-any
+async function writePackSpecifics(service: any, packProductId: string, aspects: Record<string, string[]>): Promise<string | null> {
+  const del = await service.from("product_section_items").delete().eq("product_id", packProductId).eq("section", PACK_ASPECT_SECTION);
+  if (del.error) return errMsg(del.error);
+  const rows = packAspectSectionRows(packProductId, aspects);
+  if (!rows.length) return null;
+  const ins = await service.from("product_section_items").insert(rows);
+  return ins.error ? errMsg(ins.error) : null;
 }
 
 export interface ShellMember { productId: string; variantId: string; qty: number }
@@ -258,6 +307,8 @@ export interface BundleAutoDeps {
   publish: (packProductId: string, opts: { isTest: boolean }) => Promise<{ http: number | null; body: Record<string, unknown> | null }>;
   insertDecision?: InsertDecision;
   nowMs?: number;
+  /** Read-only eBay inventory item read (ebay-manage-listing get_item) for the single's live specifics. */
+  readItem?: (sku: string) => Promise<{ ok: boolean; aspects: Record<string, unknown> | null }>;
 }
 
 interface Candidate {
@@ -280,6 +331,7 @@ interface Item {
   floor_cents?: number | null;
   qty?: number | null;
   shell?: string | null;
+  specifics?: Record<string, unknown> | null;
   bell?: boolean;
 }
 
@@ -524,7 +576,11 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
   if (pre.action !== "publish") return await recordDecision(service, deps, c, item, ctx, pre, packCode, single.code);
   item.floor_cents = pre.floorCents;
   if (shell && isLockedPack(shell.code)) return { ...item, outcome: "refused", reason: "locked_pack" };
-  if (ctx.dryRun) return { ...item, outcome: "would_publish", shell: shell ? "reuse" : "create" };
+  // Specifics gap fix: pack specifics are copied from the single's live eBay item.
+  const specifics = await loadPackSpecifics(service, deps, single, shell, packCode, kind, memberProducts);
+  item.specifics = specifics.ok ? { copied: Object.keys(specifics.aspects).length, added: specifics.added } : { error: specifics.reason };
+  if (ctx.dryRun) return { ...item, outcome: specifics.ok ? "would_publish" : "would_hold", ...(specifics.ok ? {} : { reason: "missing_specifics", detail: specifics.reason }), shell: shell ? "reuse" : "create" };
+  if (!specifics.ok) return await recordHold(service, deps, c, item, ctx, "missing_required_field", "missing_specifics: " + specifics.reason, packCode, single.code);
 
   const m0 = await saveMark(service, c, { status: "checking", pack_code: packCode, floor_cents_sum: pre.floorCents, price_cents: priceCents, last_result: { step: "checking" } }, ctx.isTest);
   if (m0.error) { ctx.failures.push("mark_write: " + m0.error); return { ...item, outcome: "error", reason: "mark_write_failed" }; }
@@ -573,6 +629,8 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
     live_ready_acknowledged: true, notes: "brain/53 bundle listing create: qty = floor(member avail / qty)",
   }, { onConflict: "bundle_variant_id" });
   if (vs.error) { ctx.failures.push("bundle_variant_settings: " + errMsg(vs.error)); return { ...item, outcome: "error", reason: "bundle_settings_failed" }; }
+  const specWrite = await writePackSpecifics(service, String(shell.id), specifics.aspects);
+  if (specWrite) { ctx.failures.push("pack_specifics: " + specWrite); return { ...item, outcome: "error", reason: "pack_specifics_failed" }; }
   await saveMark(service, c, { status: "created", pack_product_id: shell.id, last_result: { step: "shell_ready", shell: item.shell } }, ctx.isTest);
 
   // Pack quantity: only plan 48 get_channel_sync_available_qty for the pack variant.

@@ -425,5 +425,16 @@ export function buildListingAspects(
   if (/bracelet/.test(lower)) out.Type = ["Bracelet"];
   else if (/belt/.test(lower)) out.Type = ["Belt"];
   if (/bracelet/.test(lower) && /chain/.test(lower)) out.Style = ["Chain"];
+  // Plan 53 gap fix (2026-12-14): pack shells store copied eBay specifics as "ebay_aspect" rows ("Name: value").
+  for (const line of sectionLines(sections, "ebay_aspect")) {
+    const m = /^([^:]{1,65})\s*:\s*(.+)$/.exec(line);
+    if (!m) continue;
+    const key = m[1].trim(), val = m[2].trim();
+    if (!key || !val) continue;
+    const existing = Object.keys(out).find((k) => k.toLowerCase() === key.toLowerCase());
+    if (!existing) out[key] = [val];
+    else if (existing === "Brand") { if (out[existing].length === 1 && out[existing][0] === "Unbranded") out[existing] = [val]; else if (!out[existing].includes(val)) out[existing] = [...out[existing], val]; }
+    else if (!out[existing].includes(val)) out[existing] = [...out[existing], val];
+  }
   return out;
 }
