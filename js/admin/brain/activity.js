@@ -146,7 +146,7 @@ function safeUrl(u) {
 }
 
 /** One feed line + expand. Every string escaped. */
-export function rowHtml(row, product, choice, cs) {
+export function rowHtml(row, product, choice, cs, noChoice) {
   const d = describe(row);
   const kind = String(row.kind || "");
   const skuUrl = row.sku ? skuListingUrl(row, product) : "";
@@ -172,6 +172,7 @@ export function rowHtml(row, product, choice, cs) {
     (d.summary ? '<p class="text-xs text-gray-700 break-words">' + esc(d.summary) + "</p>" : "") +
     '<p class="mt-0.5 text-[11px] text-gray-500 break-words">' + meta + "</p>" +
     choiceHtml(choice, cs) +
+    (choice ? "" : noChoiceHtml(noChoice)) +
     "</div>" +
     '<span class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ' + (CHIP_CLASS[d.chip] || CHIP_CLASS.info) + '">' + esc(d.chip) + "</span>" +
     "</div></summary>" +
@@ -213,6 +214,30 @@ export function choiceFor(row, notif, hasConfirm) {
   return { nid: String(notif.id), theme: String(notif.theme || "") };
 }
 
+/**
+ * Plain-English reason an open proposal row has no Approve/Deny, else "".
+ * notifsLoaded = the bell read finished (false while unknown, so no wrong chip).
+ */
+export function noChoiceReason(row, notif, hasConfirm, notifsLoaded = true) {
+  if (!row || row.kind !== "proposal" || String(row.status || "").toLowerCase() !== "proposed") return "";
+  if (choiceFor(row, notif, hasConfirm)) return "";
+  if (row.is_test === true) return "Test row, nothing to approve";
+  if (!notifsLoaded) return "Couldn't check the bell for an approval, reload the page";
+  if (/^Experiment /.test(String(row.title_raw || ""))) return "Experiment record, nothing to approve";
+  const hold = holdInfo(row);
+  if (hold && !notif) return hold.type === "bundle_hold" ? "On hold until fixed, nothing to approve" : "Info only, nothing to approve";
+  if (!notif) return row.decision_id == null ? "Info only, nothing to approve" : "No open approval item in the bell, nothing to approve";
+  const p = notif.payload && typeof notif.payload === "object" ? notif.payload : {};
+  if (p.kind === "bundle_listing_hold" || p.kind === "listing_create_hold" || notif.theme === "bundle_listing_hold") return "On hold until fixed, nothing to approve";
+  if (p.propose_only === true || p.apply === false) return "Info only, nothing to approve";
+  if (typeof hasConfirm === "function" && !hasConfirm(notif)) return "Info only, nothing to approve";
+  return "Info only, nothing to approve";
+}
+
+export function noChoiceHtml(reason) {
+  if (!reason) return "";
+  return '<p class="mt-1.5"><span class="inline-block rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-600" data-activity-no-choice>' + esc(reason) + "</span></p>";
+}
 /** Bell preview body (mirrors adminNav). null = theme has no preview (bundle); {error} = incomplete draft. */
 export function previewBody(n) {
   const p = n?.payload && typeof n.payload === "object" ? n.payload : {};
@@ -276,13 +301,13 @@ export async function loadNotifs(sb, rows) {
   try {
     const { data, error } = await sb.from("brain_notifications")
       .select("id, theme, sku, payload, decision_id, dismissed_at, acted_at").or(parts.join(","));
-    if (error || !Array.isArray(data)) return out;
+    if (error || !Array.isArray(data)) { out.failed = true; return out; }
     for (const n of data) {
       if (!n || n.id == null) continue;
       out.byId[String(n.id)] = n;
       if (n.decision_id != null && !n.dismissed_at && !n.acted_at) out.byDecision[String(n.decision_id)] = n;
     }
-  } catch { /* buttons just do not show */ }
+  } catch { out.failed = true; /* buttons just do not show */ }
   return out;
 }
 
@@ -369,8 +394,10 @@ export async function mount(panel, opts = {}) {
         '<p class="mt-1 text-xs text-gray-500">Widen the dates, or turn on noise / test rows.</p></div>';
     }
     return '<ul class="space-y-1.5">' + state.rows.map((r) => {
-      const ch = state.hasConfirm ? choiceFor(r, notifFor(r, state.notifs), state.hasConfirm) : null;
-      return rowHtml(r, state.products[r.sku], ch, ch ? state.choice.get(ch.nid) : null);
+      const nt = notifFor(r, state.notifs);
+      const ch = state.hasConfirm ? choiceFor(r, nt, state.hasConfirm) : null;
+      const why = ch ? "" : noChoiceReason(r, nt, state.hasConfirm, state.notifsLoaded !== false);
+      return rowHtml(r, state.products[r.sku], ch, ch ? state.choice.get(ch.nid) : null, why);
     }).join("") + "</ul>" +
       (state.more ? '<div class="mt-3 text-center"><button type="button" data-activity-more class="rounded border-2 border-black bg-white px-4 py-1.5 text-xs font-black uppercase">Load 50 more</button></div>' : "");
   }
@@ -409,6 +436,7 @@ export async function mount(panel, opts = {}) {
       ? { byId: { ...state.notifs.byId, ...notifs.byId }, byDecision: { ...state.notifs.byDecision, ...notifs.byDecision } }
       : notifs;
     state.products = append ? { ...state.products, ...prods } : prods;
+    state.notifsLoaded = state.notifs.failed !== true;
     state.rows = append ? state.rows.concat(res.rows) : res.rows;
     state.offset = offset + res.rows.length;
     state.more = res.more;
