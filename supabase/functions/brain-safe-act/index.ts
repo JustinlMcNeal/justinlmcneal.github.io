@@ -3441,13 +3441,16 @@ async function handleListingCreateConfirm(
       else stepsDone.push("create_item:" + row.sku);
     }
     if (!failure) {
+      // Color on the group body conflicts with variesBy Color; children carry Color per variant.
+      const groupAspects = { ...buildListingAspects(product, listingSections, null) };
+      if (String(gp.aspect || "").toLowerCase() === "color") delete groupAspects.Color;
       const groupCall = await callListingCreateEbay(ctx, {
         action: "create_item_group",
         inventoryItemGroupKey: gp.group_key,
         title: d.title,
         description: d.description,
         imageUrls: [...d.images],
-        aspects: buildListingAspects(product, listingSections, null),
+        aspects: groupAspects,
         variantSKUs: skus,
         variesBy: { aspectsImageVariesBy: [gp.aspect], specifications: [{ name: gp.aspect, values: gp.included.map((r) => r.value) }] },
         baseProductCode: d.code,
