@@ -60,6 +60,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 54 | brain | [`54-price-ads-offer-optimizer`](brain/54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
 | 56 | brain | [`56-brain-activity-log`](brain/56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; inline Approve/Deny; hold clarity; photo thumbs |
 | 58 | brain | [`58-autonomous-revive-qty-promos`](brain/58-autonomous-revive-qty-promos/) | Active | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
+| 59 | brain | [`59-site-marketing-campaigns`](brain/59-site-marketing-campaigns/) | Backlog (Not started) | KK site marketing campaigns: goal + window + tactics (fire sale, consented SMS, banner, coupon), lift vs baseline, consent gaps, owner go per send |
 
 ## Active now
 

@@ -1,0 +1,14 @@
+# KK Brain site marketing campaigns — phases
+
+**One phase per job.** Auto-chain off until promoted. Gated **4, 6**. Any customer SMS or email send is always gated on Justin's explicit go for that campaign. Counts only, never phone numbers.
+
+| # | Phase | Status | Depends | Parallel | Do | Exit | Do not |
+|---|---|---|---|---|---|---|---|
+| 1 | Promote + findings | Not started | - | solo | Plan 58 fire-sale campaign tag available (or note). Re-check SMS audit counts, consent wording versions, STOP handling, quiet hours, provider registration evidence. Inventory banners (`pages/admin/banners.html`), coupons (`promotions`), site orders and traffic sources for baselines. Confirm migration prefix free (suggest `20270244`). Record findings. | Findings in README; phase 1 Done | Sends; writes |
+| 2 | Campaign record + consent gaps | Not started | 1 | solo | Migration: `brain_campaigns` (name, goal, starts_at, ends_at, tactics jsonb, baseline window, status, approved_by, approved_at) and nullable `campaign_id` link for `promotions` fire sales, banners and SMS sends. Consent gaps: lock one consent wording on the signup page, record wording version in `sms_consent_logs`; add START / re-subscribe handling to `twilio-webhook` only with consent log. Selftest / SQL check. | Files exist; checks pass; phase 2 Done | Apply; sends |
+| 3 | Lift measurement + Activity copy | Not started | 2 | solo | Measure campaign lift: site orders, revenue, units and traffic in the window vs same-length baseline before (and control where possible); SMS clicks/conversions from existing `sms_v_*` views. Plain-English Activity rows for campaign planned / approved / started / ended / measured. Selftest. | Selftest exits 0; phase 3 Done | Sends |
+| 4 | Campaign draft + send path (GATED: Justin's go per campaign) | Not started | 3 | solo | Build campaign draft and recipient selection (active + `sms_consent` + opt-in log, quiet hours, caps) as dry run only. Any real customer SMS/email needs Justin's explicit go for that campaign, recorded in `approved_by/approved_at`. | Dry run lists counts only; no send without recorded go; phase 4 Done | Send without Justin's go |
+| 5 | Apply + deploy + proofs | Not started | 4 | solo | Back up; apply migration via brain-exec-sql; deploy touched functions (`--no-verify-jwt`); verify consent wording live; dry-run lift on a past window. EVIDENCE. | Applied, deployed, proofs recorded; phase 5 Done | Customer sends |
+| 6 | Push + close (GATED) | Not started | 5 | solo | Scoped push from temp worktree off `origin/main`, no force. Set Done on README and three indexes. | Four Status values Done; phase 6 Done (no `-Chain`) | Force push; `products.html`, `listingDraft.js` |
+
+**Solo:** all phases.

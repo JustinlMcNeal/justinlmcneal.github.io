@@ -63,6 +63,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/54-price-ads-offer-optimizer/`](brain/54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
 | [`brain/56-brain-activity-log/`](brain/56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; plain expand, SKU links, inline Approve/Deny, hold clarity, photo thumbs |
 | [`brain/58-autonomous-revive-qty-promos/`](brain/58-autonomous-revive-qty-promos/) | Active | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
+| [`brain/59-site-marketing-campaigns/`](brain/59-site-marketing-campaigns/) | Backlog (Not started) | KK site marketing campaigns: goal + window + tactics (fire sale, consented SMS, banner, coupon), lift vs baseline, consent gaps, owner go per send |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 
