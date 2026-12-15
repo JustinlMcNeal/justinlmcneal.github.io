@@ -248,6 +248,13 @@ export function attachLinePrices(
   return n;
 }
 
+/** Refund fix: keep a post-ship site refund flagged when only the amount marks it. */
+function siteRefundStatusForFlag(r: Row): string | null {
+  const st = str(r.refund_status);
+  if ((st === null || st === "" || st.toLowerCase() === "none") && (numOrNull(r.refund_amount_cents) ?? 0) > 0) return "partial";
+  return st;
+}
+
 /** Site orders + lines for the core (session id = order id; sold_at = order_date). */
 export function buildSiteInputs(
   summaryRows: Row[],
@@ -265,9 +272,12 @@ export function buildSiteInputs(
     orders.push({
       kk_order_id: sid,
       net_profit_cents: numOrNull(r.profit_cents),
-      refund_status: str(r.refund_status),
+      // Refund fix 2026-12-14: site profit_cents (v_order_financials) already subtracts
+      // refund_amount_cents, so pass 0 here or the core would subtract the refund twice.
+      // Keep the post-ship return flag for the return drag via refund_status.
+      refund_status: siteRefundStatusForFlag(r),
       refund_reason: str(r.refund_reason),
-      refund_amount_cents: numOrNull(r.refund_amount_cents),
+      refund_amount_cents: 0,
       has_unmapped_line: unmapped.has(sid),
     });
     for (const li of linesBySession.get(sid) ?? []) {

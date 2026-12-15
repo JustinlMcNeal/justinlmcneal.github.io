@@ -414,5 +414,21 @@ check("pure helpers: line prices, site inputs, margin, eastern date", () => {
   });
 }
 
+check("site post-ship refund is not subtracted twice (profit_cents already net of refunds)", () => {
+  const lines = new Map([["s1", [{ product_code: "KK-A", quantity: 1, unit_price_cents: 2000, post_discount_unit_price_cents: null }]],
+    ["s2", [{ product_code: "KK-A", quantity: 2, unit_price_cents: 2000, post_discount_unit_price_cents: null }]]]);
+  const summary = [
+    { stripe_checkout_session_id: "s1", order_date: daysAgo(3), profit_cents: 400, refund_status: "partial", refund_reason: "refunded_kept_item", refund_amount_cents: 500 },
+    { stripe_checkout_session_id: "s2", order_date: daysAgo(9), profit_cents: 1600, refund_status: null, refund_reason: null, refund_amount_cents: null },
+  ];
+  const si = buildSiteInputs(summary, lines, new Set());
+  assert.equal(si.orders[0].refund_amount_cents, 0); assert.equal(si.orders[0].refund_status, "partial");
+  const s = row(computeSkuScores({ ...mixInput, siteSalesLines: si.lines, siteOrders: si.orders }), "KK-A", "site");
+  close(s.why.trailing_contribution_cents, 2000); // 400 (already net of 500 refund) + 1600
+  assert.equal(s.why.returns_90d.refunded_orders, 1); // still counted as a return
+  const amtOnly = buildSiteInputs([{ stripe_checkout_session_id: "s3", order_date: daysAgo(2), profit_cents: 100, refund_status: null, refund_amount_cents: 300 }], lines, new Set());
+  assert.equal(amtOnly.orders[0].refund_status, "partial"); assert.equal(amtOnly.orders[0].refund_amount_cents, 0);
+});
+
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);
