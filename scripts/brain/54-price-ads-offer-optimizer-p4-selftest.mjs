@@ -105,7 +105,7 @@ const fnBody = (name) => {
 await check("index: imports runPriceAutoApply + PRICE_AUTO_APPLY_MODE from ../_shared/priceOfferOptimize.ts", () =>
   /import \{ PRICE_AUTO_APPLY_MODE, runPriceAutoApply \} from "\.\.\/_shared\/priceOfferOptimize\.ts";/.test(SA));
 await check("index: Mode type + body parse include price_auto_apply; invalid_mode message lists it", () =>
-  /\| "price_auto_apply"/.test(SA) && /body\?\.mode === "price_auto_apply"\s*\?\s*"price_auto_apply"/.test(SA) && /or "price_auto_apply"\.'/.test(SA));
+  /\| "price_auto_apply"/.test(SA) && /body\?\.mode === "price_auto_apply"\s*\?\s*"price_auto_apply"/.test(SA) && /or "price_auto_apply"(,|\.')/.test(SA));
 await check("index: admin (JWT) path refuses price_auto_apply with 401", () =>
   /if \(mode === "price_auto_apply"\) \{\s*(\/\/[^\n]*\n\s*)*return refuse\("unauthorized", "price_auto_apply runs only from the cron secret or the service key\.", \{ mode \}, 401\);/.test(SA));
 await check("index: auto-caller branch routes price_auto_apply (cron secret / exact service key) before the listing_create_auto refusal", () => {
@@ -113,7 +113,7 @@ await check("index: auto-caller branch routes price_auto_apply (cron secret / ex
   const j = SA.indexOf('autoBody?.mode !== "listing_create_auto"');
   const k = SA.indexOf("isListingCreateAutoCaller(req");
   const adm = SA.indexOf("requireAdminJson(", k);
-  return i > 0 && j > i && k > 0 && k < i && (adm < 0 || adm > i) && /may run only listing_create_auto, listing_auto or price_auto_apply\./.test(SA);
+  return i > 0 && j > i && k > 0 && k < i && (adm < 0 || adm > i) && /may run only listing_create_auto, listing_auto(, price_auto_apply| or price_auto_apply)[,.]/.test(SA);
 });
 await check("index: price_auto_apply returns before any admin JWT check (auto branch returns handlePriceAutoApply)", () =>
   /if \(autoBody\?\.mode === PRICE_AUTO_APPLY_MODE\) \{\s*(\/\/[^\n]*\n\s*)*return await handlePriceAutoApply\(createClient\(supabaseUrl, supabaseServiceKey\), autoBody,/.test(SA));
@@ -129,7 +129,7 @@ await check("index: handlePriceAutoApply injects callPriceWrite, read-only offer
   return /"GET"/.test(b);
 });
 await check("index: manual price path untouched (preview / confirm / undo / price_auto / callPriceWrite / listing_auto hashes)", () => {
-  const want = { handlePricePreview: "3f1332df8e18f6e5", handlePriceConfirm: "a01a34d4d2c11ed8", handlePriceUndo: "6bdb91d8e03e5be5", handlePriceAuto: "0203dae0a0ac797c", callPriceWrite: "836f72e298670dfb", handleListingAuto: "b9eef2cfe35814c7" };
+  const want = { handlePricePreview: "3f1332df8e18f6e5", handlePriceConfirm: "20871ebddd85bd70" /* plan 45 matching-proposal activation */, handlePriceUndo: "6bdb91d8e03e5be5", handlePriceAuto: "0203dae0a0ac797c", callPriceWrite: "836f72e298670dfb", handleListingAuto: "b9eef2cfe35814c7" };
   for (const [n, h] of Object.entries(want)) {
     const b = fnBody(n);
     if (!b) throw new Error(n + " missing");
