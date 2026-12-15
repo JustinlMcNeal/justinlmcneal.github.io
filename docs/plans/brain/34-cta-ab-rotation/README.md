@@ -4,11 +4,19 @@
 
 **Done when:** A phone screen shows prints, scans, and coupon redemptions for the current 15% path; one proposed test (one lever, 28-day default) exists with a decision row; `labelPrint.js` and `imgs/packing-label.png` are unchanged; no promotion row was created by the Brain; the runbook tells Justin how to swap an insert himself. Every earlier PHASES row is Done.
 
-**Status:** Not started
+**Status:** Active
 
-**Auto-chain:** off
-**Gated phases:** 10, 11, 12
-**Auto-run-gated:** off
+**Auto-chain:** on
+**Gated phases:** 5 (apply, deploy, read-only evidence, proposed test), 6 (runbook, scoped push + close)
+**Auto-run-gated:** on
+
+**Owner approval:** Justin approved full run 2026-12-15 (t207u): Auto-chain on, Auto-run-gated on; covers migrations, deploys, scoped pushes and capped live eBay writes for this plan's purpose. Customer email/SMS and spending still need his go.
+
+**Trim:** Trimmed 2026-12-15 (t207u) from 14 to 6 phases (see PHASES.md). Older phase numbers below refer to the 14-phase draft.
+
+**Batch order (t207u):** Waiting (after 36 Done). Plan 36 phase 6 releases this plan. UI mounts as a section in the existing Tools tab.
+
+**Needs-you:** Any live customer-facing change (a new live coupon code, a printed insert, a site banner, a promotions or labelPrint.js change) is a needs-you step. This plan stays propose/prepare-only until Justin OKs it. Internal infra (views, propose modes, Tools section, deploys, scoped push) is covered by t207u.
 
 Phase 10 pushes this plan's files to main. Preview must not print a label or insert a promotion.
 

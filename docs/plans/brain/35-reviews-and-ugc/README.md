@@ -4,13 +4,19 @@
 
 **Done when:** `v_brain_review_sentiment` and `v_brain_review_coupons` are live and contain no email or phone; score rows carry `why.review_sentiment` without a weight change; a low rating raises one phone-readable bell (theme `quality`, propose-only) that says stop-restock and find a supplier, and does not end a listing or write stock; `send-review-request` honors `delay_days` on the delivery path in code and is not invoked by this plan; a gated smoke changes `delay_days` and restores it in the same visit with zero new `sms_sends` rows; UGC photos are a list for plan 22. Every earlier PHASES row is Done.
 
-**Status:** Not started
+**Status:** Active
 
-**Auto-chain:** off
+**Auto-chain:** on
 
-**Gated phases:** 12, 13
+**Gated phases:** 6 (apply, deploy, evidence, runbook, scoped push + close)
 
-**Auto-run-gated:** off
+**Auto-run-gated:** on
+
+**Owner approval:** Justin approved full run 2026-12-15 (t207u): Auto-chain on, Auto-run-gated on; covers migrations, deploys, scoped pushes and capped live eBay writes for this plan's purpose. Customer email/SMS and spending still need his go.
+
+**Trim:** Trimmed 2026-12-15 (t207u) from 15 to 6 phases (see PHASES.md). Older phase numbers below refer to the 15-phase draft.
+
+**Batch order (t207u):** 35 runs first. Plans 36 and 34 wait (shared brain-ebay-pulse, brainScore*, brainLogCore.ts, brain.html). UI mounts as a section in the existing Tools tab (no new tab, no tabs.js/index.js edit).
 
 Phase 12 applies SQL and deploys `brain-ebay-pulse` and `send-review-request`. It does not invoke `send-review-request` (`verify_jwt` is false and the function has no auth check; a `batch: true` body can send SMS). Pushing `reviews.js` and `brain.html` to main needs a second yes in that chat. Phase 13 sets `delay_days` to 99 and writes the old value back in the same visit. If any low rating exists it invokes `review_quality` once (one propose-only bell per low SKU per day, no listing end). Standing go does not cover the push, the settings write, or that invoke.
 

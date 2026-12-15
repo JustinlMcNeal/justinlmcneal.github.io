@@ -42,9 +42,9 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/31-parcel-automation/`](brain/31-parcel-automation/) | Done (2026-12-14) | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
 | [`brain/32-seasonal-engine/`](brain/32-seasonal-engine/) | Done (2026-12-14) | Season calendar, themed parcels, seasonal tilt |
 | [`brain/33-market-intel/`](brain/33-market-intel/) | Done (2026-12-14) | Approved-source comps and demand signals (ban-risk safe) |
-| [`brain/34-cta-ab-rotation/`](brain/34-cta-ab-rotation/) | Not started | Packing-insert and 15% QR offer experiments |
-| [`brain/35-reviews-and-ugc/`](brain/35-reviews-and-ugc/) | Not started | Review timing, sentiment into scores, quality pings |
-| [`brain/36-books-and-tax/`](brain/36-books-and-tax/) | Not started | Mileage prompts, tax export, true P&L (read-only) |
+| [`brain/34-cta-ab-rotation/`](brain/34-cta-ab-rotation/) | Active (Waiting after 36 Done) | Packing-insert and 15% QR offer experiments |
+| [`brain/35-reviews-and-ugc/`](brain/35-reviews-and-ugc/) | Active | Review timing, sentiment into scores, quality pings |
+| [`brain/36-books-and-tax/`](brain/36-books-and-tax/) | Active (Waiting after 35 Done) | Mileage prompts, tax export, true P&L (read-only) |
 | [`brain/37-cashflow-forecast/`](brain/37-cashflow-forecast/) | Not started | Cash runway and "can we afford it" answers |
 | [`brain/38-crew-bots-and-mobile/`](brain/38-crew-bots-and-mobile/) | Done (2026-12-10) | Real KK Crew departments, phone-first approvals, away mode |
 | [`brain/39-brain-evals/`](brain/39-brain-evals/) | Done (2026-12-14) | Golden cases, decision-quality score, pre-flight for new acts |

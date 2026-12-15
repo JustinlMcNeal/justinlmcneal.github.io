@@ -4,13 +4,19 @@
 
 **Done when:** `EXPENSES-CONTRACT.md` states what the later expenses-page rework must keep and says it must not become a profit source of truth; `v_brain_true_pl.report_label` is the constant `not_the_gate` and the view does not recompute fees or subtract landed CPI or eBay fees a second time; the phone screen shows the Orders-page profit beside that labelled total; a tax-year CSV download starts with "Not tax advice"; a mileage bell can record one test miles row and the same visit voids it; Plaid is absent; `pages/admin/expenses.html` is unchanged. Every earlier PHASES row is Done.
 
-**Status:** Not started
+**Status:** Active
 
-**Auto-chain:** off
+**Auto-chain:** on
 
-**Gated phases:** 10, 11, 12
+**Gated phases:** 5 (apply, deploy, read-only evidence), 6 (runbook, scoped push + close)
 
-**Auto-run-gated:** off
+**Auto-run-gated:** on
+
+**Owner approval:** Justin approved full run 2026-12-15 (t207u): Auto-chain on, Auto-run-gated on; covers migrations, deploys, scoped pushes and capped live eBay writes for this plan's purpose. Customer email/SMS and spending still need his go.
+
+**Trim:** Trimmed 2026-12-15 (t207u) from 15 to 6 phases (see PHASES.md). Older phase numbers below refer to the 15-phase draft. Read-only P&L/tax/mileage; never files anything. Mileage confirm/void stay dry-run in this plan.
+
+**Batch order (t207u):** Waiting (after 35 Done). Plan 35 phase 6 releases this plan. Plan 34 waits for this plan. UI mounts as a section in the existing Tools tab.
 
 Phase 10 applies SQL and deploys `brain-ebay-pulse`. Pushing `books.js` and `brain.html` to main needs a second yes in that chat. Phase 11 is a read-only compare of the gate and the labelled total. Phase 12 inserts one test mileage row and voids it. Standing go does not cover the push or the mileage write. No phase connects a bank or edits the expenses page.
 
