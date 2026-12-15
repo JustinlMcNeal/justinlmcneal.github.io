@@ -59,7 +59,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 53 | brain | [`53-bundle-listing-create`](brain/53-bundle-listing-create/) | Done (2026-12-14) | Create a pack listing when the team marks it or the profit check says it is worth selling, and leave a weak pack for revive |
 | 54 | brain | [`54-price-ads-offer-optimizer`](brain/54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
 | 56 | brain | [`56-brain-activity-log`](brain/56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; inline Approve/Deny; hold clarity; photo thumbs |
-| 58 | brain | [`58-autonomous-revive-qty-promos`](brain/58-autonomous-revive-qty-promos/) | Backlog (Not started) | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
+| 58 | brain | [`58-autonomous-revive-qty-promos`](brain/58-autonomous-revive-qty-promos/) | Active | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
 
 ## Active now
 

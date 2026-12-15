@@ -62,7 +62,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`53-bundle-listing-create/`](53-bundle-listing-create/) | Done (2026-12-14) | Create a pack listing when the team marks it or the profit check says it is worth selling, and leave a weak pack for revive |
 | [`54-price-ads-offer-optimizer/`](54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
 | [`56-brain-activity-log/`](56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; expand/SKU links; inline Approve/Deny; hold clarity; photo thumbs |
-| [`58-autonomous-revive-qty-promos/`](58-autonomous-revive-qty-promos/) | Backlog (Not started) | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
+| [`58-autonomous-revive-qty-promos/`](58-autonomous-revive-qty-promos/) | Active | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
 
 **Status** values: `Not started` · `Active` · `Paused` · `Done (YYYY-MM-DD)`. Keep in sync with the top index and each plan README — [`.cursor/rules/plans.mdc`](../../../.cursor/rules/plans.mdc).
 

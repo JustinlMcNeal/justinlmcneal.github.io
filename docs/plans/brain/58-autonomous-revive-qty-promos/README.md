@@ -4,13 +4,15 @@
 
 **Done when:** revive steps run through plans 49/51/53/54 without a proposal row, propose-end is still a proposal, caps / seasonal hold / frozen coins / DO-NOT-LIST / backorder exclusions still hold, and each SKU has at most one live revive bell item; eBay qty > sellable is lowered (never raised) through the plan 48 path with undo; multi-buy is on every eligible listing within the nightly cap, floor-checked, logged with undo; the promo audit names both code paths, tables and overlap, Justin has chosen the merge (gated), fire sales run automatically within the cap and triggers, and the manual promo page still works (or is retired per Justin); Activity shows each automatic action with its reason; `EVIDENCE.md` records dry runs and live proofs; indexes Done.
 
-**Status:** Backlog (Not started) — drafted 2026-12-14 from Justin's direction (t195u); promote when Justin says go
+**Status:** Active
 
-**Auto-chain:** off
+**Auto-chain:** on
 
-**Gated phases:** 5 (promo merge decision + fire-sale automation), 6 (push + close)
+**Gated phases:** 5 (promo merge + fire-sale automation; merge decided t197u), 6 (push + close)
 
-**Auto-run-gated:** off
+**Auto-run-gated:** on
+
+**Owner approval:** Justin approved full run 2026-12-14 (t197u): Auto-chain on, Auto-run-gated on, covers live eBay qty-lower, multi-buy volume pricing, revive levers and capped site fire sales per this README.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · revive [`../08-revive-workflow/`](../08-revive-workflow/) · revive relist [`../50-revive-relist/`](../50-revive-relist/) · text optimizer [`../49-listing-text-optimizer/`](../49-listing-text-optimizer/) · photo optimizer [`../51-listing-photo-optimizer/`](../51-listing-photo-optimizer/) · bundles [`../53-bundle-listing-create/`](../53-bundle-listing-create/) · price/ads/Best Offer [`../54-price-ads-offer-optimizer/`](../54-price-ads-offer-optimizer/) · qty sync [`../48-sale-channel-qty-sync/`](../48-sale-channel-qty-sync/) · site POD / fire sale [`../17-site-pod/`](../17-site-pod/) · Activity [`../56-brain-activity-log/`](../56-brain-activity-log/) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
 
@@ -27,7 +29,18 @@ Justin agreed revive should run on its own because it only hands off to the opti
 - Multi-buy: plan 15 `brainBundleAct` already has `get/create/update_volume_discount` with undo; coins KK-0067 and KK-0069 already carry buy 2+ save 10% (manual, 2026-12-10) and stay frozen.
 - eBay active products: 30.
 
-## Owner questions (defaults used until Justin answers)
+## Justin's decisions (2026-12-14, t197u)
+
+| # | Topic | Decision |
+|---|---|---|
+| 1 | Multi-buy tier | No fixed default tier. The Brain picks the tier (buy 2 / buy 3+) and the % for each SKU from data: plan 33 market intel competitor volume pricing where available, margin room above the plan 54 floor per unit, sell-through, watchers and stock. Each SKU runs as a plan 45 experiment that gets kept, adjusted or dropped. |
+| 2 | Multi-buy caps | No nightly cap. Only one active change per SKU at a time, so it never overlaps a revive or price lever on the same SKU. Hold back 20% of eligible SKUs as a control group with no multi-buy, to measure lift. |
+| 3 | Fire sales | At most 2 active, 20% off for 14 days, only on products with 0 site sales in 30 days and plenty of stock, never stacked. Each tagged with a campaign field (nullable `campaign_id` or campaign tag) for the future plan 59. |
+| 4 | Promo page | `promotions.html` stays the manual page. Brain fire sales write to the same `promotions` table tagged `FIRE-` and show read-only on that page. Phase 5 merge decision answered; no longer waiting on Justin. |
+| 5 | Revive | Fully autonomous. Only propose-end stays a suggestion. |
+| 6 | Stale alert | Dismiss the stale 2026-12-09 "Brain kill switch tripped: acts paused" bell item (`acts_enabled` is true). Phase 1. |
+
+## Owner questions (answered 2026-12-14, see decisions above)
 
 | # | Question | Default |
 |---|---|---|
@@ -44,8 +57,8 @@ Justin agreed revive should run on its own because it only hands off to the opti
 | Revive | Steps call existing optimizers (49 text, 51 photo, 53 bundles, 54 price/ads/Best Offer) directly under their own flags and caps. Propose-end stays a proposal. Caps, seasonal hold (`v_brain_sku_in_season`), frozen coins (KK-0067, KK-0069, Lucky Set), DO-NOT-LIST and backorder exclusions unchanged. |
 | Bell | Revive dedupe key per SKU without the date; a new pass updates the live row instead of opening another. Existing duplicates collapse to the newest per SKU (dismiss older, logged). |
 | Qty | Lower only, to plan 48 sellable qty. Never raise without stock. Undo kept. Waits for Justin's recount before turning on if he asks. |
-| Multi-buy | eBay volume pricing via plan 15 volume discount actions. Skip coins, DO-NOT-LIST, backorder, and multi-variation listings if eBay rejects them (clean skip reason). Nightly cap. Every change logged in `brain_act_log` with undo. |
-| Promos | Merge decision is Justin's (phase 5 gated). No promo rows deleted by the plan. |
+| Multi-buy | eBay volume pricing via plan 15 volume discount actions. Skip coins, DO-NOT-LIST, backorder, and multi-variation listings if eBay rejects them (clean skip reason). No nightly cap; one active change per SKU; 20% control holdback. Every change logged in `brain_act_log` with undo. |
+| Promos | Merge decided (t197u): `promotions` is the source of truth. No promo rows deleted by the plan. |
 | Activity | Every automatic action writes its existing act/decision rows so `v_brain_activity` shows it; `activityCopy.js` gives plain-English reasons. |
 | Hard rules | DO-NOT-LIST, frozen coins, backorder off marketplaces, no customer email or push, no spend, never print `bots.json` or `.env`, SQL via `brain-exec-sql.mjs`, `x-cron-secret` for cron, push from temp worktree off `origin/main` no force, `products.html` and `listingDraft.js` off main. |
 | Migration | Prefix `20270243` if a migration is needed (free on 2026-12-14). |
