@@ -132,6 +132,12 @@
 // model draft (usage gate), core validation + policy guard, ONE update_item (one text field + live qty) with 429/5xx
 // retries, read back, trial/act/decision log, one title-lever experiment (windowFor('title')); settle restores on
 // revert / early harm / challenger loss and updates champions. The manual listing_preview/confirm/undo path is unchanged.
+// brain/51-listing-photo-optimizer phase 4: image_auto { action: "pick" | "write" | "settle" | "restore", ... } (cron
+// secret or exact service key only, 401 otherwise; admin JWT gets 401). Logic in _shared/listingPhotoOptimize.ts: kill
+// switch, act_type_enabled.image_optimize_ebay (is_test smoke bypasses the flag only), daily_caps.image_auto, do-not-list
+// fail closed, no backorder / hack-order, no group, frozen coins refused, get_item quantity, ONE reorder / crop / brighten
+// of the listing's own real photo (JPEG in public products bucket; never generated), update_item, read back, before/after
+// log, image-lever experiment, site copy; settle crowns / rests / restores (eBay + site) and records lost fingerprints.
 // brain/54-price-ads-offer-optimizer phase 4: price_auto_apply { action: "write" | "settle" | "judge_site" | "restore", ... }
 // (cron secret or exact service key only, 401 otherwise; admin JWT gets 401). Logic lives in _shared/priceOfferOptimize.ts
 // (pure rules in _shared/priceOfferOptimizeCore.ts). write: guards (kill switch, act_type_enabled.<lever>_optimize_auto
@@ -351,6 +357,7 @@ import {
   planListingShape,
 } from "../_shared/listingCreateAfterReceiveCore.ts";
 import { LISTING_AUTO_MODE, runListingAuto } from "../_shared/listingTextOptimize.ts";
+import { IMAGE_AUTO_MODE, runImageAuto } from "../_shared/listingPhotoOptimize.ts";
 import { PRICE_AUTO_APPLY_MODE, runPriceAutoApply } from "../_shared/priceOfferOptimize.ts";
 import { runSellerOfferAuto, runSellerOfferConfirm, runSellerOfferPreview, SELLER_OFFER_AUTO_MODE } from "../_shared/brainSellerOffer.ts";
 import { ACT_TYPE as LISTING_TEXT_AUTO_ACT } from "../_shared/listingTextOptimizeCore.ts";
@@ -369,7 +376,7 @@ const PRODUCT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SYNC_FN = "sync-ebay-inventory-quantity";
 const INV_API = `${EBAY_API}/sell/inventory/v1`;
 
-type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview" | "listing_create_preview" | "listing_create_confirm" | "listing_create_undo" | "listing_create_publish" | "listing_create_auto" | "listing_auto" | "price_auto_apply" | "seller_offer_preview" | "seller_offer_confirm" | "seller_offer_auto";
+type Mode = "preview" | "confirm" | "undo" | "settings_update" | "support_send" | "listing_preview" | "listing_confirm" | "listing_undo" | "bundle_preview" | "bundle_confirm_discount" | "bundle_undo_discount" | "bundle_confirm_create" | "price_preview" | "price_confirm" | "price_undo" | "price_auto" | "policy_paste" | "image_decide" | "image_preview" | "image_confirm" | "image_undo" | "raise_preview" | "raise_confirm" | "raise_undo" | "relist_preview" | "listing_create_preview" | "listing_create_confirm" | "listing_create_undo" | "listing_create_publish" | "listing_create_auto" | "listing_auto" | "price_auto_apply" | "seller_offer_preview" | "seller_offer_confirm" | "seller_offer_auto" | "image_auto";
 type Route = "update_qty" | "variation_child_update_qty";
 /** act = lower needed and allowed; blocked = lower needed but a rule refuses it; skip = nothing to lower. */
 type LineKind = "act" | "blocked" | "skip";
@@ -5555,6 +5562,24 @@ async function handleListingAuto(
 }
 
 // ---------------------------------------------------------------------------
+// brain/51-listing-photo-optimizer phase 4: image_auto (cron secret or exact service key only; checked in handle()).
+// All rules and I/O live in _shared/listingPhotoOptimize.ts (pure rules in listingPhotoOptimizeCore.ts); this
+// wrapper only injects the image eBay route (callImageListing: get_item / update_item only).
+// ---------------------------------------------------------------------------
+
+async function handleImageAuto(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  body: any,
+  ctx: ListingCtx,
+): Promise<Response> {
+  const r = await runImageAuto({ service, callManageListing: (b) => callImageListing(ctx, b) }, body);
+  console.log(LOG_PREFIX, IMAGE_AUTO_MODE, String(r.body?.action ?? body?.action ?? "write"), r.body?.ok === true ? "ok" : String(r.body?.error ?? "refused"));
+  return json(r.body, r.status);
+}
+
+// ---------------------------------------------------------------------------
 // brain/54-price-ads-offer-optimizer phase 4: price_auto_apply (cron secret or exact service key only; checked in
 // handle()). All rules and I/O live in _shared/priceOfferOptimize.ts; this wrapper only injects the plan 16 write
 // route (callPriceWrite: update_offer / set_listing_ad / remove_listing_ad only), the read-only live offer GET,
@@ -8082,6 +8107,14 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
         authHeader: `Bearer ${supabaseServiceKey}`,
       });
     }
+    if (autoBody?.mode === IMAGE_AUTO_MODE) {
+      // brain/51 phase 4: real-photo reorder / crop / brighten write, pick, settle and restore (no generator, no spend).
+      return await handleImageAuto(createClient(supabaseUrl, supabaseServiceKey), autoBody, {
+        supabaseUrl,
+        supabaseAnonKey: supabaseServiceKey, // apikey must match the non-JWT service bearer at the gateway (brain/49 p7)
+        authHeader: `Bearer ${supabaseServiceKey}`,
+      });
+    }
     if (autoBody?.mode === PRICE_AUTO_APPLY_MODE) {
       // brain/54 phase 4: automatic price / ad rate / Best Offer / site price write, settle, site judge and restore.
       // Away mode is per lever inside the module (price, ads and site price wait; Best Offer settings still run).
@@ -8098,7 +8131,7 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
       return json(r.body, r.status);
     }
     if (autoBody?.mode !== "listing_create_auto") {
-      return refuse("auto_caller_mode_refused", "Cron and service-key callers may run only listing_create_auto, listing_auto, price_auto_apply or seller_offer_auto.", {}, 403);
+      return refuse("auto_caller_mode_refused", "Cron and service-key callers may run only listing_create_auto, listing_auto, price_auto_apply, seller_offer_auto or image_auto.", {}, 403);
     }
     const autoService = createClient(supabaseUrl, supabaseServiceKey);
     // Away mode refuses (listing_create_confirm and listing_create_publish are in AWAY_PRICE_ACTS; unreadable refuses).
@@ -8199,8 +8232,14 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "seller_offer_confirm"
     : body?.mode === "seller_offer_auto"
     ? "seller_offer_auto"
+    : body?.mode === "image_auto"
+    ? "image_auto"
     : null;
-  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish", "listing_create_auto"), or "listing_auto", or "price_auto_apply", or a seller offer mode ("seller_offer_preview", "seller_offer_confirm", "seller_offer_auto").', {}, 400);
+  if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish", "listing_create_auto"), or "listing_auto", or "price_auto_apply", or a seller offer mode ("seller_offer_preview", "seller_offer_confirm", "seller_offer_auto"), or "image_auto".', {}, 400);
+  if (mode === "image_auto") {
+    // brain/51 phase 4: the automatic photo optimizer runs only from the cron secret or the exact service key.
+    return refuse("unauthorized", "image_auto runs only from the cron secret or the service key.", { mode }, 401);
+  }
   if (mode === "listing_auto") {
     // brain/49 phase 4: the automatic text write runs only from the cron secret or the exact service key.
     return refuse("unauthorized", "listing_auto runs only from the cron secret or the service key.", { mode }, 401);

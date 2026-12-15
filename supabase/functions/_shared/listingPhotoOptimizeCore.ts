@@ -1,0 +1,400 @@
+/**
+ * KK Brain plan 51 -- listing photo optimizer, pure rules (brain/51-listing-photo-optimizer phase 3).
+ *
+ * Pure module: no Deno, no node: imports, no URL imports, no network, no eBay calls,
+ * no image generator. Real item photos only: reorder, crop or brighten (plus resize and
+ * JPEG encode). Covers: channel flags (fail closed), eBay eligibility, frozen-coin
+ * exclusion, site-only and Amazon skip, one change per run, allowed edits only,
+ * provenance check, candidate reject rules, fingerprints, champion and lost rules,
+ * restore guard, nightly cap and ranking, health key.
+ */
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+export const SAFE_ACT_MODE = "image_auto";
+export const PULSE_MODE = "listing_photo_optimize";
+export const EXPERIMENT_LEVER = "image";
+export const DAY_MS = 24 * 60 * 60 * 1000;
+export const REST_DAYS = 14;
+export const MAX_WRITES_PER_NIGHT = 3;
+export const HEALTH_FAIL_PREFIX = "listing-photo-optimize-fail";
+export const PROVENANCE_REAL = "real_item_photo";
+export const OUTPUT_FORMAT = "jpeg"; // JPEG fix 2026-12-14: ImageScript cannot encode WebP; eBay accepts JPEG
+
+export const FLAG_KEYS = {
+  ebay: "image_optimize_ebay",
+  site: "image_optimize_site",
+  amazon: "image_optimize_amazon",
+  siteFromEbay: "image_sync_site_from_ebay",
+} as const;
+
+/** Frozen coins: never touched. Matched by exact SKU and by SKU family prefix (fail closed). */
+export const FROZEN_COIN_SKUS: readonly string[] = ["KK-0067", "KK-0069", "KK-0067-0069B"];
+const FROZEN_COIN_PREFIXES: readonly string[] = ["KK-0067", "KK-0069"];
+
+export const PRIMARY_EDITS = ["reorder", "crop", "brighten"] as const;
+export type PrimaryEdit = (typeof PRIMARY_EDITS)[number];
+export const ALLOWED_OPS: readonly string[] = ["reorder", "crop", "brighten", "resize", "jpeg_encode"];
+export const FORBIDDEN_OPS: readonly string[] = [
+  "generate", "generation", "inpaint", "outpaint", "background_replace", "background_remove",
+  "recolor", "add_object", "remove_object", "text", "logo", "watermark", "upscale_ai", "redraw", "edit_content",
+];
+
+export const CROP_MIN_KEEP = 0.6;   // crop keeps at least 60% of width and height
+export const BRIGHTEN_MIN = 0.85;   // exposure factor bounds
+export const BRIGHTEN_MAX = 1.35;
+export const RESIZE_MAX_PX = 2400;
+
+const GENERATOR_HINTS = /dall-?e|oaidalle|openai|midjourney|stability|replicate\.|leonardo\.ai|ideogram|firefly|\/generated\/|\/ai-gen|grok-image|imagine/i;
+
+export type Result<T = Record<string, never>> = ({ ok: true } & T) | { ok: false; reason: string };
+
+function str(v: unknown): string {
+  return v === null || v === undefined ? "" : String(v).trim();
+}
+function num(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function ms(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  const t = Date.parse(String(v));
+  return Number.isFinite(t) ? t : null;
+}
+function urlList(v: unknown): string[] {
+  return Array.isArray(v) ? v.map(str).filter(Boolean) : [];
+}
+
+// ---------------------------------------------------------------------------
+// Flags (missing = off, fail closed)
+// ---------------------------------------------------------------------------
+
+export type ChannelFlags = { ebay: boolean; site: boolean; amazon: boolean; siteFromEbay: boolean };
+
+/** Reads act_type_enabled style maps. Only literal true (or "true") turns a flag on. */
+export function readFlags(actTypeEnabled: unknown): ChannelFlags {
+  const m = (actTypeEnabled && typeof actTypeEnabled === "object") ? actTypeEnabled as Record<string, unknown> : {};
+  const on = (k: string) => m[k] === true || m[k] === "true";
+  return { ebay: on(FLAG_KEYS.ebay), site: on(FLAG_KEYS.site), amazon: on(FLAG_KEYS.amazon), siteFromEbay: on(FLAG_KEYS.siteFromEbay) };
+}
+
+// ---------------------------------------------------------------------------
+// Frozen coins, channel skip
+// ---------------------------------------------------------------------------
+
+export function normSku(v: unknown): string {
+  return str(v).toUpperCase().replace(/\s+/g, "");
+}
+
+/** True when SKU or listing id is frozen. Empty SKU with no listing match fails closed (frozen). */
+export function isFrozenCoin(sku: unknown, ebayItemId?: unknown, frozenItemIds: readonly string[] = []): boolean {
+  const s = normSku(sku);
+  const id = str(ebayItemId);
+  if (id && frozenItemIds.map(str).includes(id)) return true;
+  if (!s) return true;
+  if (FROZEN_COIN_SKUS.includes(s)) return true;
+  return FROZEN_COIN_PREFIXES.some((p) => s === p || s.startsWith(p + "-") || s.startsWith(p + "B"));
+}
+
+/** Channel gate: eBay needs flag; site-only optimize off unless site flag; Amazon off unless flag. */
+export function channelAllowed(channel: string, flags: ChannelFlags): Result {
+  if (channel === "ebay") return flags.ebay ? { ok: true } : { ok: false, reason: "flag_off_ebay" };
+  if (channel === "site") return flags.site ? { ok: true } : { ok: false, reason: "site_only_skip" };
+  if (channel === "amazon") return flags.amazon ? { ok: true } : { ok: false, reason: "amazon_skip" };
+  return { ok: false, reason: "unknown_channel" };
+}
+
+// ---------------------------------------------------------------------------
+// eBay eligibility
+// ---------------------------------------------------------------------------
+
+export type ListingRow = {
+  sku?: unknown; ebay_sku?: unknown; ebay_item_id?: unknown; ebay_status?: unknown;
+  ebay_do_not_list?: unknown; ebay_item_group_key?: unknown; is_backorder?: unknown;
+  is_hack_order?: unknown; fulfillment_type?: unknown; sellable_qty?: unknown;
+  open_experiment?: unknown; photo_urls?: unknown;
+};
+
+export function isBackorderOrHack(row: ListingRow): boolean {
+  if (row.is_backorder === true || row.is_hack_order === true) return true;
+  const f = str(row.fulfillment_type).toLowerCase().replace(/[\s_]+/g, "-");
+  return f === "backorder" || f === "hack-order" || f === "hackorder";
+}
+
+export function ebayEligible(row: ListingRow, flags: ChannelFlags, frozenItemIds: readonly string[] = []): Result {
+  if (!flags.ebay) return { ok: false, reason: "flag_off_ebay" };
+  if (isFrozenCoin(str(row.sku) || str(row.ebay_sku), row.ebay_item_id, frozenItemIds) || (str(row.ebay_sku) && isFrozenCoin(row.ebay_sku))) return { ok: false, reason: "frozen_coin" };
+  if (str(row.ebay_status).toLowerCase() !== "active") return { ok: false, reason: "not_active" };
+  if (!str(row.ebay_sku)) return { ok: false, reason: "no_ebay_sku" };
+  if (row.ebay_do_not_list !== false) return { ok: false, reason: "do_not_list" };
+  if (isBackorderOrHack(row)) return { ok: false, reason: "backorder_site_only" };
+  if (str(row.ebay_item_group_key)) return { ok: false, reason: "variation_group" };
+  const q = num(row.sellable_qty);
+  if (q === null || q <= 0) return { ok: false, reason: "no_stock" };
+  if (row.open_experiment === true) return { ok: false, reason: "open_experiment" };
+  if (urlList(row.photo_urls).length < 1) return { ok: false, reason: "no_photos" };
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Fingerprints
+// ---------------------------------------------------------------------------
+
+function hash(s: string): string {
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+    h2 = Math.imul(h2 + c, 2246822519) >>> 0;
+  }
+  return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
+}
+
+export function normUrl(u: unknown): string {
+  return str(u).replace(/[?#].*$/, "").toLowerCase();
+}
+
+/** Fingerprint of a photo set (order matters). */
+export function setFingerprint(urls: unknown): string {
+  return "set:" + hash(urlList(urls).map(normUrl).join("|"));
+}
+
+/** Fingerprint of a forward edit: type + source + rounded params. */
+export function editFingerprint(edit: EditOp, sourceUrl: unknown): string {
+  const p = edit.params ?? {};
+  const keys = Object.keys(p).sort();
+  const parts = keys.map((k) => {
+    const v = (p as Record<string, unknown>)[k];
+    return k + "=" + (typeof v === "number" ? v.toFixed(2) : Array.isArray(v) ? v.join(",") : str(v));
+  });
+  return "edit:" + hash(str(edit.op) + "|" + normUrl(sourceUrl) + "|" + parts.join("&"));
+}
+
+// ---------------------------------------------------------------------------
+// Edit list validation
+// ---------------------------------------------------------------------------
+
+export type EditOp = { op: string; params?: Record<string, unknown> };
+
+function validCrop(p: Record<string, unknown>): boolean {
+  const x = num(p.x), y = num(p.y), w = num(p.w), h = num(p.h);
+  if (x === null || y === null || w === null || h === null) return false;
+  if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1.0001 || y + h > 1.0001) return false;
+  if (w >= 0.9999 && h >= 0.9999) return false; // no-op crop
+  return w >= CROP_MIN_KEEP && h >= CROP_MIN_KEEP;
+}
+function validBrighten(p: Record<string, unknown>): boolean {
+  const f = num(p.factor);
+  return f !== null && f >= BRIGHTEN_MIN && f <= BRIGHTEN_MAX && Math.abs(f - 1) >= 0.03;
+}
+function validReorder(p: Record<string, unknown>, count: number): boolean {
+  const o = Array.isArray(p.order) ? p.order.map((v) => num(v)) : [];
+  if (o.length !== count || count < 2) return false;
+  const seen = new Set<number>();
+  for (const v of o) { if (v === null || !Number.isInteger(v) || v < 0 || v >= count || seen.has(v)) return false; seen.add(v); }
+  return o.some((v, i) => v !== i);
+}
+function validResize(p: Record<string, unknown>): boolean {
+  const w = num(p.max_px ?? p.width);
+  return w !== null && w > 0 && w <= RESIZE_MAX_PX;
+}
+
+/** Exactly one primary edit (reorder, crop or brighten); only allowed ops; params in bounds. */
+export function validateEditList(editList: unknown, photoCount: number): Result<{ primary: PrimaryEdit }> {
+  if (!Array.isArray(editList) || editList.length === 0) return { ok: false, reason: "edit_list_empty" };
+  let primary: PrimaryEdit | null = null;
+  for (const raw of editList) {
+    const e = (raw && typeof raw === "object") ? raw as EditOp : { op: "" };
+    const op = str(e.op).toLowerCase();
+    if (FORBIDDEN_OPS.includes(op)) return { ok: false, reason: "forbidden_op:" + op };
+    if (!ALLOWED_OPS.includes(op)) return { ok: false, reason: "unknown_op:" + (op || "blank") };
+    const p = (e.params && typeof e.params === "object") ? e.params : {};
+    if ((PRIMARY_EDITS as readonly string[]).includes(op)) {
+      if (primary) return { ok: false, reason: "more_than_one_change" };
+      primary = op as PrimaryEdit;
+    }
+    if (op === "crop" && !validCrop(p)) return { ok: false, reason: "crop_out_of_bounds" };
+    if (op === "brighten" && !validBrighten(p)) return { ok: false, reason: "brighten_out_of_bounds" };
+    if (op === "reorder" && !validReorder(p, photoCount)) return { ok: false, reason: "reorder_invalid" };
+    if (op === "resize" && !validResize(p)) return { ok: false, reason: "resize_invalid" };
+  }
+  if (!primary) return { ok: false, reason: "no_primary_edit" };
+  return { ok: true, primary };
+}
+
+// ---------------------------------------------------------------------------
+// Candidate check (provenance + truth check)
+// ---------------------------------------------------------------------------
+
+export type TruthCheck = {
+  color_changed?: unknown; count_changed?: unknown; size_changed?: unknown; appearance_changed?: unknown;
+  logo_detected?: unknown; watermark_detected?: unknown; text_added?: unknown;
+};
+
+export type Candidate = {
+  provenance?: unknown; source_url?: unknown; edit_list?: unknown; output_format?: unknown;
+  output_url?: unknown; after_urls?: unknown; content_hash?: unknown; generated?: unknown;
+  truth?: TruthCheck | null;
+};
+
+export type LiveSet = { urls: unknown; real_photo_pool?: unknown; live_hashes?: unknown };
+
+/** Rejects anything not derived from a real photo of this item or that fails the truth check. */
+export function checkCandidate(c: Candidate, live: LiveSet): Result<{ primary: PrimaryEdit }> {
+  if (c.generated === true) return { ok: false, reason: "generated_content" };
+  if (str(c.provenance) !== PROVENANCE_REAL) return { ok: false, reason: "provenance_not_real" };
+  const src = normUrl(c.source_url);
+  if (!src) return { ok: false, reason: "provenance_missing_source" };
+  if (GENERATOR_HINTS.test(src) || GENERATOR_HINTS.test(str(c.output_url))) return { ok: false, reason: "generator_source" };
+  const liveUrls = urlList(live.urls);
+  const pool = new Set([...liveUrls, ...urlList(live.real_photo_pool)].map(normUrl));
+  if (!pool.has(src)) return { ok: false, reason: "source_not_item_photo" };
+  const v = validateEditList(c.edit_list, liveUrls.length);
+  if (!v.ok) return v;
+  const t = c.truth;
+  if (!t || typeof t !== "object") return { ok: false, reason: "truth_check_missing" };
+  if (t.color_changed !== false) return { ok: false, reason: "color_changed" };
+  if (t.count_changed !== false) return { ok: false, reason: "count_changed" };
+  if (t.size_changed !== false) return { ok: false, reason: "size_changed" };
+  if (t.appearance_changed !== false) return { ok: false, reason: "appearance_changed" };
+  if (t.logo_detected === true || t.watermark_detected === true || t.text_added === true) return { ok: false, reason: "logo_or_watermark" };
+  if (v.primary !== "reorder") {
+    if (str(c.output_format).toLowerCase() !== OUTPUT_FORMAT) return { ok: false, reason: "not_jpeg" };
+    const out = normUrl(c.output_url);
+    if (!out || !/\.jpe?g$/.test(out)) return { ok: false, reason: "not_jpeg" };
+    if (liveUrls.map(normUrl).includes(out)) return { ok: false, reason: "repeats_live_photo" };
+    const h = str(c.content_hash);
+    if (h && urlList(live.live_hashes).includes(h)) return { ok: false, reason: "repeats_live_photo" };
+  }
+  const after = urlList(c.after_urls);
+  if (after.length && setFingerprint(after) === setFingerprint(liveUrls)) return { ok: false, reason: "repeats_live_set" };
+  return { ok: true, primary: v.primary };
+}
+
+// ---------------------------------------------------------------------------
+// One change: choose the edit
+// ---------------------------------------------------------------------------
+
+/** Reorder helper: order[i] = index of the old photo now at position i. */
+export function applyReorder(urls: unknown, order: number[]): string[] {
+  const u = urlList(urls);
+  return order.map((i) => u[i]);
+}
+
+/**
+ * Plan the single change for this run. Deterministic order: brighten main, crop main,
+ * then promote photo 2 to main. Skips any edit whose fingerprint was lost.
+ */
+export function chooseEdit(urls: unknown, lostFingerprints: readonly string[] = []): { edit: EditOp; source_url: string; fingerprint: string } | null {
+  const u = urlList(urls);
+  if (!u.length) return null;
+  const lost = new Set(lostFingerprints);
+  const options: { edit: EditOp; source_url: string }[] = [
+    { edit: { op: "brighten", params: { factor: 1.12 } }, source_url: u[0] },
+    { edit: { op: "crop", params: { x: 0.05, y: 0.05, w: 0.9, h: 0.9 } }, source_url: u[0] },
+  ];
+  if (u.length >= 2) {
+    const order = u.map((_, i) => i);
+    order[0] = 1; order[1] = 0;
+    options.push({ edit: { op: "reorder", params: { order } }, source_url: u[1] });
+  }
+  for (const o of options) {
+    const fp = editFingerprint(o.edit, o.source_url);
+    if (!lost.has(fp)) return { ...o, fingerprint: fp };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Restore, champion and lost rules
+// ---------------------------------------------------------------------------
+
+/** Restore only when live URLs still equal after_urls (nobody edited elsewhere). */
+export function canRestore(liveUrls: unknown, afterUrls: unknown, beforeUrls: unknown): Result {
+  if (urlList(beforeUrls).length < 1) return { ok: false, reason: "no_before_urls" };
+  if (setFingerprint(liveUrls) !== setFingerprint(afterUrls)) return { ok: false, reason: "edited_elsewhere" };
+  return { ok: true };
+}
+
+export type JudgeOutcome = "keep" | "revert" | "inconclusive" | "early_harm" | "cancelled";
+
+export type ChampionAction = {
+  action: "crown" | "rest" | "restore_champion" | "restore_before" | "none";
+  restore_urls: string[] | null;
+  lost_fingerprint: string | null;
+  next_challenge_at: number | null;
+  champion_outcome: "keep" | "inconclusive" | null;
+};
+
+/**
+ * After plan 45 judges a trial. keep: crown challenger, rest window + 14 days.
+ * inconclusive: keep live set, rest. revert/early_harm: restore champion (challenger)
+ * or before set (initial) and record a lost fingerprint.
+ */
+export function championDecision(input: {
+  outcome: JudgeOutcome; role: "initial" | "challenger"; fingerprint: string;
+  beforeUrls: unknown; championUrls?: unknown; windowEndMs: number;
+}): ChampionAction {
+  const rest = input.windowEndMs + REST_DAYS * DAY_MS;
+  if (input.outcome === "keep") return { action: "crown", restore_urls: null, lost_fingerprint: null, next_challenge_at: rest, champion_outcome: "keep" };
+  if (input.outcome === "inconclusive") return { action: "rest", restore_urls: null, lost_fingerprint: null, next_challenge_at: rest, champion_outcome: "inconclusive" };
+  if (input.outcome === "revert" || input.outcome === "early_harm") {
+    const champ = urlList(input.championUrls);
+    if (input.role === "challenger" && champ.length) {
+      return { action: "restore_champion", restore_urls: champ, lost_fingerprint: input.fingerprint, next_challenge_at: rest, champion_outcome: null };
+    }
+    return { action: "restore_before", restore_urls: urlList(input.beforeUrls), lost_fingerprint: input.fingerprint, next_challenge_at: rest, champion_outcome: null };
+  }
+  return { action: "none", restore_urls: null, lost_fingerprint: null, next_challenge_at: null, champion_outcome: null };
+}
+
+/** A champion may be challenged only after next_challenge_at; a lost fingerprint is never retried. */
+export function canChallenge(champion: { next_challenge_at?: unknown } | null, nowMs: number): boolean {
+  if (!champion) return true;
+  const t = ms(champion.next_challenge_at);
+  return t !== null && nowMs >= t;
+}
+export function isLost(fingerprint: string, lostFingerprints: readonly string[]): boolean {
+  return lostFingerprints.includes(fingerprint);
+}
+
+// ---------------------------------------------------------------------------
+// Site copy
+// ---------------------------------------------------------------------------
+
+/** Copy an eBay kept/applied/restored set onto the site only when the sync flag is on and the product is site-active. */
+export function siteCopyAllowed(flags: ChannelFlags, product: { site_active?: unknown; sku?: unknown }): Result {
+  if (!flags.siteFromEbay) return { ok: false, reason: "site_sync_off" };
+  if (isFrozenCoin(product.sku)) return { ok: false, reason: "frozen_coin" };
+  if (product.site_active !== true) return { ok: false, reason: "not_site_active" };
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Cap and ranking
+// ---------------------------------------------------------------------------
+
+export type RankRow = { sku?: unknown; ebay_score?: unknown; trailing_profit_per_unit?: unknown };
+
+/** Lowest eBay score first, then lowest trailing settled profit per unit, then SKU. Nulls last. */
+export function rankAndCap<T extends RankRow>(rows: T[], cap: number = MAX_WRITES_PER_NIGHT): T[] {
+  const n = (v: unknown) => { const x = num(v); return x === null ? Number.POSITIVE_INFINITY : x; };
+  const c = Math.max(0, Math.min(MAX_WRITES_PER_NIGHT, Math.floor(num(cap) ?? MAX_WRITES_PER_NIGHT)));
+  return [...rows].sort((a, b) =>
+    n(a.ebay_score) - n(b.ebay_score) ||
+    n(a.trailing_profit_per_unit) - n(b.trailing_profit_per_unit) ||
+    normSku(a.sku).localeCompare(normSku(b.sku))
+  ).slice(0, c);
+}
+
+// ---------------------------------------------------------------------------
+// Health
+// ---------------------------------------------------------------------------
+
+export function healthDedupeKey(easternDate: string): string {
+  return HEALTH_FAIL_PREFIX + ":" + str(easternDate);
+}

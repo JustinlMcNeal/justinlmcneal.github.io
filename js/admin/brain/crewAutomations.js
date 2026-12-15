@@ -256,12 +256,12 @@ export const AUTOMATION_GROUPS = [
       },
       {
         name: "Improved listing photos",
-        when: "Gap scan, then approval",
-        does: "Proposes an improved image set with before/after and undo. Live apply stays gated.",
+        when: "Nightly at 4:30 AM ET (cron brain-listing-photo-optimize-daily, armed in plan 51 phase 5); plan 29 preview, Confirm and Undo still work",
+        does: "Settles closed photo tests (keeps a winner as champion, restores a loser), then makes ONE reorder, crop or brighten of the listing's own real photo on at most 3 single-SKU eBay listings a night (JPEG, live quantity from get_item) and copies the set to the KK site product. Real photos only, never generated; never frozen coins, do-not-list, backorder or variation groups. Judged on settled profit.",
         status: "building",
-        now: "Smojo, Listings. Plan 29 is active.",
-        later: "KK Listings/Merch.",
-        plan: "29",
+        now: "Smojo, Listings. Plan 51 code ready (brain-safe-act image_auto, brain-ebay-pulse listing_photo_optimize); flag image_optimize_ebay off until the phase 5 smoke.",
+        later: "KK Listings/Merch watches the health bell and photo trial results.",
+        plan: "29, 51",
       },
       {
         name: "Listing creation",

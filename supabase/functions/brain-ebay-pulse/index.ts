@@ -180,6 +180,17 @@ import {
   type NightlyTrial,
 } from "../_shared/listingTextOptimizeNightly.ts";
 import {
+  easternDate as photoEasternDate,
+  IMAGE_AUTO_MODE,
+  NIGHTLY_RUN_HOUR_ET as PHOTO_RUN_HOUR_ET,
+  shouldRunAtHour as photoShouldRunAtHour,
+  writePhotoOptimizeHealthNote,
+} from "../_shared/listingPhotoOptimize.ts";
+import {
+  MAX_WRITES_PER_NIGHT as PHOTO_MAX_WRITES_PER_NIGHT,
+  PULSE_MODE as PHOTO_OPTIMIZE_PULSE_MODE,
+} from "../_shared/listingPhotoOptimizeCore.ts";
+import {
   CHAMPIONS_TABLE as PRICE_CHAMPIONS_TABLE,
   PRICE_AUTO_APPLY_MODE,
   TRIALS_TABLE as PRICE_TRIALS_TABLE,
@@ -239,7 +250,8 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_create_after_receive" = light class (brain/52-listing-create-after-receive phase 5): same auth as store, runs before sensors, queue worker every 10 min that calls brain-safe-act listing_create_auto. */
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "price_offer_optimize" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode | SiteActMode | TrialMode;
+/** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode | SiteActMode | TrialMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -1856,6 +1868,121 @@ async function runListingTextOptimize(
 }
 // END brain/49-listing-text-optimizer phase 5
 
+// BEGIN brain/51-listing-photo-optimizer phase 4 — mode "listing_photo_optimize" (LIGHT)
+// Nightly real-photo optimizer (cron 'brain-listing-photo-optimize-daily', 30 8,9 * * * UTC; only the run that is
+// 4 AM ET proceeds (4:30), dry_run and force skip the hour check). Dispatches BEFORE runAllSensors.
+// Auth: cron secret (x-cron-secret) or the exact service key for a real run; an admin JWT may only dry_run (403).
+//   1. brain-safe-act image_auto { action: "settle" }: closed image experiments -> champion / rest / restore
+//      (restore only if live URLs still equal after_urls; site fields restored too). Kill switch only.
+//   2. image_auto { action: "pick" }: flag image_optimize_ebay, active, ebay_sku, do-not-list false, not
+//      backorder / hack-order, no group, stock > 0, no open experiment, not a frozen coin, champion not resting;
+//      lowest eBay score first; at most 3 (MAX_WRITES_PER_NIGHT).
+//   3. One image_auto { action: "write", product_id } per pick: ONE reorder, crop or brighten of the listing's
+//      own real photo (WebP in the public products bucket), get_item quantity, read back, experiment, site copy.
+//   4. Run failure => ONE health decision + bell (dedupe listing-photo-optimize-fail:<eastern_date>).
+// Never generates images, never spends. No new Edge function.
+const LISTING_PHOTO_OPTIMIZE_MODE = PHOTO_OPTIMIZE_PULSE_MODE; // "listing_photo_optimize"
+const PHOTO_CALL_TIMEOUT_MS = 45_000;
+const PHOTO_RUN_BUDGET_MS = 110_000;
+
+async function callImageAuto(
+  supabaseUrl: string,
+  serviceKey: string,
+  cronSecret: string | undefined,
+  body: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<{ http: number | null; body: Record<string, unknown> | null; error: string | null }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Math.max(1000, timeoutMs));
+  try {
+    const headers: Record<string, string> = { "content-type": "application/json", authorization: "Bearer " + serviceKey };
+    if (cronSecret) headers["x-cron-secret"] = cronSecret;
+    const res = await fetch(supabaseUrl + "/functions/v1/brain-safe-act", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...body, mode: IMAGE_AUTO_MODE }),
+      signal: ctrl.signal,
+    });
+    const text = await res.text();
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+    return { http: res.status, body: obj, error: obj ? null : "non_json_response" };
+  } catch (e) {
+    return { http: null, body: null, error: ctrl.signal.aborted ? "timeout" : errMsg(e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runListingPhotoOptimize(
+  service: SupabaseClient,
+  opts: { dryRun: boolean; force: boolean; supabaseUrl: string; serviceKey: string; cronSecret: string | undefined },
+): Promise<{ http: number; body: Record<string, unknown> }> {
+  const started = Date.now();
+  const base = { mode: LISTING_PHOTO_OPTIMIZE_MODE, dry_run: opts.dryRun, et_date: photoEasternDate(started), max_writes: PHOTO_MAX_WRITES_PER_NIGHT };
+  if (!photoShouldRunAtHour(started, { dryRun: opts.dryRun, force: opts.force })) {
+    return { http: 200, body: { ok: true, ...base, skipped: "not_eastern_run_hour", run_hour_et: PHOTO_RUN_HOUR_ET, written: 0 } };
+  }
+  const left = () => PHOTO_RUN_BUDGET_MS - (Date.now() - started);
+  const failures: string[] = [];
+  const items: Array<Record<string, unknown>> = [];
+
+  // 1) Settle first (restores protect profit).
+  const st = await callImageAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { action: "settle", dry_run: opts.dryRun }, PHOTO_CALL_TIMEOUT_MS);
+  const settle = st.http === 200 && st.body
+    ? { http: st.http, ok: st.body.ok ?? null, closed: st.body.closed ?? null }
+    : { http: st.http, error: st.body?.error ?? st.error ?? "settle_failed" };
+  if (!(st.http === 200 && st.body)) failures.push("settle: " + String(settle.error));
+
+  // 2) Pick (read only).
+  const pk = await callImageAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { action: "pick", dry_run: opts.dryRun }, PHOTO_CALL_TIMEOUT_MS);
+  const picks = pk.http === 200 && pk.body?.ok === true && Array.isArray(pk.body.picks) ? pk.body.picks as Array<Record<string, unknown>> : null;
+  if (!picks) failures.push("pick: " + String(pk.body?.error ?? pk.error ?? pk.http));
+
+  // 3) One write per pick, at most 3.
+  let written = 0;
+  for (const p of (picks ?? []).slice(0, PHOTO_MAX_WRITES_PER_NIGHT)) {
+    if (left() < 20_000) {
+      items.push({ product_id: p.product_id, sku: p.sku, result: "budget_exhausted" });
+      break;
+    }
+    const r = await callImageAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { action: "write", product_id: p.product_id, dry_run: opts.dryRun }, Math.min(PHOTO_CALL_TIMEOUT_MS, left()));
+    const ok = r.http === 200 && r.body?.ok === true;
+    if (ok && r.body?.written === true) written++;
+    if (r.http !== 200) failures.push(String(p.sku) + ": " + String(r.body?.error ?? r.error ?? r.http));
+    items.push({ product_id: p.product_id, sku: p.sku, http: r.http, ok, written: r.body?.written === true, code: r.body?.error ?? null, edit: (r.body?.edit as Record<string, unknown> | undefined)?.op ?? null, trial_id: r.body?.trial_id ?? null });
+    if (["kill_switch_off", "act_type_disabled", "daily_cap_reached", "settings_unavailable"].includes(String(r.body?.error ?? ""))) break;
+  }
+
+  let healthNote: unknown = null;
+  if (failures.length && !opts.dryRun) {
+    healthNote = await writePhotoOptimizeHealthNote(service, { reason: "nightly run failed", failures }, started);
+  }
+  return {
+    http: 200,
+    body: {
+      ok: failures.length === 0,
+      ...base,
+      settle,
+      flag_ebay: pk.body?.flag_ebay ?? null,
+      considered: pk.body?.considered ?? null,
+      eligible: pk.body?.eligible ?? null,
+      skipped_reasons: pk.body?.skipped ?? null,
+      written: opts.dryRun ? 0 : written,
+      items,
+      failures,
+      health_note: healthNote,
+      elapsed_ms: Date.now() - started,
+    },
+  };
+}
+// END brain/51-listing-photo-optimizer phase 4
+
 // BEGIN brain/54-price-ads-offer-optimizer phase 5 — mode "price_offer_optimize" (LIGHT)
 // Nightly price / ad rate / Best Offer / site price optimizer (cron 'brain-price-offer-optimize-daily',
 // 15 10,11 * * * UTC; only the run that is 6:15 AM ET proceeds, dry_run and force skip the hour check).
@@ -2628,6 +2755,8 @@ Deno.serve(async (req) => {
       ? "listing_create_after_receive"
       : body?.mode === "listing_text_optimize"
       ? "listing_text_optimize"
+      : body?.mode === "listing_photo_optimize"
+      ? "listing_photo_optimize"
       : body?.mode === "price_offer_optimize"
       ? "price_offer_optimize"
       : body?.mode === "seller_offer_tick"
@@ -3004,6 +3133,16 @@ Deno.serve(async (req) => {
       return json({ ok: false, mode: "listing_text_optimize", error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", written: 0 }, 403);
     }
     const res = await runListingTextOptimize(service, { dryRun, force: reqBody.force === true, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
+    return json(res.body, res.http);
+  }
+
+  // brain/51-listing-photo-optimizer phase 4 — listing_photo_optimize (light). Real runs: cron secret or the exact
+  // service key; an admin JWT may only dry_run. Dispatches BEFORE runAllSensors. dry_run => nothing written.
+  if (mode === "listing_photo_optimize") {
+    if (adminUserId && !dryRun) {
+      return json({ ok: false, mode: "listing_photo_optimize", error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", written: 0 }, 403);
+    }
+    const res = await runListingPhotoOptimize(service, { dryRun, force: reqBody.force === true, supabaseUrl, serviceKey: supabaseServiceKey, cronSecret });
     return json(res.body, res.http);
   }
 
