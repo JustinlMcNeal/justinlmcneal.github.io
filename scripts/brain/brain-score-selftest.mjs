@@ -102,7 +102,7 @@ function merge(...parts) {
 // Contract constants
 // ---------------------------------------------------------------------------
 check("coefficients version + locked weights", () => {
-  eq(COEFFICIENTS_VERSION, "2026-12-v1");
+  eq(COEFFICIENTS_VERSION, "2026-12-v2");
   deq({ ...WEIGHTS }, { profit: 40, velocity: 25, listing: 15, stock: 15, cross: 5 });
   deq([...SETTLED_FINANCE_STATUSES], ["complete", "estimated_no_ad_fee"]);
   ok(isSettled("complete") && isSettled("estimated_no_ad_fee"));
@@ -149,7 +149,7 @@ check("hero: high score, high confidence, overall mirrors ebay", () => {
   ok("review_sentiment" in e.why && e.why.review_sentiment === null);
   ok("seasonal_tilt" in e.why && e.why.seasonal_tilt === null);
   eq(e.why.top_positive !== null, true);
-  eq(e.coefficients_version, "2026-12-v1");
+  eq(e.coefficients_version, "2026-12-v2");
 });
 
 check("site/amazon rows are unscored placeholders; no tiktok row by default", () => {
@@ -258,7 +258,7 @@ check("single negative order is not enough for bleed cap (needs >= 2)", () => {
 // ---------------------------------------------------------------------------
 // Multi-line-only seller
 // ---------------------------------------------------------------------------
-check("multi-line-only seller: profit stays null (not 0), velocity counts, renormalized", () => {
+check("multi-SKU carts allocate profit by share (plan 43); unmapped still excluded", () => {
   const a = product("KK-MULTI");
   const other = product("KK-OTHER");
   const lines = [];
@@ -274,15 +274,14 @@ check("multi-line-only seller: profit stays null (not 0), velocity counts, renor
   metas.push({ kk_order_id: "o-unmapped", finance_status: "complete", ebay_net_profit_cents: 600, has_unmapped_line: true });
   const rows = run([a, other], { lines, metas, variants: [variant(a.id, 20), variant(other.id, 20)] });
   const e = row(rows, "KK-MULTI");
-  eq(e.subscores.profit, null);
-  eq(e.why.profit_orders_n, 0);
-  eq(e.why.excluded_multi_sku_orders, 7);
+  ok(e.subscores.profit !== null);
+  eq(e.why.profit_orders_n, 6);
+  eq(e.why.allocated_multi_sku_orders, 6);
+  eq(e.why.excluded_multi_sku_orders, 1);
+  eq(e.why.trailing_contribution_cents, 1800);
   eq(e.why.units_30d, 7);
   ok(e.subscores.velocity > 80);
   eq(e.state, "scored");
-  // renormalized over velocity+listing+stock (55)
-  const expect = Math.round(((e.subscores.velocity * 25 + e.subscores.listing * 15 + e.subscores.stock * 15) / 55) * 100) / 100;
-  eq(e.score, expect);
 });
 
 // ---------------------------------------------------------------------------
@@ -429,7 +428,7 @@ check("cross lights up with >= 2 scored channels; cross_learn_candidate at >= 20
   const rows = run([hero], {
     ...heroSales,
     variants: [variant(hero.id, 20)],
-    channelInputs: { "KK-HERO": { amazon: { state: "scored", score: 40 }, tiktok: { state: "unscored", score: null } } },
+    channelInputs: { "KK-HERO": { site: { state: "scored", score: 40 }, tiktok: { state: "unscored", score: null } } },
   });
   const e = row(rows, "KK-HERO");
   const o = row(rows, "KK-HERO", "overall");
@@ -437,9 +436,10 @@ check("cross lights up with >= 2 scored channels; cross_learn_candidate at >= 20
   eq(o.subscores.cross, e.score);
   eq(o.why.cross_learn_candidate, true);
   eq(o.why.cross_learn_from, "ebay");
-  eq(o.why.cross_learn_to, "amazon");
-  const expect = Math.round((((e.score + 40) / 2) * 95 + e.score * 5) / 100 * 100) / 100;
-  eq(o.score, expect);
+  eq(o.why.cross_learn_to, "site");
+  eq(o.why.gap_flag, true);
+  eq(o.why.weighting, "trailing_contribution");
+  eq(o.score, e.score); // site pod gave no contribution -> weight 0
   eq(row(rows, "KK-HERO", "tiktok").state, "unscored");
   const near = run([hero], { ...heroSales, variants: [variant(hero.id, 20)], channelInputs: { "KK-HERO": { site: { state: "scored", score: e.score - 5 } } } });
   eq(row(near, "KK-HERO", "overall").why.cross_learn_candidate, false);

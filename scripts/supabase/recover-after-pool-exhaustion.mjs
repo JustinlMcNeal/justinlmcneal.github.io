@@ -156,8 +156,9 @@ SELECT cron.schedule(
   };
 
   // Essential storefront/ops — NO Amazon (paused SP-API)
-  add("ebay-sync-orders-every-2h", "0 */2 * * *", "/functions/v1/ebay-sync-orders", `'{"days_back": 3}'::jsonb`);
-  add("ebay-sync-finances-daily", "0 6 * * *", "/functions/v1/ebay-sync-finances", `'{"days_back": 30}'::jsonb`);
+  // Plan 47: order cron 96 + finance catch-up 97 (20 6, 90 days, catchup), both timeout 120000.
+  add("ebay-sync-orders-every-2h", "0 */2 * * *", "/functions/v1/ebay-sync-orders", `'{"days_back": 3}'::jsonb`, hObj, 120000);
+  add("ebay-sync-finances-daily", "20 6 * * *", "/functions/v1/ebay-sync-finances", `'{"days_back":90,"trigger":"catchup"}'::jsonb`, hObj, 120000);
   add("analytics-aggregate-daily", "20 8 * * *", "/functions/v1/analytics-aggregate", `'{"days": 30, "refresh": true}'::jsonb`);
   add("process-scheduled-social-posts", "*/5 * * * *", "/functions/v1/process-scheduled-posts"); // was every 1m — eased
   add("autopilot-fill-daily", "0 2 * * *", "/functions/v1/autopilot-fill");
