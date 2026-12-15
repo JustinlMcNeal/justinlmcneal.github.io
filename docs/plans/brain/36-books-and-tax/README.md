@@ -132,7 +132,17 @@ ENDGAME calls this plan read-only and its gate column says "none". The labelled 
 
 ## Phase 1 findings
 
-Not filled yet.
+Read-only inventory, 2026-12-15. No SQL applied, no filing, no bank connector.
+
+- [x] Plan 25 Status is `Done (2026-12-09)`; `supabase/functions/_shared/brainLog.ts` and `pages/admin/brain.html` exist
+- [x] `v_order_summary_plus`: `kk_order_id`, `order_date` (timestamptz), `profit_cents` (int). 267 orders, all with profit, 2025-03-13 to 2026-12-10
+- [x] `expenses`: id, expense_date, category, description, amount_cents, vendor, notes, created_at, updated_at, miles, mileage_rate. 15 live categories; 116 rows carry `Auto-imported from eBay Finances` (105 Software, 11 Fees)
+- [x] Mileage: 13 rows, all with miles, rate 70 c/mi, 2025-12-31 to 2026-06-03
+- [x] Labels: `fulfillment_shipments` (267 rows, 261 with `label_cost_cents`); date columns `label_purchased_at` (from 2026-01-18), `shipped_at`, `printed_at`, `label_status`. Mileage prompt should key on `label_purchased_at` / `shipped_at` day
+- [x] Plan 26 views (`20270241_brain_analytics_views.sql`: sku_velocity, sku_profit_unit, listing_health, sku_cover, sku_ads) are SKU-level; none is a reusable P&L. `v_brain_order_profit_parts` / `v_brain_gate_tracker` (plan 25) are the gate readers
+- [x] Plan 47 (`20270232_ebay_order_finance_sync.sql`) adds `v_ebay_order_profit` and sync locks; fees reach profit through it, so expense Fees rows are excluded
+- [x] Wrote `EXPENSES-CONTRACT.md` and `CATEGORY-MAP.md`
+- [ ] [RISK] eBay store subscription is auto-imported and so excluded (small understatement); manual Shipping rows before Shippo excluded (see contract)
 
 ## Inspiration
 

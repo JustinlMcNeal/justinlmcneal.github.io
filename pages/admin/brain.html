@@ -179,6 +179,11 @@
           <h2 id="reviewsTitle" class="text-sm font-black uppercase tracking-wider mb-2">Reviews</h2>
           <div data-reviews-mount><p class="text-xs text-gray-500">Loading reviews...</p></div>
         </section>
+        <!-- Books (brain/36-books-and-tax phase 4): js/admin/brain/books.js. Read-only labelled totals; mileage preview is dry_run only; Not tax advice. -->
+        <section id="books" aria-labelledby="booksTitle" class="mt-3 rounded-xl border border-gray-200 p-3 sm:p-4">
+          <h2 id="booksTitle" class="text-sm font-black uppercase tracking-wider mb-2">Books and tax</h2>
+          <div data-books-mount><p class="text-xs text-gray-500">Loading books...</p></div>
+        </section>
         <!-- Policy paste (brain/27-policy-guard phase 8): js/admin/brain/policyPaste.js -> brain-safe-act mode policy_paste. Admin JWT; no eBay call. -->
         <section id="policy" aria-labelledby="policyTitle" class="mt-3 rounded-xl border border-gray-200 p-3 sm:p-4">
           <h2 id="policyTitle" class="text-base font-black uppercase tracking-wider mb-2">Policy notice</h2>
@@ -196,6 +201,7 @@
   <script type="module" src="/js/admin/brain/marketIntel.js?v=20261215fix"></script>
   <script type="module" src="/js/admin/brainSeasons.js?v=20261215fix"></script>
   <script type="module" src="/js/admin/brain/reviews.js?v=20261215fix"></script>
+  <script type="module" src="/js/admin/brain/books.js?v=20261215fix"></script>
 <script type="module" src="/js/shared/pwa.js?v=20261215fix"></script>
 <!-- Crew tab wiring (brain/38-crew-bots-and-mobile phase 9). index.js TAB_IDS does not list crew, so this script owns its show/hide. Read-only: never calls brain-safe-act. -->
 <script type="module">

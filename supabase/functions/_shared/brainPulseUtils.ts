@@ -34,6 +34,7 @@ export type PulseItem = {
     | "season_tilt"
     | "season_stop"
     | "quality"
+    | "mileage"
     | "other";
   severity: PulseSeverity;
   sku?: string;
