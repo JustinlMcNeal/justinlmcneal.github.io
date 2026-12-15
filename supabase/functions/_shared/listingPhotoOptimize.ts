@@ -32,6 +32,9 @@ import {
   championDecision,
   checkCandidate,
   chooseEdit,
+  editFingerprint,
+  safeBorderCrop,
+  cropKeepsContent,
   EXPERIMENT_LEVER,
   type EditOp,
   ebayEligible,
@@ -91,6 +94,7 @@ export type ImageAutoDeps = {
   callManageListing: (body: Record<string, unknown>) => Promise<ManageResult>;
   fetchImpl?: typeof fetch;
   encode?: PhotoEncoder;
+  analyzeCrop?: CropAnalyzer;
   now?: () => number;
 };
 
@@ -276,16 +280,12 @@ async function decodeWebpToRgba(src: Uint8Array): Promise<{ width: number; heigh
   return { width: img.width, height: img.height, data: img.data instanceof Uint8ClampedArray ? img.data : new Uint8ClampedArray(img.data.buffer ?? img.data) };
 }
 
-// ---------------------------------------------------------------------------
-// Candidate build (real photo -> crop / brighten -> resize -> JPEG)
-// ---------------------------------------------------------------------------
-
-/** Default encoder: ImageScript (lazy). Exposure multiply on RGB only, alpha untouched; no other pixel source. */
-export const imagescriptEncoder: PhotoEncoder = async (src, edit) => {
+/** Decode JPEG/PNG with ImageScript, or WebP with the libwebp wasm decoder. */
+// deno-lint-ignore no-explicit-any
+async function decodePhoto(src: Uint8Array): Promise<{ mod: any; img: any }> {
   // deno-lint-ignore no-explicit-any
   const mod: any = await import("https://deno.land/x/imagescript@1.3.0/mod.ts"); // literal so the Edge bundler includes it (IMAGESCRIPT_URL)
   // deno-lint-ignore no-explicit-any
-  // JPEG fix 2026-12-14: WebP sources (site storage) are decoded with the libwebp wasm decoder, then edited by ImageScript.
   let img: any;
   if (isWebpBytes(src)) {
     const rgba = await decodeWebpToRgba(src);
@@ -295,13 +295,38 @@ export const imagescriptEncoder: PhotoEncoder = async (src, edit) => {
     img = await mod.decode(src);
   }
   if (!img || typeof img.crop !== "function" || !img.bitmap) throw new Error("decode_failed");
+  return { mod, img };
+}
+
+export type CropAnalysis = { width: number; height: number; safe: ReturnType<typeof safeBorderCrop> };
+export type CropAnalyzer = (src: Uint8Array) => Promise<CropAnalysis>;
+
+/** Crop guard: decode the real source photo and compute the border-only crop (or a skip reason). */
+export const imagescriptCropAnalyzer: CropAnalyzer = async (src) => {
+  const { img } = await decodePhoto(src);
+  return { width: img.width, height: img.height, safe: safeBorderCrop(img.bitmap as Uint8ClampedArray, img.width, img.height) };
+};
+
+// ---------------------------------------------------------------------------
+// Candidate build (real photo -> crop / brighten -> resize -> JPEG)
+// ---------------------------------------------------------------------------
+
+/** Default encoder: ImageScript (lazy). Exposure multiply on RGB only, alpha untouched; no other pixel source. */
+export const imagescriptEncoder: PhotoEncoder = async (src, edit) => {
+  // deno-lint-ignore no-explicit-any
+  // JPEG fix 2026-12-14: WebP sources (site storage) are decoded with the libwebp wasm decoder, then edited by ImageScript.
+  const { mod, img } = await decodePhoto(src);
   let clipped = 0;
   const op = str(edit.op);
   const p = (edit.params ?? {}) as Record<string, unknown>;
   if (op === "crop") {
+    const guard = safeBorderCrop(img.bitmap as Uint8ClampedArray, img.width, img.height);
+    if (!guard.ok) throw new Error("crop_guard_" + guard.reason);
     const x = Math.round((num(p.x) ?? 0) * img.width), y = Math.round((num(p.y) ?? 0) * img.height);
     const w = Math.round((num(p.w) ?? 1) * img.width), h = Math.round((num(p.h) ?? 1) * img.height);
-    img.crop(x, y, Math.min(w, img.width - x), Math.min(h, img.height - y));
+    const cw = Math.min(w, img.width - x), ch = Math.min(h, img.height - y);
+    if (!cropKeepsContent({ x: x / img.width, y: y / img.height, w: cw / img.width, h: ch / img.height }, guard.content, img.width, img.height)) throw new Error("crop_guard_crosses_subject");
+    img.crop(x, y, cw, ch);
   } else if (op === "brighten") {
     const f = num(p.factor) ?? 1;
     const b: Uint8ClampedArray = img.bitmap;
@@ -589,8 +614,32 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
   if (!elig.ok) return refusal("write", elig.reason, "Listing is not eligible: " + elig.reason + ".", base);
 
   // 5) One change, never a lost fingerprint.
-  const plan = chooseEdit(live.imageUrls, lost.fps);
+  let plan = chooseEdit(live.imageUrls, lost.fps);
   if (!plan) return refusal("write", "no_untried_edit", "Every planned edit already lost on this listing.", base);
+  // Crop guard (2026-12-14): a crop only trims near-uniform border around the content box plus margin.
+  // If there is no real border to trim, skip the crop and plan the next edit instead.
+  const cropGuard: Record<string, unknown> = {};
+  if (str(plan.edit.op) === "crop") {
+    let analysis: CropAnalysis | null = null;
+    try {
+      const res = await (deps.fetchImpl ?? fetch)(plan.source_url);
+      if (!res.ok) return refusal("write", "source_fetch_failed", "Could not read the source photo for the crop guard.", { ...base, detail: "HTTP " + res.status });
+      analysis = await (deps.analyzeCrop ?? imagescriptCropAnalyzer)(new Uint8Array(await res.arrayBuffer()));
+    } catch (e) {
+      return refusal("write", "crop_guard_failed", "Could not analyze the source photo for the crop guard; nothing changed.", { ...base, detail: clip(errMsg(e), 300) });
+    }
+    if (analysis.safe.ok) {
+      cropGuard.crop = analysis.safe.crop; cropGuard.content = analysis.safe.content; cropGuard.size = [analysis.width, analysis.height];
+      plan = { edit: { op: "crop", params: { ...analysis.safe.crop } }, source_url: plan.source_url, fingerprint: editFingerprint({ op: "crop", params: { ...analysis.safe.crop } }, plan.source_url) };
+      if (lost.fps.includes(plan.fingerprint)) return refusal("write", "no_untried_edit", "The safe border crop already lost on this listing.", base);
+    } else {
+      const next = chooseEdit(live.imageUrls, [...lost.fps, plan.fingerprint]);
+      if (!next || str(next.edit.op) === "crop") return refusal("write", "crop_skipped_" + analysis.safe.reason, "Crop skipped: " + analysis.safe.reason + ".", base);
+      plan = next;
+      cropGuard.crop_skipped = analysis.safe.reason;
+    }
+  }
+  if (Object.keys(cropGuard).length) base.crop_guard = cropGuard;
   const role = champ.data ? "challenger" : "initial";
   const editList = editListFor(plan.edit);
   const dedupeKey = "photo:fwd:" + productId + ":" + plan.fingerprint + (isTest ? ":test:" + nowMs : "");

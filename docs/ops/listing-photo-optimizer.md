@@ -79,3 +79,7 @@ Gallery rows are not touched. The fields before the copy are stored on the `site
 ## JPEG fix (2026-12-14)
 
 Output files are JPEG. WebP source photos from site storage are decoded with the libwebp wasm decoder before crop / brighten / resize. Follow-up migration 20270236b_listing_photo_optimizer_jpeg.sql. A truth-check refusal is not retried; the next edit is tried.
+
+## Crop guard (2026-12-14)
+
+A crop only trims near-uniform border or background. The content bounding box is detected from the border colour, a 3% safety margin is kept around it, and the crop never cuts inside it. If the subject touches an edge, the background is not uniform, or there is no real border to trim, the crop is skipped and the next edit is planned. The encoder re-checks the crop before cutting. Brighten stays behind the blow-out guard.

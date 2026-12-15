@@ -156,5 +156,49 @@ check("health dedupe key", () => C.healthDedupeKey("2026-12-14") === "listing-ph
     return el.some((e) => e.op === "jpeg_encode") && !el.some((e) => e.op === "webp_encode") && C.checkCandidate(CAND, LIVE).ok;
   });
 }
+// Crop guard (2026-12-14)
+function synth(w, h, bg, rect) {
+  const a = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    const inRect = rect && x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3];
+    const c = inRect ? [180, 20, 30] : bg;
+    a[i] = c[0]; a[i + 1] = c[1]; a[i + 2] = c[2]; a[i + 3] = 255;
+  }
+  return a;
+}
+check("crop guard: centered subject on white border -> crop trims border only, keeps content + margin", () => {
+  const W = 200, H = 200;
+  const r = C.safeBorderCrop(synth(W, H, [255, 255, 255], [60, 50, 139, 149]), W, H);
+  if (!r.ok) return false;
+  return C.cropKeepsContent(r.crop, r.content, W, H) && r.crop.x > 0 && r.crop.y > 0 && r.crop.x + r.crop.w < 1 && r.crop.y + r.crop.h < 1;
+});
+check("crop guard: subject touches the top edge -> skipped", () => {
+  const W = 200, H = 200;
+  const r = C.safeBorderCrop(synth(W, H, [255, 255, 255], [60, 0, 139, 149]), W, H);
+  return r.ok === false && (r.reason === "subject_touches_edge" || r.reason === "background_not_uniform");
+});
+check("crop guard: subject touches a side edge -> skipped", () => {
+  const W = 200, H = 200;
+  const r = C.safeBorderCrop(synth(W, H, [255, 255, 255], [0, 50, 139, 149]), W, H);
+  return r.ok === false && (r.reason === "subject_touches_edge" || r.reason === "background_not_uniform");
+});
+check("crop guard: busy non-uniform background -> skipped", () => {
+  const W = 100, H = 100;
+  const a = synth(W, H, [255, 255, 255], [40, 40, 59, 59]);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (x < 2 || y < 2 || x >= W - 2 || y >= H - 2) { const i = (y * W + x) * 4; const v = (x + y) % 2 ? 20 : 230; a[i] = v; a[i + 1] = v; a[i + 2] = v; }
+  const r = C.safeBorderCrop(a, W, H);
+  return r.ok === false && r.reason === "background_not_uniform";
+});
+check("crop guard: subject fills the frame inside the margin -> no border to trim", () => {
+  const W = 200, H = 200;
+  const r = C.safeBorderCrop(synth(W, H, [255, 255, 255], [4, 4, 195, 195]), W, H);
+  return r.ok === false && (r.reason === "subject_touches_edge" || r.reason === "no_border_to_trim");
+});
+check("crop guard: blind 5% crop that crosses the subject is rejected by cropKeepsContent", () => {
+  const W = 200, H = 200;
+  const r = C.safeBorderCrop(synth(W, H, [255, 255, 255], [8, 8, 139, 149]), W, H);
+  return !C.cropKeepsContent({ x: 0.05, y: 0.05, w: 0.9, h: 0.9 }, { left: 8, top: 8, right: 139, bottom: 149 }, W, H) && (r.ok === false || C.cropKeepsContent(r.crop, r.content, W, H));
+});
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

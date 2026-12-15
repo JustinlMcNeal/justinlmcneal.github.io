@@ -455,7 +455,7 @@ export function safeBorderCrop(rgba: ArrayLike<number>, width: number, height: n
   if (trimmed < CROP_MIN_TRIM) return { ok: false, reason: "no_border_to_trim" };
   const r4 = (v: number) => Math.round(v * 10000) / 10000;
   const crop = { x: r4(x0 / width), y: r4(y0 / height), w: r4((x1 - x0) / width), h: r4((y1 - y0) / height) };
-  if (crop.w < CROP_MIN_KEEP || crop.h < CROP_MIN_KEEP) return { ok: false, reason: "crop_out_of_bounds" };
+  // No 60% keep floor here: the crop always keeps the whole content box plus margin, however large the border.
   return { ok: true, crop, content: { left, top, right, bottom } };
 }
 
