@@ -114,6 +114,7 @@ import {
   summarizeViolationSummary,
 } from "../_shared/brainPolicy.ts";
 import { isSiteActMode, runSiteAct, type SiteActMode } from "../_shared/brainSiteActCore.ts";
+import { isCtaMode, runCtaMode, type CtaMode } from "../_shared/brainCtaProposal.ts";
 import { runAutoFireSales } from "../_shared/brainFireSaleAutoCore.ts";
 import { runQtyMultiBuyAuto } from "../_shared/brainQtyMultiBuyAuto.ts";
 import { trialLandedMath, type TrialMathInput } from "../_shared/brainTrialMath.ts";
@@ -279,7 +280,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
 /** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | MileageMode | SiteActMode | TrialMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | MileageMode | SiteActMode | TrialMode | CtaMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -3084,6 +3085,8 @@ Deno.serve(async (req) => {
       ? body.mode
       : isSiteActMode(body?.mode)
       ? body.mode
+      : isCtaMode(body?.mode)
+      ? body.mode
       : "preview";
     confirm = Boolean(body?.confirm);
     dryRun = body?.dry_run === true;
@@ -3568,6 +3571,22 @@ Deno.serve(async (req) => {
   if (mode === "season_upsert") {
     const res = await runSeasonUpsert(service, { isCron, adminUserId, body: reqBody, dryRun }, { insertDecision });
     return json(res.body, res.http);
+  }
+
+  // brain/34-cta-ab-rotation phase 3 — cta_propose | cta_close (LIGHT, propose-only). Admin JWT only (cron secret /
+  // bare service key => 403). Dispatches BEFORE runAllSensors. propose: refuses a second open test and any payload
+  // naming labelPrint.js, promotions, print files or a new live coupon; decision (lever cta_offer, proposed) then one
+  // brain_cta_tests row. close: proposed -> cancelled, active -> closed + keep/revert/inconclusive. Never writes
+  // promotions, print files, inserts, banners or coupons; no act path. dry_run writes zero rows.
+  if (isCtaMode(mode)) {
+    try {
+      const res = await runCtaMode(service, mode, { isCron, adminUserId, body: reqBody }, { insertDecision, transitionDecision });
+      return json(res.body, res.http);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(LOG_PREFIX, "cta_mode_failed", msg);
+      return json({ ok: false, mode, error: "cta_mode_failed", detail: msg, written: 0 }, 500);
+    }
   }
 
   // brain/35-reviews-and-ugc phase 3 — review_quality (light). Same cron-secret / admin-JWT auth as score.
