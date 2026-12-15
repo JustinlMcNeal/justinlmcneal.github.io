@@ -7,16 +7,19 @@
  * #policy land on #tools and scroll to that section.
  */
 
-export const TAB_IDS = ["activity", "scores", "gate", "usage", "chat", "support", "site", "tools"];
+export const TAB_IDS = ["activity", "performance", "gate", "usage", "chat", "support", "site", "tools"];
 export const DEFAULT_TAB = "activity";
 export const RETIRED_TABS = ["today", "decisions", "experiments", "revive", "acts"];
 /** Old floating-section hashes that now live inside the Tools tab. */
 export const TOOL_SECTIONS = ["sourcing", "policy"];
+/** Renamed tabs: old hash -> new tab id (plan 57 phase 2: Scores is now Performance). */
+export const TAB_ALIASES = Object.freeze({ scores: "performance" });
 
 /** '#gate' -> 'gate'; retired, unknown or auth hashes -> 'activity'. */
 export function tabFromHash(hash) {
   const id = String(hash || "").replace(/^#/, "").trim().toLowerCase();
   if (TOOL_SECTIONS.includes(id)) return "tools";
+  if (TAB_ALIASES[id]) return TAB_ALIASES[id];
   return TAB_IDS.includes(id) ? id : DEFAULT_TAB;
 }
 
@@ -30,4 +33,10 @@ export function toolSectionFromHash(hash) {
 export function isRetiredHash(hash) {
   const id = String(hash || "").replace(/^#/, "").trim().toLowerCase();
   return RETIRED_TABS.includes(id);
+}
+
+/** '#scores' -> 'performance' (renamed tab, rewrite the hash); anything else -> null. */
+export function aliasTarget(hash) {
+  const id = String(hash || "").replace(/^#/, "").trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(TAB_ALIASES, id) ? TAB_ALIASES[id] : null;
 }

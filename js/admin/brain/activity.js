@@ -14,6 +14,7 @@ import { describe, beforeAfterLines, parseMaybeJson, skuListingUrl, holdInfo } f
 import { thumbsHtml } from "./activityThumbs.js";
 import { renderEmpty, renderWaits } from "./empty.js";
 import { startSoftRefresh } from "./brainSoftRefresh.js";
+import { ACTIVITY_FOCUS_EVENT, focusFilters, takeActivityFocus } from "./brainJump.js";
 
 export const PAGE = 50;
 export const VIEW = "v_brain_activity";
@@ -573,6 +574,13 @@ export async function mount(panel, opts = {}) {
     if (reset) { state.f = defaultFilters(opts.now); load(false); }
   });
 
+  // Plan 57 phase 4: Performance chart markers deep-link here (SKU + day).
+  const jump = takeActivityFocus();
+  if (jump) state.f = focusFilters(state.f, jump);
+  if (typeof window !== "undefined") window.addEventListener(ACTIVITY_FOCUS_EVENT, () => {
+    const j = takeActivityFocus();
+    if (j) { state.f = focusFilters(defaultFilters(opts.now), j); load(false); }
+  });
   await load(false);
   if (typeof document !== "undefined" && opts.softRefresh !== false) startSoftRefresh(panel, soft);
 }

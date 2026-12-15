@@ -1,14 +1,29 @@
 /**
- * Brain Scores tab (brain/10-brain-page phase 6, extended by brain/43-sku-score-accuracy phase 4).
- * Reads v_brain_sku_scores_heat (Plan 06 + Plan 43 columns). Read-only: shows scores, never computes them,
- * and renders zero marketplace act buttons. Excluded channels are labeled, not actionable.
- * Plan 43: each channel shows confidence, profit-order count, units (90d) and subscores; the row
- * shows the platform gap (flagged at >= 20), days of cover and seasonal quiet. Before migration
- * 20270228 is applied the view lacks those columns, so the tab falls back to the Plan 06 columns.
+ * Brain Performance tab (was Scores; brain/10-brain-page phase 6, brain/43 phase 4,
+ * renamed + dense rows in brain/57-scores-tab-upgrade phase 2).
+ * Reads v_brain_sku_scores_heat (Plan 06 + Plan 43 columns). Shows scores, never computes them. The only act
+ * buttons are Approve/Deny on existing bell proposals (same brain-safe-act paths as Activity). Dense collapsed rows (thumb, SKU/name, focused score + 7d delta,
+ * testing cue from v_brain_experiments_active); worst first; excluded/unscored hidden until Show excluded.
+ * Thumbs: products.primary_image_url / catalog_image_url by code = SKU (placeholder when missing).
+ * Tapping a row opens it (one at a time): open experiments + pending proposals with Approve/Deny via the
+ * Activity/bell paths (performanceExpand.js, phase 3), then the per-channel detail (Plan 43 fields). Before migration 20270228
+ * the view lacks the Plan 43 columns, so the tab falls back to the Plan 06 columns.
+ * Phase 4: the open row also shows the score chart (performanceChart.js: score + units/day, 30/90/All chips,
+ * shaped change markers); a marker or change row jumps to Activity filtered to that SKU + day (brainJump.js).
+ * Phase 5: while #performance is open and the browser tab is visible, soft-refetch every 30s (brainSoftRefresh.js):
+ * Supabase reads only, no AI, no reload; keeps focus/sort/search/Show excluded, the open row and chart window.
+ * Skipped while an Approve/Deny is mid-flight. Broken thumbnails fall back to the placeholder.
  */
 
 import { getSb, escHtml, isMissingRelation } from "./client.js";
 import { renderEmpty } from "./empty.js";
+import { DEFAULT_VIEW, filterSortRows, hiddenCount, platformAvailability, thumbUrl, testingBySku } from "./performanceRows.js";
+import { controlsHtml, rowHtml } from "./performanceRender.js";
+import { EXPAND_SLOT, choiceController, expandHtml, loadExpand } from "./performanceExpand.js";
+import { CHART_SLOT, chartHtml } from "./performanceChart.js";
+import { DEFAULT_WINDOW, loadChartData } from "./performanceChartData.js";
+import { jumpToActivity } from "./brainJump.js";
+import { startSoftRefresh } from "./brainSoftRefresh.js";
 
 const VIEW = "v_brain_sku_scores_heat";
 const CHANNELS = [
@@ -134,48 +149,235 @@ function channelCell(r, c) {
   );
 }
 
-function rowHtml(r) {
+
+/** Read-only expand body: the Plan 06/43 per-channel cells (detail stays out of the collapsed row). */
+function detailHtml(r) {
   const overallExcluded = r.overall_state === "excluded";
+  const badges = [
+    r.ebay_status ? badge("eBay: " + r.ebay_status, "bg-blue-100 text-blue-800") : "",
+    r.is_virtual_bundle ? badge("bundle", "bg-purple-100 text-purple-800") : "",
+    overallExcluded ? badge("excluded", "bg-gray-200 text-gray-700") : "",
+    gapLine(r),
+    r.seasonal_quiet === true ? badge("seasonal quiet", "bg-sky-100 text-sky-800") : "",
+    r.days_of_cover != null && r.days_of_cover !== ""
+      ? '<span class="text-xs text-gray-500">' + escHtml(fmtNum(r.days_of_cover)) + "d cover</span>" : "",
+  ].join("");
   return (
-    '<li class="rounded-xl border border-gray-200 bg-white p-3">' +
-      '<div class="flex flex-wrap items-center gap-2">' +
-        '<span class="font-mono text-sm font-bold text-gray-900">' + escHtml(r.sku || "-") + "</span>" +
-        (r.ebay_status ? badge("eBay: " + r.ebay_status, "bg-blue-100 text-blue-800") : "") +
-        (r.is_virtual_bundle ? badge("bundle", "bg-purple-100 text-purple-800") : "") +
-        (overallExcluded ? badge("excluded", "bg-gray-200 text-gray-700") : "") +
-        gapLine(r) +
-        (r.seasonal_quiet === true ? badge("seasonal quiet", "bg-sky-100 text-sky-800") : "") +
-        (r.days_of_cover != null && r.days_of_cover !== ""
-          ? '<span class="text-xs text-gray-500">' + escHtml(fmtNum(r.days_of_cover)) + "d cover</span>"
-          : "") +
-      "</div>" +
-      (r.product_name ? '<p class="mt-1 text-sm text-gray-700 break-words">' + escHtml(r.product_name) + "</p>" : "") +
-      (overallExcluded && r.overall_excluded_reason
-        ? '<p class="mt-1 text-xs text-gray-500">Excluded: ' + escHtml(r.overall_excluded_reason) + "</p>"
-        : "") +
-      '<div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">' +
-        CHANNELS.map((c) => channelCell(r, c)).join("") +
-      "</div>" +
-      '<p class="mt-2 text-xs text-gray-400">Computed ' + escHtml(fmtDate(r.computed_at)) +
-        (r.coefficients_version ? " &middot; coeff " + escHtml(r.coefficients_version) : "") +
-      "</p>" +
-    "</li>"
+    (badges ? '<div class="flex flex-wrap items-center gap-2">' + badges + "</div>" : "") +
+    (r.product_name ? '<p class="mt-1 break-words text-sm text-gray-700">' + escHtml(r.product_name) + "</p>" : "") +
+    (overallExcluded && r.overall_excluded_reason
+      ? '<p class="mt-1 text-xs text-gray-500">Excluded: ' + escHtml(r.overall_excluded_reason) + "</p>" : "") +
+    '<div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">' + CHANNELS.map((c) => channelCell(r, c)).join("") + "</div>" +
+    '<p class="mt-2 text-xs text-gray-400">Computed ' + escHtml(fmtDate(r.computed_at)) +
+      (r.coefficients_version ? " &middot; coeff " + escHtml(r.coefficients_version) : "") + "</p>"
   );
 }
 
-export async function mount(panel) {
+const THUMB_CHUNK = 150;
+
+/** sku -> thumb URL. Failures just mean placeholders. */
+async function loadThumbs(sb, skus) {
+  const map = new Map();
+  for (let i = 0; i < skus.length; i += THUMB_CHUNK) {
+    const part = skus.slice(i, i + THUMB_CHUNK);
+    const { data, error } = await sb.from("products").select("code, primary_image_url, catalog_image_url").in("code", part);
+    if (error) { console.warn("[brain] performance thumbs", error.message || error); return map; }
+    for (const p of data || []) { const u = thumbUrl(p); if (p.code && u) map.set(p.code, u); }
+  }
+  return map;
+}
+
+/** sku -> testing cue. Missing view or error = no cue (never fatal). */
+async function loadTesting(sb) {
+  const { data, error } = await sb.from("v_brain_experiments_active")
+    .select("sku, platform, lever, days_left")
+    .order("window_ends_at", { ascending: true, nullsFirst: false })
+    .limit(500);
+  if (error) { console.warn("[brain] performance testing cue", error.message || error); return new Map(); }
+  return testingBySku(data);
+}
+
+function renderList(panel, st) {
+  const list = panel.querySelector('[data-perf="list"]');
+  const count = panel.querySelector('[data-perf="count"]');
+  if (!list) return;
+  const shown = filterSortRows(st.rows, st.view);
+  const hidden = st.view.showExcluded ? 0 : hiddenCount(st.rows, st.view.focus);
+  if (count) {
+    count.textContent = shown.length + " of " + st.rows.length + " SKU" + (st.rows.length === 1 ? "" : "s") +
+      (hidden ? " \u00b7 " + hidden + " excluded/unscored hidden" : "") + ".";
+  }
+  list.innerHTML = shown.length
+    ? shown.map((r) => rowHtml(r, st.view, st.thumbs.get(r.sku), st.testing.get(r.sku), EXPAND_SLOT + CHART_SLOT + detailHtml(r))).join("")
+    : '<li class="rounded border-2 border-dashed border-gray-300 p-3 text-sm text-gray-500">' +
+      (st.view.q ? "No SKU matches that search." : "Nothing scored on this platform yet. Turn on Show excluded to see every SKU.") + "</li>";
+  if (st.openSku) {
+    const li = rowFor(panel, st.openSku);
+    if (li) setOpen(li, true, st); else st.openSku = null;
+  }
+}
+
+function rowFor(panel, sku) {
+  return Array.from(panel.querySelectorAll("li[data-sku]")).find((li) => li.dataset.sku === sku) || null;
+}
+
+function paintExpand(li, st) {
+  const slot = li.querySelector("[data-perf-expand]");
+  if (slot) slot.innerHTML = expandHtml(st.expand.get(li.dataset.sku), st.ctl.state);
+}
+
+function setOpen(li, open, st) {
+  const toggle = li.querySelector("[data-perf-toggle]");
+  const detail = li.querySelector("[data-perf-detail]");
+  if (toggle) toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  if (detail) detail.classList.toggle("hidden", !open);
+  if (open) { paintExpand(li, st); paintChart(li, st); }
+}
+
+function paintChart(li, st) {
+  const slot = li.querySelector("[data-perf-chart]");
+  if (slot) slot.innerHTML = chartHtml(st.chart.get(li.dataset.sku), st.view.focus, st.chartWin);
+}
+
+/** Phase 4: load score history, units and changes once per SKU (cached for chip / focus changes). */
+async function loadChart(panel, st, sku) {
+  if (st.chart.has(sku)) return;
+  const seq = ++st.chartSeq;
+  const data = await loadChartData(st.sb, sku).catch(() => ({ sku, history: [], lines: [], changes: [], failed: true }));
+  if (seq !== st.chartSeq && st.openSku !== sku) return;
+  st.chart.set(sku, data);
+  const li = st.openSku === sku ? rowFor(panel, sku) : null;
+  if (li) paintChart(li, st);
+}
+
+/** Phase 3: (re)load experiments + proposals for the open SKU. Stale answers are dropped. */
+async function loadOpen(panel, st, sku) {
+  loadChart(panel, st, sku);
+  const seq = ++st.expandSeq;
+  const data = await loadExpand(st.sb, sku).catch(() => ({
+    sku, experiments: [], proposals: [], expError: "Couldn't load experiments right now.", propError: "Couldn't load proposals right now.",
+  }));
+  if (seq !== st.expandSeq) return;
+  st.expand.set(sku, data);
+  st.ctl.track(data);
+  const li = st.openSku === sku ? rowFor(panel, sku) : null;
+  if (li) paintExpand(li, st);
+}
+
+/** After Approve/Deny: refresh the testing cue and the open row's experiments/proposals. */
+async function refreshAfterChoice(panel, st, sku) {
+  st.testing = await loadTesting(st.sb).catch(() => st.testing);
+  renderList(panel, st);
+  if (sku && st.openSku === sku) loadOpen(panel, st, sku);
+}
+
+/**
+ * Phase 5 soft refresh: re-read scores + testing cue (and thumbs only for SKUs not seen yet), repaint in place.
+ * A failed read keeps the last good rows. Returns true when rows were replaced.
+ */
+export async function softRefresh(panel, st) {
+  if (!st || !st.reload || (st.ctl && st.ctl.busy && st.ctl.busy())) return false;
+  const { data, error } = await st.reload();
+  if (error || !Array.isArray(data) || !data.length) return false;
+  const prevAvail = JSON.stringify(st.avail);
+  const fresh = [...new Set(data.map((r) => r.sku).filter((k) => k && !st.thumbSeen.has(k)))];
+  fresh.forEach((k) => st.thumbSeen.add(k));
+  const [thumbs, testing] = await Promise.all([
+    fresh.length ? loadThumbs(st.sb, fresh).catch(() => new Map()) : new Map(),
+    loadTesting(st.sb).catch(() => st.testing),
+  ]);
+  if (st.ctl && st.ctl.busy && st.ctl.busy()) return false;
+  st.rows = data;
+  st.avail = platformAvailability(data);
+  for (const [k, v] of thumbs) st.thumbs.set(k, v);
+  st.testing = testing;
+  if (!st.avail[st.view.focus]) st.view.focus = DEFAULT_VIEW.focus;
+  if (JSON.stringify(st.avail) !== prevAvail) renderControls(panel, st);
+  else renderList(panel, st);
+  if (st.openSku) loadOpen(panel, st, st.openSku);
+  return true;
+}
+
+/** Swap a thumbnail that fails to load for the same "No img" placeholder (no inline handlers). */
+function wireThumbFallback(panel) {
+  if (!panel.addEventListener) return;
+  panel.addEventListener("error", (e) => {
+    const img = e.target;
+    if (!img || img.tagName !== "IMG" || !img.closest || !img.closest(".kk-perf-row")) return;
+    const ph = img.ownerDocument.createElement("span");
+    ph.className = "flex h-10 w-10 shrink-0 items-center justify-center rounded border-2 border-black bg-gray-50 text-[9px] font-bold uppercase text-gray-400";
+    ph.setAttribute("aria-hidden", "true");
+    ph.textContent = "No img";
+    img.replaceWith(ph);
+  }, true);
+}
+
+function renderControls(panel, st) {
+  panel.innerHTML = controlsHtml(st.view, st.avail);
+  renderList(panel, st);
+}
+
+function wire(panel, st) {
+  panel.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-focus]");
+    if (chip && !chip.disabled) {
+      if (st.view.focus === chip.dataset.focus) return;
+      st.view.focus = chip.dataset.focus;
+      renderControls(panel, st);
+      return;
+    }
+    const win = e.target.closest("[data-perf-window]");
+    if (win) {
+      st.chartWin = win.dataset.perfWindow;
+      const li = st.openSku ? rowFor(panel, st.openSku) : null;
+      if (li) paintChart(li, st);
+      return;
+    }
+    const jump = e.target.closest("[data-perf-jump]");
+    if (jump) { jumpToActivity({ sku: jump.dataset.sku, day: jump.dataset.day }); return; }
+    if (st.ctl.onClick(e)) return;
+    const toggle = e.target.closest("[data-perf-toggle]");
+    const li = toggle?.closest("li[data-sku]");
+    if (!li) return;
+    const sku = li.dataset.sku;
+    const open = toggle.getAttribute("aria-expanded") !== "true";
+    // One expand at a time: opening a row closes the previous one.
+    panel.querySelectorAll('[data-perf-toggle][aria-expanded="true"]').forEach((t) => {
+      const other = t.closest("li[data-sku]");
+      if (other && other !== li) setOpen(other, false, st);
+    });
+    st.openSku = open ? sku : null;
+    setOpen(li, open, st);
+    if (open) loadOpen(panel, st, sku);
+  });
+  panel.addEventListener("keydown", (e) => {
+    const jump = e.target.closest ? e.target.closest("g[data-perf-jump]") : null;
+    if (jump && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); jumpToActivity({ sku: jump.dataset.sku, day: jump.dataset.day }); }
+  });
+  panel.addEventListener("input", (e) => {
+    if (e.target.matches('[data-perf="q"]')) { st.view.q = e.target.value; renderList(panel, st); }
+  });
+  panel.addEventListener("change", (e) => {
+    if (e.target.matches('[data-perf="sort"]')) { st.view.sort = e.target.value; renderList(panel, st); }
+    else if (e.target.matches('[data-perf="excluded"]')) { st.view.showExcluded = !!e.target.checked; renderList(panel, st); }
+  });
+}
+
+export async function mount(panel, opts = {}) {
   if (!panel) return;
-  panel.innerHTML = '<p class="text-sm text-gray-500">Loading scores...</p>';
-  const sb = getSb();
+  panel.innerHTML = '<p class="text-sm text-gray-500">Loading performance...</p>';
+  const sb = opts.sb || getSb();
   const load = (cols) => sb
     .from(VIEW)
     .select(cols)
     .order("overall_score", { ascending: true, nullsFirst: false })
     .limit(500);
-  let { data, error } = await load(COLUMNS_V43);
+  let cols = COLUMNS_V43;
+  let { data, error } = await load(cols);
   // Plan 43 columns missing (migration not applied yet): fall back to the Plan 06 columns.
   if (error && !isMissingRelation(error) && /column/i.test(String(error.message || ""))) {
-    ({ data, error } = await load(COLUMNS));
+    cols = COLUMNS;
+    ({ data, error } = await load(cols));
   }
 
   if (error) {
@@ -185,7 +387,7 @@ export async function mount(panel) {
       return;
     }
     console.error("[brain] scores load failed", error);
-    renderEmpty(panel, { title: "Scores could not load.", detail: error.message || "Refresh to retry." });
+    renderEmpty(panel, { title: "Performance could not load.", detail: error.message || "Refresh to retry." });
     return;
   }
 
@@ -195,13 +397,23 @@ export async function mount(panel) {
     return;
   }
 
-  const excludedCount = rows.filter((r) => r.overall_state === "excluded").length;
-  const gapCount = rows.filter((r) => r.platform_gap_flag === true).length;
-  panel.innerHTML =
-    '<p class="mb-2 text-xs text-gray-500">' + escHtml(String(rows.length)) +
-      " SKU" + (rows.length === 1 ? "" : "s") + ", weakest first" +
-      (excludedCount ? " &middot; " + escHtml(String(excludedCount)) + " excluded" : "") +
-      (gapCount ? " &middot; " + escHtml(String(gapCount)) + " with a platform gap" : "") +
-      ". Read-only here.</p>" +
-    '<ul class="space-y-2">' + rows.map(rowHtml).join("") + "</ul>";
+  const skus = [...new Set(rows.map((r) => r.sku).filter(Boolean))];
+  const [thumbs, testing] = await Promise.all([
+    loadThumbs(sb, skus).catch(() => new Map()),
+    loadTesting(sb).catch(() => new Map()),
+  ]);
+  const st = {
+    sb, rows, thumbs, testing, avail: platformAvailability(rows), view: { ...DEFAULT_VIEW },
+    openSku: null, expand: new Map(), expandSeq: 0, ctl: null,
+    chart: new Map(), chartSeq: 0, chartWin: DEFAULT_WINDOW,
+    thumbSeen: new Set(skus), reload: () => load(cols), soft: null,
+  };
+  st.ctl = choiceController(sb, panel, (sku) => refreshAfterChoice(panel, st, sku));
+  renderControls(panel, st);
+  wire(panel, st);
+  wireThumbFallback(panel);
+  if (opts.softRefresh !== false && typeof document !== "undefined") {
+    st.soft = startSoftRefresh(panel, () => softRefresh(panel, st));
+  }
+  return st;
 }

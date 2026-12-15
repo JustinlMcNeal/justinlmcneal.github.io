@@ -64,7 +64,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`54-price-ads-offer-optimizer/`](54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
 | [`55-walmart-pod/`](55-walmart-pod/) | Backlog (Parked 2026-12-14) | Small Walmart Marketplace pod after Amazon: GS1/~$1k capital gate, seller API, lower-only qty (≤10 SKU smoke) |
 | [`56-brain-activity-log/`](56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; expand/SKU links; inline Approve/Deny; hold clarity; photo thumbs; soft-refresh 30s |
-| [`57-scores-tab-upgrade/`](57-scores-tab-upgrade/) | Active | Performance tab: dense rows, proposals+Approve, multi-metric chart, experiment-end rescore |
+| [`57-scores-tab-upgrade/`](57-scores-tab-upgrade/) | Done (2026-12-14) | Performance tab: dense rows, proposals+Approve, multi-metric chart, experiment-end rescore |
 | [`58-autonomous-revive-qty-promos/`](58-autonomous-revive-qty-promos/) | Done | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
 | [`59-site-marketing-campaigns/`](59-site-marketing-campaigns/) | Backlog (Not started) | KK site marketing campaigns: goal + window + tactics (fire sale, consented SMS, banner, coupon), lift vs baseline, consent gaps, owner go per send |
 

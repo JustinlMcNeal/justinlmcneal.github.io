@@ -4,9 +4,9 @@
 
 **Done when:** Tab label is **Performance** (`#scores` redirects); collapsed rows are dense (thumb + SKU/name + primary score + delta + optional “testing…”); default sort is **worst scores first**; excluded/unscored SKUs are **hidden** until **Show excluded** is on; platform focus covers Overall / eBay / Site / Amazon (Walmart / TikTok disabled until scored); expand shows open experiments (window + ends-at) **and** pending proposals with **Approve / Deny** (same confirm paths as Activity/bell); chart chips **30 / 90 / All** with multi-line series (score primary; profit and/or units when a cheap series exists); change markers use distinct shapes by lever type, multi-change days use one combined shape, hover shows before/after, click opens Activity on that item; experiment close triggers the **existing** nightly score job path (not a second scorer); while Performance is open, soft-refetch every **30s** (pause when browser tab hidden; no full-page reload; **no AI**); `EVIDENCE.md` desktop + 390px; indexes Done.
 
-**Status:** Active
+**Status:** Done (2026-12-14)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 6 (runbook, scoped push UI + close)
 
@@ -27,6 +27,19 @@ Phase 9 may deploy a small pulse/score hook (reuse `mode:"score"`). Phase 15 is 
 ## Why (owner 2026-12-14)
 
 Scores lists every SKU but rows are tall and don’t show **what we’re trying** or **whether changes helped**. Justin wants a performance desk: problems first, one expand at a time, experiments + proposals with choices, a clear chart of score/profit over time with tiny markers for what changed (and who), and a fresh score when a test ends — without waiting only for the nightly run.
+
+## Phase 1 findings (2026-12-14)
+
+- **Depends:** 06 Done (2026-12-07), 10 Done (2026-12-08), 43 Done (2026-12-14), 56 Done (2026-12-14). Indexes (brain README, plans README, roadmap) and this README already **Active**, Auto-chain on.
+- **Modules today:** `js/admin/brain/scores.js` (207 lines, reads `v_brain_sku_scores_heat`, fields score/state/confidence/delta_7d/top_drag/excluded_reason per channel + overall). `tabs.js` `TAB_IDS` has `scores`; `index.js` lazy-loads `./scores.js`; `brain.html` has `#tab-scores` button (label "Scores") + `section#scores` panel. Phase 2 renames label/hash; keep panel id or migrate in tabs/index together.
+- **Soft-refresh:** reuse `js/admin/brain/brainSoftRefresh.js` (`SOFT_REFRESH_MS = 30000`, `panelActive`, `startSoftRefresh`) from plan 56.
+- **Thumbnails:** `products.primary_image_url` / `catalog_image_url` (same fallback as site `api.js`), joined client-side by `products.code` = SKU (activity.js already does a `products ... .in("code", skus)` lookup). Placeholder when both null.
+- **History:** `brain_sku_score_history` (sku, platform overall/ebay/site/amazon/tiktok, score_date Eastern, state, score, confidence, why). One row per sku+platform+day: score line for the chart with 30/90/All windows via `score_date` filter.
+- **Experiments:** `v_brain_experiments_active` (security_invoker; days_in, days_left, proposal_age_days). Filter by SKU client-side for the expand.
+- **Proposals / acts by SKU:** `v_brain_activity` (plan 56 VIEW) + `brain_notifications`; Approve/Deny reuse plan 56 confirm/dismiss/`invokeSafeAct` paths. Markers can come from the same activity rows (acts with lever type + before/after).
+- **Profit / units series:** no daily per-SKU series view exists. `v_brain_sku_profit_unit` is a per-SKU aggregate; `v_brain_order_profit_parts` is per-session and multi-line orders are not prorated. Phase 7: draw **score** always; add **units** by day only if a cheap client aggregate of order lines by SKU/date works; **omit profit line** unless single-SKU sessions make it honest. Never fake zeros.
+- **Score hook:** pulse `mode:"score"` calls `runSkuScore(sb, { dryRun, now })`; `RunSkuScoreOptions` has **no sku filter**. Phase 9 (if run) triggers the full nightly score job, idempotent per experiment id; no new scorer.
+- **Decision:** client joins only. **No SQL / no thin view** needed. Amazon focus only when amazon rows exist; Walmart has no platform value in history (disabled); TikTok disabled until scored.
 
 ## Owner interview locks (2026-12-14)
 

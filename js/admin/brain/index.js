@@ -8,13 +8,13 @@
 import { initAdminNav } from "/js/shared/adminNav.js";
 import { requireAdmin } from "/js/shared/guard.js";
 import { renderEmpty } from "./empty.js";
-import { TAB_IDS, tabFromHash, isRetiredHash, toolSectionFromHash } from "./tabs.js";
+import { TAB_IDS, tabFromHash, isRetiredHash, toolSectionFromHash, aliasTarget } from "./tabs.js";
 
 export { TAB_IDS, tabFromHash };
 
 const LOADERS = {
   activity: () => import("./activity.js"), // plan 56 phase 3
-  scores: () => import("./scores.js"),
+  performance: () => import("./scores.js"), // plan 57 phase 2 (was #scores)
   gate: () => import("./gate.js"),
   usage: () => import("./usage.js"),
   chat: () => import("./chat.js"), // plan 11 phase 7
@@ -64,9 +64,11 @@ function selectTab(id) {
   }
 }
 
-/** Rewrite retired tab hashes to #activity; #sourcing / #policy to #tools (then scroll there). */
+/** Rewrite retired tab hashes to #activity; #scores to #performance; #sourcing / #policy to #tools (then scroll there). */
 function redirectRetired() {
   if (isRetiredHash(location.hash)) history.replaceState(null, "", "#activity");
+  const alias = aliasTarget(location.hash); // #scores -> #performance (plan 57)
+  if (alias) history.replaceState(null, "", "#" + alias);
   const section = toolSectionFromHash(location.hash);
   if (section) {
     pendingSection = section;

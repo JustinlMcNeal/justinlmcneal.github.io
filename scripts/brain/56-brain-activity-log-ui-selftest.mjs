@@ -12,7 +12,8 @@ ok(DEFAULT_TAB === "activity", "default is activity");
 for (const h of ["#today", "#decisions", "#experiments", "#revive", "#acts"]) {
   ok(isRetiredHash(h) && tabFromHash(h) === "activity", "retired " + h + " -> activity");
 }
-for (const h of ["#scores", "#gate", "#usage", "#chat", "#support", "#site"]) ok(tabFromHash(h) === h.slice(1), "kept " + h);
+for (const h of ["#performance", "#gate", "#usage", "#chat", "#support", "#site"]) ok(tabFromHash(h) === h.slice(1), "kept " + h);
+ok(tabFromHash("#scores") === "performance", "#scores -> performance (plan 57)");
 ok(tabFromHash("") === "activity" && tabFromHash("#access_token=x") === "activity", "unknown -> activity");
 ok(!TAB_IDS.some((t) => ["today", "decisions", "experiments", "revive", "acts"].includes(t)), "retired not in TAB_IDS");
 
