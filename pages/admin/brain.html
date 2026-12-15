@@ -182,12 +182,12 @@
 
   <div id="kkFooterMount"></div>
 
-  <script type="module" src="/js/admin/brain/index.js"></script>
-  <script type="module" src="/js/admin/brainSourcing.js"></script>
-  <script type="module" src="/js/admin/brain/policyPaste.js"></script>
-  <script type="module" src="/js/admin/brain/marketIntel.js"></script>
-  <script type="module" src="/js/admin/brainSeasons.js"></script>
-<script type="module" src="/js/shared/pwa.js"></script>
+  <script type="module" src="/js/admin/brain/index.js?v=20261214p57"></script>
+  <script type="module" src="/js/admin/brainSourcing.js?v=20261214p57"></script>
+  <script type="module" src="/js/admin/brain/policyPaste.js?v=20261214p57"></script>
+  <script type="module" src="/js/admin/brain/marketIntel.js?v=20261214p57"></script>
+  <script type="module" src="/js/admin/brainSeasons.js?v=20261214p57"></script>
+<script type="module" src="/js/shared/pwa.js?v=20261214p57"></script>
 <!-- Crew tab wiring (brain/38-crew-bots-and-mobile phase 9). index.js TAB_IDS does not list crew, so this script owns its show/hide. Read-only: never calls brain-safe-act. -->
 <script type="module">
   import { mount as mountCrew } from "/js/admin/brain/crewMobile.js";
@@ -226,6 +226,39 @@
     new MutationObserver(() => (isCrewHash() ? showCrew() : hideCrew()))
       .observe(tabList, { subtree: true, attributes: true, attributeFilter: ["aria-selected"] });
   }
+</script>
+<!-- Performance tab fallback (plan 57 follow-up, 2026-12-14): a browser holding a pre-plan-57 index.js/tabs.js (Cloudflare max-age 4h, scripts had no ?v) never wired tab-performance. If a Performance click or #performance hash leaves the button unselected, this shows the panel and mounts the versioned scores.js. replaceState fires no hashchange, so stale modules do not bounce it back. With current modules the button is selected synchronously, so this does nothing. -->
+<script>
+(function () {
+  var V = "?v=20261214p57";
+  function parts() { return { btn: document.getElementById("tab-performance"), panel: document.querySelector('[data-panel="performance"]') }; }
+  function show() {
+    var p = parts();
+    if (!p.btn || !p.panel || p.btn.getAttribute("aria-selected") === "true") return;
+    if (location.hash !== "#performance") history.replaceState(null, "", "#performance");
+    document.querySelectorAll('.brain-tabs [role="tab"]').forEach(function (b) { b.setAttribute("aria-selected", b === p.btn ? "true" : "false"); });
+    document.querySelectorAll(".brain-panel").forEach(function (x) { x.classList.toggle("hidden", x !== p.panel); });
+    if (p.panel.dataset.perfFallback === "1") return;
+    p.panel.dataset.perfFallback = "1";
+    import("/js/admin/brain/scores.js" + V).then(function (m) { return m.mount(p.panel); }).catch(function (err) {
+      p.panel.dataset.perfFallback = "";
+      console.error("[brain] performance fallback mount failed", err);
+    });
+  }
+  function hideIfStale() {
+    var p = parts();
+    if (p.panel && p.panel.dataset.perfFallback === "1" && p.btn && p.btn.getAttribute("aria-selected") !== "true") { p.panel.classList.add("hidden"); p.panel.dataset.perfFallback = ""; }
+  }
+  function isPerfHash() { var h = location.hash.replace(/^#/, "").toLowerCase(); return h === "performance" || h === "scores"; }
+  function arm() {
+    var p = parts();
+    if (p.btn) p.btn.addEventListener("click", function () { setTimeout(show, 0); });
+    document.querySelectorAll('.brain-tabs [role="tab"]').forEach(function (b) { if (b.id !== "tab-performance") b.addEventListener("click", function () { setTimeout(hideIfStale, 0); }); });
+    window.addEventListener("hashchange", function () { if (isPerfHash()) setTimeout(show, 0); });
+    if (isPerfHash()) setTimeout(show, 1500);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", arm); else arm();
+})();
 </script>
 </body>
 </html>
