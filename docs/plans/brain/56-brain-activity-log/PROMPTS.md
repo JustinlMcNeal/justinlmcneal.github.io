@@ -2,7 +2,7 @@
 
 Chat slug: `Do KK brain/activity-log phase N`.
 
-Usage-lean: read `docs/plans/brain/DO-NOT-LIST.md`, this plan's README and PHASES, and only the block below and the files it edits. Hard rules: read-only admin UI and one read view; no marketplace writes; no customer email or push; no spend; no new edge function; no new eBay OAuth scopes or buyer identity; view is `security_invoker` with anon revoked and authenticated SELECT only; Tools phase is placement only (do not rewrite sourcing or policy paste behavior); never print or open `bots.json` or `.env`; no `supabase db push`; SQL through `node scripts/supabase/brain-exec-sql.mjs`; back up before editing; push only from a temp worktree off `origin/main`, no force; keep `products.html` and `listingDraft.js` off main. Gated phases 5 and 7 are owner-approved (t189u); run them. Mark Exit true only; on failure mark Blocked without `-Chain`. Evidence in `EVIDENCE.md`.
+Usage-lean: read `docs/plans/brain/DO-NOT-LIST.md`, this plan's README and PHASES, and only the block below and the files it edits. Hard rules: one read view; marketplace writes only via existing confirm/dismiss/safe-act from Activity Approve/Deny (phase 9); no customer email or push; no spend; no new edge function; no new eBay OAuth scopes or buyer identity; view is `security_invoker` with anon revoked and authenticated SELECT only; Tools phase is placement only (do not rewrite sourcing or policy paste behavior); never print or open `bots.json` or `.env`; no `supabase db push`; SQL through `node scripts/supabase/brain-exec-sql.mjs`; back up before editing; push only from a temp worktree off `origin/main`, no force; keep `products.html` and `listingDraft.js` off main. Gated phases 5 and 12 are owner-approved (t189u); run them. Inline Approve/Deny must reuse existing confirm/dismiss/safe-act paths only — never Approve on propose_only holds. Mark Exit true only; on failure mark Blocked without `-Chain`. Evidence in `EVIDENCE.md`.
 
 ## Phase 1 — Promote + findings
 
@@ -89,17 +89,87 @@ On hard failure mark Blocked without -Chain.
 Then stop.
 ```
 
-## Phase 7 — Push UI + close (GATED)
+## Phase 7 — Plain-English before / after
 
 ```text
 Do KK brain/activity-log phase 7. SOLO.
+
+Read: this plan's README locks 8b and PHASES phase 7, plus activity.js / activityCopy.js / acts.js formatters / selftest.
+
+Do: exactly the PHASES phase 7 row. Expand Before/After = plain English diffs, not JSON dumps (Best Offer example).
+
+Chain: powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/56-brain-activity-log -Phase 7 -Status Done -Chain
+On hard failure mark Blocked without -Chain.
+Then stop.
+```
+
+## Phase 8 — SKU → listing hyperlink
+
+```text
+Do KK brain/activity-log phase 8. SOLO.
+
+Read: this plan's README lock 8c and PHASES phase 8, plus activity.js and any existing admin listing URL helpers.
+
+Do: exactly the PHASES phase 8 row. Minimal: SKU text is the link when resolvable; no extra title button.
+
+Chain: powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/56-brain-activity-log -Phase 8 -Status Done -Chain
+On hard failure mark Blocked without -Chain.
+Then stop.
+```
+
+## Phase 9 — Inline Approve / Deny on actionable proposals
+
+```text
+Do KK brain/activity-log phase 9. SOLO.
+
+Read: this plan's README locks 8d and PHASES phase 9, plus activity.js, crewMobile hasConfirmStep, adminNav bell confirm/dismiss, client invokeSafeAct.
+
+Do: exactly the PHASES phase 9 row. Approve/Deny on the same Activity line for confirmable proposals only; reuse existing paths.
+
+Chain: powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/56-brain-activity-log -Phase 9 -Status Done -Chain
+On hard failure mark Blocked without -Chain.
+Then stop.
+```
+
+## Phase 10 — Hold vs choice copy (bundle hold clarity)
+
+```text
+Do KK brain/activity-log phase 10. SOLO.
+
+Read: this plan's README lock 8e + Amend “Activity choices + holds” and PHASES phase 10, plus activityCopy.js and plan 53 hold bell copy.
+
+Do: exactly the PHASES phase 10 row. Bundle listing holds are on-hold / fix-inputs, not Approve-to-publish.
+
+Chain: powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/56-brain-activity-log -Phase 10 -Status Done -Chain
+On hard failure mark Blocked without -Chain.
+Then stop.
+```
+
+## Phase 11 — Photo thumbnails in image expand
+
+```text
+Do KK brain/activity-log phase 11. SOLO.
+
+Read: this plan's README lock 8f and PHASES phase 11, plus activity.js image before/after URL fields.
+
+Do: exactly the PHASES phase 11 row. Show visual before/after thumbs when https image URLs exist.
+
+Chain: powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/56-brain-activity-log -Phase 11 -Status Done -Chain
+On hard failure mark Blocked without -Chain.
+Then stop.
+```
+
+## Phase 12 — Push UI + close (GATED)
+
+```text
+Do KK brain/activity-log phase 12. SOLO.
 Auto-run-gated: on (owner approval t189u).
 
-Read: this plan's README and PHASES phase 7.
+Read: this plan's README and PHASES phase 12.
 
-Do: exactly the PHASES phase 7 row.
+Do: exactly the PHASES phase 12 row.
 
-Chain: powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/56-brain-activity-log -Phase 7 -Status Done
+Chain: powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/56-brain-activity-log -Phase 12 -Status Done
 No -Chain.
 Then stop.
 ```

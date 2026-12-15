@@ -8,7 +8,7 @@
 import { initAdminNav } from "/js/shared/adminNav.js";
 import { requireAdmin } from "/js/shared/guard.js";
 import { renderEmpty } from "./empty.js";
-import { TAB_IDS, tabFromHash, isRetiredHash } from "./tabs.js";
+import { TAB_IDS, tabFromHash, isRetiredHash, toolSectionFromHash } from "./tabs.js";
 
 export { TAB_IDS, tabFromHash };
 
@@ -20,7 +20,10 @@ const LOADERS = {
   chat: () => import("./chat.js"), // plan 11 phase 7
   support: () => import("./support.js"), // plan 12 phase 7
   site: () => import("../brainSite.js"), // plan 17 phase 8
+  // tools: static panel (plan 56 phase 6); brainSourcing.js + policyPaste.js self-mount.
 };
+
+let pendingSection = null;
 
 const mounted = new Set();
 
@@ -30,7 +33,7 @@ function buildLoginRedirect() {
 }
 
 async function mountTab(id, panel) {
-  if (mounted.has(id)) return;
+  if (!LOADERS[id] || mounted.has(id)) return;
   mounted.add(id);
   try {
     const mod = await LOADERS[id]();
@@ -55,11 +58,20 @@ function selectTab(id) {
   }
   const panel = document.querySelector('[data-panel="' + id + '"]');
   if (panel) mountTab(id, panel);
+  if (pendingSection) {
+    document.getElementById(pendingSection)?.scrollIntoView({ block: "start" });
+    pendingSection = null;
+  }
 }
 
-/** Rewrite #today / #decisions / #experiments / #revive / #acts to #activity. */
+/** Rewrite retired tab hashes to #activity; #sourcing / #policy to #tools (then scroll there). */
 function redirectRetired() {
   if (isRetiredHash(location.hash)) history.replaceState(null, "", "#activity");
+  const section = toolSectionFromHash(location.hash);
+  if (section) {
+    pendingSection = section;
+    history.replaceState(null, "", "#tools");
+  }
 }
 
 function wireTabs() {

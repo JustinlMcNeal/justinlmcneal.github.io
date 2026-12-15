@@ -61,6 +61,7 @@
         <button type="button" role="tab" id="tab-support" data-tab="support" aria-controls="support" aria-selected="false" class="brain-tab">Support</button>
         <button type="button" role="tab" id="tab-site" data-tab="site" aria-controls="site" aria-selected="false" class="brain-tab">Site</button>
         <button type="button" role="tab" id="tab-market" data-tab="market" aria-controls="market" aria-selected="false" class="brain-tab">Market</button>
+        <button type="button" role="tab" id="tab-tools" data-tab="tools" aria-controls="tools" aria-selected="false" class="brain-tab">Tools</button>
       </nav>
 
       <!-- Activity (brain/56-brain-activity-log phase 3): js/admin/brain/activity.js reads v_brain_activity. Default tab; #today #decisions #experiments #revive #acts redirect here. -->
@@ -76,16 +77,19 @@
       <section id="site" role="tabpanel" aria-labelledby="tab-site" data-panel="site" class="brain-panel hidden"></section>
       <!-- Market intel (brain/33-market-intel phase 4): js/admin/brain/marketIntel.js owns this tab. Paste preview then comps_ingest on brain-ebay-pulse. Proposals only; no eBay fetch. -->
       <section id="market" role="tabpanel" aria-labelledby="tab-market" data-panel="market" class="brain-panel hidden"></section>
-    </section>
-    <!-- Sourcing (brain/19-new-item-sourcing phase 7): js/admin/brainSourcing.js. Trial modes on brain-ebay-pulse only. -->
-    <section id="sourcing" aria-labelledby="sourcingTitle" class="mt-4 bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6">
-      <h2 id="sourcingTitle" class="text-sm font-black uppercase tracking-wider mb-2">Find supplier alts</h2>
-      <div data-sourcing-mount><p class="text-xs text-gray-500">Loading sourcing...</p></div>
-    </section>
-    <!-- Policy paste (brain/27-policy-guard phase 8): js/admin/brain/policyPaste.js -> brain-safe-act mode policy_paste. Admin JWT; no eBay call. -->
-    <section id="policy" aria-labelledby="policyTitle" class="mt-4 bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6">
-      <h2 id="policyTitle" class="text-base font-black uppercase tracking-wider mb-2">Policy notice</h2>
-      <div data-policy-mount><p class="text-base text-gray-500">Loading policy form...</p></div>
+      <!-- Tools (brain/56-brain-activity-log phase 6): Find supplier alts + Policy notice, placement only. #sourcing / #policy redirect here. -->
+      <section id="tools" role="tabpanel" aria-labelledby="tab-tools" data-panel="tools" class="brain-panel hidden">
+        <!-- Sourcing (brain/19-new-item-sourcing phase 7): js/admin/brainSourcing.js. Trial modes on brain-ebay-pulse only. -->
+        <section id="sourcing" aria-labelledby="sourcingTitle" class="rounded-xl border border-gray-200 p-3 sm:p-4">
+          <h2 id="sourcingTitle" class="text-sm font-black uppercase tracking-wider mb-2">Find supplier alts</h2>
+          <div data-sourcing-mount><p class="text-xs text-gray-500">Loading sourcing...</p></div>
+        </section>
+        <!-- Policy paste (brain/27-policy-guard phase 8): js/admin/brain/policyPaste.js -> brain-safe-act mode policy_paste. Admin JWT; no eBay call. -->
+        <section id="policy" aria-labelledby="policyTitle" class="mt-3 rounded-xl border border-gray-200 p-3 sm:p-4">
+          <h2 id="policyTitle" class="text-base font-black uppercase tracking-wider mb-2">Policy notice</h2>
+          <div data-policy-mount><p class="text-base text-gray-500">Loading policy form...</p></div>
+        </section>
+      </section>
     </section>
   </main>
 

@@ -2,19 +2,19 @@
 
 **Goal:** One Brain-page **Activity** tab that shows what the Brain / KK Crew did — proposals, approvals, marketplace writes, offers, messages, read-only noise — with filters, action-type color, status marks, department (and specialist when present), and plain-English lines so Justin is not stuck decoding raw decision jargon.
 
-**Done when:** `#activity` is the default Brain tab; Today / Decisions / Experiments / Revive / Acts are removed from the tab bar (old hashes redirect to `#activity`); a live feed shows proposal → Justin approve/deny → acted write as linked rows where that path exists; filters cover type, department, status, SKU, date, and noise; seller offers link to the listing/offer surface without requiring new eBay OAuth scopes for buyer identity; **Find supplier alts** and **Policy notice** are no longer always-visible sections under the Brain card — they live on a **Tools** tab (`#tools`) as two sections in one panel; Scores / Gate / Usage / Chat / Support / Site / Crew / Market / Tools stay; `EVIDENCE.md` records a phone + desktop pass; indexes Done.
+**Done when:** `#activity` is the default Brain tab; Today / Decisions / Experiments / Revive / Acts are removed from the tab bar (old hashes redirect to `#activity`); a live feed shows proposal → Justin approve/deny → acted write as linked rows where that path exists; **actionable** proposed rows have **Approve / Deny** on the same line (reuse existing bell / safe-act confirm paths — no new writers); **hold / info** rows (e.g. bundle pack waiting on missing inputs) read as “on hold — fix X,” not as a fake approve choice; filters cover type, department, status, SKU, date, and noise; seller offers link to the listing/offer surface without requiring new eBay OAuth scopes for buyer identity; expand **Before / After** reads as plain English (what changed), not raw JSON; **image** acts show thumbnail before/after photos in expand when URLs exist; the **SKU** on a row is a hyperlink to the platform listing (eBay / KK site / Amazon / TikTok) when a URL can be resolved, otherwise plain text; **Find supplier alts** and **Policy notice** live on a **Tools** tab (`#tools`); Scores / Gate / Usage / Chat / Support / Site / Crew / Market / Tools stay; `EVIDENCE.md` records a phone + desktop pass; indexes Done.
 
-**Status:** Active
+**Status:** Done (2026-12-14)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
-**Gated phases:** 5, 7
+**Gated phases:** 5, 12
 
 **Auto-run-gated:** on
 
-**Owner approval:** Justin, 2026-12-14 (t189u via parent): do plan 56 the same lean way as the batches, with the same blanket approval. It does not lift DO-NOT-LIST, the frozen coin listings, no customer email or push, or no spend. Same blanket covers phase 6 (Tools tab relocate) and phase 7 (push + close).
+**Owner approval:** Justin, 2026-12-14 (t189u via parent): do plan 56 the same lean way as the batches, with the same blanket approval. It does not lift DO-NOT-LIST, the frozen coin listings, no customer email or push, or no spend. Same blanket covers phases 6–11 and phase 12 (push + close).
 
-Phase 5 applies the activity view. Phase 6 relocates sourcing + policy into Tools. Phase 7 pushes Brain page files to main. Standing go does not cover push.
+Phase 5 applies the activity view. Phase 6 relocates sourcing + policy into Tools. Phases 7–8 readability + SKU links. Phases 9–11: inline choices, hold-vs-choice clarity, photo thumbs. Phase 12 pushes Brain page files to main. Standing go does not cover push.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · desk [`../10-brain-page/`](../10-brain-page/) · decisions [`../05-decision-log/`](../05-decision-log/) · acts [`../04-safe-acts/`](../04-safe-acts/) · experiments [`../07-learning-loop/`](../07-learning-loop/) · revive [`../08-revive-workflow/`](../08-revive-workflow/) · crew [`../38-crew-bots-and-mobile/`](../38-crew-bots-and-mobile/) · offers [`../42-seller-initiated-offers/`](../42-seller-initiated-offers/) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
 
@@ -29,7 +29,20 @@ Phase 5 applies the activity view. Phase 6 relocates sourcing + policy into Tool
 
 - Owner: Find supplier alts + Policy notice do not belong as always-on chrome under the Brain card; put them somewhere that makes sense (own tab).
 - Lock: one **Tools** tab (`#tools`) with both sections inside (sourcing then policy). Not two extra tabs. Not parked under Market or Support.
-- Inserted phase **6** (Tools relocate, not gated). Old push+close becomes phase **7** (gated). Gated list: **5, 7**.
+- Inserted phase **6** (Tools relocate, not gated). Push+close later renumbered again after readability amend (see below).
+
+## Amend 2026-12-14 (Activity readability — owner while Active)
+
+- Owner on Activity: expand Before/After looks like a JSON dump (e.g. Best Offer auto-accept/decline cents). Want **plain English**: what it was before vs what it became after (exact fields that changed).
+- Owner: want a path to **see the change on the marketplace** — prefer **minimal**: make the **SKU** itself the hyperlink (not a separate “open listing” button next to the title). Platform: eBay listing, KK site product, Amazon, TikTok Shop when that channel applies.
+- Inserted phases **7** (plain-English before/after) and **8** (SKU → listing link).
+
+## Amend 2026-12-14 (Activity choices + holds + photos — owner while Active)
+
+- Owner: for **proposals / suggestions meant for Justin**, Approve and Deny must sit on the **same Activity line item** (example: relist / revive for KK-0013B — not listed → start revive with those details). Today Activity is read-only; choices live on the admin bell / Crew Open deep-link. Lock: wire Activity to the **same** confirm/dismiss/safe-act paths already used by the bell — do not invent a second approval system.
+- Owner confused by “Suggested a new bundle change” with Before but no After and text like “Fix the missing piece (real photos, style category, weight, or price inputs).” **Explanation (locked fact):** that row is a plan **53** automatic **pack listing hold** (`bundle_listing_hold`, `propose_only`). The Brain tried (or wants) to create a pack listing and **stopped** because an input is missing. It is **not** “approve this bundle discount now.” There is no After because nothing was written to eBay. Fix the product/pack inputs; the 5:30 AM ET run retries. Dismiss/ack is fine; Approve must **not** appear as if it would publish the pack.
+- Owner: image/photo act expand should show **visual thumbnails** (before/after) when URLs exist — e.g. KK-0013 WebP→JPEG test; format change is fine if eBay accepts the file.
+- Inserted phases **9** (inline Approve/Deny), **10** (hold vs choice copy + purpose), **11** (photo thumbs). Push+close → phase **12** (gated). Gated list: **5, 12**.
 
 ## Why (owner 2026-12-14)
 
@@ -48,6 +61,11 @@ The Brain desk grew **many tabs for event classes** (Today, Decisions, Experimen
 | 6 | Justin | Proposal by crew → **Approved/Denied by Justin** → write by crew/auto. |
 | 7 | Offer PII | Prefer **link** to eBay listing / offer management. Buyer identity only if current scopes already allow; **do not** expand eBay OAuth for names. |
 | 8 | Row shape | One line + expand (before/after, rationale, links). |
+| 8b | Before/After copy | Expand shows **human sentences / field lines**, not pretty-printed JSON. Prefer “Auto-accept $X → $Y” style; only show fields that differ when both sides exist. Reuse the spirit of `acts.js` `bestOfferText` / price labels. Unknown shapes: short key→value lines, still English labels — raw JSON only if a tiny “Raw” disclosure is needed for debug, default collapsed/off. |
+| 8c | Listing link | **SKU is the hyperlink** when a URL can be resolved (minimal). Target = the channel the row’s `platform` (or act) implies: eBay `itm`, KK `/pages/product.html`, Amazon product URL, TikTok Shop when known. Use `link_url` when present; else derive from ids already on the row / before_after / cheap admin product lookup. No URL → plain SKU text (never invent a bad link). No new eBay OAuth. |
+| 8d | Inline choice | Open **proposed** rows that already have a Confirm path get **Approve** and **Deny** on that Activity row (collapsed summary or expand — same line item). Reuse bell / `brain-safe-act` / decision events already shipped (Crew `hasConfirmStep` rules). After success, refresh the row / feed so status updates. |
+| 8e | Hold ≠ choice | Rows with `propose_only`, hold themes (`bundle_listing_hold`, health notes, etc.) are **info / needs fix**, not Approve-to-publish. Copy must say **on hold** + what to fix; optional Dismiss/ack only. Never show Approve as if it would apply the change. |
+| 8f | Photo expand | For image / photo acts, expand shows **img thumbnails** for before and after URL sets when https URLs are present (side-by-side or stacked on phone). Text still notes format change if that is all that differed. |
 | 9 | Filters | Type, department, status, SKU, date range, noise. Add **source** (auto / confirm / cron / justin) if cheap. |
 | 10 | Color | **By action type**; plus small status chip (ok / failed / reverted / denied). |
 | 11 | When | Plan now; promote later (owner pick). |
@@ -71,6 +89,8 @@ The Brain desk grew **many tabs for event classes** (Today, Decisions, Experimen
 - Removing Scores / Gate / Usage / Chat / Support / Site / Crew / Market / Tools.
 - Rewriting sourcing or policy paste behavior (plans 19 / 27) — placement only.
 - Rewriting `brainLog` insert contracts beyond optional `department` / `specialist` columns if phase 1 proves gaps (prefer map-from-lever first).
+- New marketplace write rules; new edge function; auto-publishing holds that are `propose_only`.
+- Changing plan 53 pack-create automation logic — Activity copy and choice affordances only.
 
 ## Decisions / locked
 
@@ -82,6 +102,10 @@ The Brain desk grew **many tabs for event classes** (Today, Decisions, Experimen
 | Department map | Reuse plan 38 ROUTING / scoreboard lever→department map. Unknown → `other` / Pulse. |
 | Actor display | `Justin` when `created_by` / approver is the admin user; else department (+ specialist if set); cron shows as department + source `cron`. |
 | Offers | Rows from `brain_seller_offer_log` (+ decision if linked). Link = eBay listing or Seller Hub offer URL pattern phase 1 documents. No buyer name required. |
+| Before/After UI | Default expand = plain English. JSON dump is not the primary view. |
+| SKU link UI | SKU text in the row meta (and expand if shown) is the only listing affordance when linked — no extra button next to the title. |
+| Activity writes | Approve/Deny from Activity is allowed only by calling **existing** confirm/dismiss/safe-act modes. Still no new edge function. Cap / kill switch / act flags unchanged. |
+| Bundle hold copy | Title like “Pack listing on hold …” + summary naming the missing piece; chip stays pending/info; not “Suggested a bundle change.” |
 | Performance | Paginate (e.g. 50). Indexes on view sources already exist where possible; phase 1 names any missing index as follow-up, not a blocker for UI. |
 
 ## Open owner questions
@@ -94,7 +118,7 @@ The Brain desk grew **many tabs for event classes** (Today, Decisions, Experimen
 
 ## Shared files
 
-Touches `pages/admin/brain.html`, `js/admin/brain/index.js`, new `js/admin/brain/activity.js`, CSS in brain.html as needed. Phase 6 also touches Crew/Market chrome that toggles `#sourcing`/`#policy` (inline crew script in `brain.html`, `js/admin/brain/marketIntel.js`) and keeps `brainSourcing.js` / `policyPaste.js` mounts working inside `#tools`. May add `supabase/migrations/YYYYMMDD_v_brain_activity.sql`. Does **not** edit pulse sensors or marketplace clients. Solo vs other Brain-page editors.
+Touches `pages/admin/brain.html`, `js/admin/brain/index.js`, new `js/admin/brain/activity.js`, `js/admin/brain/activityCopy.js`, CSS in brain.html as needed. Phase 6 also touches Crew/Market chrome that toggles `#sourcing`/`#policy` (inline crew script in `brain.html`, `js/admin/brain/marketIntel.js`) and keeps `brainSourcing.js` / `policyPaste.js` mounts working inside `#tools`. Phases 7–11 extend Activity UI/copy; phase 9 may import shared confirm helpers from `adminNav` / `crewMobile` / `client.js` `invokeSafeAct` without rewriting the bell. Optional cheap product id→URL read for SKU links — no new edge function. May add `supabase/migrations/YYYYMMDD_v_brain_activity.sql`. Does **not** edit pulse sensors or marketplace clients. Solo vs other Brain-page editors.
 
 ## Parallel chats
 

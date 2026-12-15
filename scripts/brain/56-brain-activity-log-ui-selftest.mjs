@@ -34,6 +34,7 @@ function fakeSb(rowsFn, err) {
     },
   };
 }
+const viewCalls = (x) => x.calls.filter((c) => c.view === "v_brain_activity");
 function fakePanel() {
   const h = {};
   return { innerHTML: "", addEventListener: (t, f) => { h[t] = f; }, fire: (t, target) => h[t]({ target }) };
@@ -46,6 +47,7 @@ const sb = fakeSb((q) => Array.from({ length: PAGE + 1 }, (_, i) => row(i, i ===
 const panel = fakePanel();
 await mount(panel, { sb, now: new Date("2026-12-14T20:00:00Z") });
 ok(sb.calls[0].view === "v_brain_activity", "reads view");
+ok(sb.calls.some((c) => c.view === "products" && c.ops.some((o) => o[0] === "in" && o[1] === "code")), "phase 8 product lookup by SKU");
 const ops = sb.calls[0].ops;
 ok(ops.some((o) => o[0] === "eq" && o[1] === "is_noise" && o[2] === false), "hides noise by default");
 ok(ops.some((o) => o[0] === "eq" && o[1] === "is_test" && o[2] === false), "hides test by default");
@@ -63,14 +65,14 @@ panel.fire("change", { dataset: { filter: "kind" }, type: "select-one", value: "
 await tick();
 panel.fire("change", { dataset: { filter: "attention" }, type: "checkbox", checked: true });
 await tick();
-const last = sb.calls.at(-1).ops;
+const last = viewCalls(sb).at(-1).ops;
 ok(last.some((o) => o[0] === "eq" && o[1] === "kind" && o[2] === "write"), "type filter");
 ok(last.some((o) => o[0] === "eq" && o[1] === "needs_attention" && o[2] === true), "needs attention filter");
 
 // load more -> offset 50
 panel.fire("click", { dataset: { activityMore: "" } });
 await tick();
-ok(sb.calls.at(-1).ops.some((o) => o[0] === "range" && o[1] === PAGE), "load more offset");
+ok(viewCalls(sb).at(-1).ops.some((o) => o[0] === "range" && o[1] === PAGE), "load more offset");
 
 // missing view -> waits on plan 56
 const p2 = fakePanel();

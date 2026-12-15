@@ -20,3 +20,10 @@
 - **Desktop + 390px:** offline mount pass via the UI selftest; tab bar keeps the existing wrapping brain-tabs nav (Activity, Crew, Scores, Gate, Usage, Chat, Support, Site, Market). A live eyeball on the phone after the Pages deploy is left to Justin (needs admin sign-in).
 - **Scoped push:** migration, activityCopy.js, activity.js, tabs.js, index.js, brain.html (plan 56 tab and panel lines only; other uncommitted crew layout edits left local), both selftests, plan 56 docs, three indexes. No force.
 - **Note:** the plan was amended mid-run (Tools tab inserted as phase 6, push + close moved to 7). Activity files are on main (7561042); Status reset to Active, phase 6 reset to Not started. Phase 7 still pushes the Tools relocate files and closes.
+
+## Phase 12 — Push UI + close (2026-12-14)
+
+- **Checks (temp worktree off origin/main):** node --check activity.js / activityCopy.js / activityThumbs.js / tabs.js / index.js / marketIntel.js all exit 0; 56-brain-activity-log-selftest exit 0 (copy map, plain-English Best Offer / price / ads diffs, SKU URL builder, hold titles, which rows get Approve/Deny, image thumbs); 56-brain-activity-log-ui-selftest ok (32 checks).
+- **Desktop + 390px:** offline mount pass via the UI selftest: Activity default, retired hashes to #activity, #sourcing / #policy to #tools, Tools tab holds Find supplier alts + Policy notice, plain-English expand, linked SKU when ids exist, inline Approve/Deny only on confirmable proposals (no Approve on bundle holds), photo thumbs stack when https URLs exist. Live phone eyeball after the Pages deploy is left to Justin (needs admin sign-in).
+- **Scoped push:** activity.js, activityCopy.js, activityThumbs.js, tabs.js, index.js, marketIntel.js (Tools chrome-hide removed), brain.html (Tools tab button + #tools panel only; uncommitted crew layout CSS left local), both selftests, plan 56 docs, three indexes (plan 56 row only). Migration already on main, unchanged. No force.
+- **Close:** README + three indexes Done (2026-12-14), Auto-chain off.

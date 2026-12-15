@@ -2,11 +2,14 @@
  * Brain Activity tab (brain/56-brain-activity-log phase 3).
  * One read-only timeline from v_brain_activity: proposals, Justin approve/deny,
  * writes, offers, experiments, revive items, notices. Filters, color by action
- * type, status chips, expand for before/after + rationale + links. 50 per page.
- * No writes, no edge calls. Copy comes from activityCopy.js (pure).
+ * type, status chips, expand for plain-English before/after (phase 7) + rationale + links. 50 per page.
+ * Phase 8: SKU in the meta line links to the channel listing when resolvable.
+ * Phase 9: confirmable proposals get Approve / Deny on the row, reusing the bell's brain-safe-act
+ * preview/confirm modes and bell dismiss. No other writes. Copy comes from activityCopy.js (pure).
  */
 
-import { describe } from "./activityCopy.js";
+import { describe, beforeAfterLines, parseMaybeJson, skuListingUrl, holdInfo } from "./activityCopy.js";
+import { thumbsHtml } from "./activityThumbs.js";
 import { renderEmpty, renderWaits } from "./empty.js";
 
 export const PAGE = 50;
@@ -93,6 +96,21 @@ export function applyFilters(q, f) {
   return x;
 }
 
+/** Phase 8: cheap read of products by SKU (code) for slug / eBay id. Best-effort; {} on any error. */
+export async function loadProducts(sb, rows) {
+  const skus = [...new Set((rows || []).map((r) => String(r?.sku || "").trim()).filter(Boolean))];
+  if (!skus.length) return {};
+  try {
+    const { data, error } = await sb.from("products").select("code, slug, ebay_listing_id").in("code", skus);
+    if (error || !Array.isArray(data)) return {};
+    const map = {};
+    for (const p of data) if (p?.code) map[p.code] = p;
+    return map;
+  } catch {
+    return {};
+  }
+}
+
 /** One page of rows. Asks for PAGE+1 to know if there is more. */
 export async function loadPage(sb, f, offset = 0) {
   const q = applyFilters(sb.from(VIEW).select(COLS), f)
@@ -113,12 +131,14 @@ function fmtTs(ts) {
   }) + " ET";
 }
 
-function jsonBlock(label, v) {
-  if (v == null || (typeof v === "object" && !Object.keys(v).length)) return "";
-  const txt = typeof v === "string" ? v : JSON.stringify(v, null, 1);
-  return '<div><p class="text-[11px] font-bold uppercase text-gray-500">' + esc(label) + "</p>" +
-    '<pre class="mt-0.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-gray-50 p-2 text-[11px] text-gray-800">' +
-    esc(txt) + "</pre></div>";
+/** Plain-English Before/After (phase 7): escaped field lines, never a JSON dump. */
+function changeBlock(row) {
+  const { mode, lines } = beforeAfterLines(row);
+  if (!lines.length) return "";
+  const head = mode === "diff" ? "What changed" : mode === "before" ? "Before" : "Details";
+  return '<div><p class="text-[11px] font-bold uppercase text-gray-500">' + esc(head) + "</p>" +
+    '<ul class="mt-0.5 space-y-0.5 rounded bg-gray-50 p-2 text-xs text-gray-800">' +
+    lines.map((l) => '<li class="break-words">' + esc(l) + "</li>").join("") + "</ul></div>";
 }
 
 function safeUrl(u) {
@@ -126,13 +146,17 @@ function safeUrl(u) {
 }
 
 /** One feed line + expand. Every string escaped. */
-export function rowHtml(row) {
+export function rowHtml(row, product, choice, cs) {
   const d = describe(row);
   const kind = String(row.kind || "");
-  const meta = [fmtTs(row.ts), d.actor, row.sku, row.platform, row.source].filter(Boolean).map(esc).join(" · ");
+  const skuUrl = row.sku ? skuListingUrl(row, product) : "";
+  const skuHtml = row.sku ? (skuUrl
+    ? '<a class="underline text-sky-700" href="' + esc(skuUrl) + '" target="_blank" rel="noopener" title="Open listing">' + esc(row.sku) + "</a>"
+    : esc(row.sku)) : "";
+  const meta = [esc(fmtTs(row.ts)), esc(d.actor), skuHtml, esc(row.platform), esc(row.source)].filter(Boolean).join(" · ");
   const link = safeUrl(row.link_url);
   const links = [
-    link ? '<a class="underline text-sky-700" href="' + esc(link) + '" target="_blank" rel="noopener">Open listing / offer</a>' : "",
+    link && link !== skuUrl ? '<a class="underline text-sky-700" href="' + esc(link) + '" target="_blank" rel="noopener">Open listing / offer</a>' : "",
     row.decision_id ? '<span class="text-gray-600">Decision ' + esc(row.decision_id) + "</span>" : "",
   ].filter(Boolean).join(" · ");
   const raw = [row.lever ? "lever " + row.lever : "", row.action_type ? "type " + row.action_type : "",
@@ -147,19 +171,137 @@ export function rowHtml(row) {
     '<p class="text-sm font-semibold text-gray-900 break-words">' + esc(d.title) + "</p>" +
     (d.summary ? '<p class="text-xs text-gray-700 break-words">' + esc(d.summary) + "</p>" : "") +
     '<p class="mt-0.5 text-[11px] text-gray-500 break-words">' + meta + "</p>" +
+    choiceHtml(choice, cs) +
     "</div>" +
     '<span class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ' + (CHIP_CLASS[d.chip] || CHIP_CLASS.info) + '">' + esc(d.chip) + "</span>" +
     "</div></summary>" +
     '<div class="space-y-2 border-t border-gray-100 p-2.5">' +
     '<p class="text-[11px] text-gray-600 break-words">' + esc(KIND_LABEL[kind] || kind) + " · " + esc(d.department) +
     (d.specialist ? " · " + esc(d.specialist) : "") + (row.needs_attention ? " · needs attention" : "") + "</p>" +
+    (d.hold ? '<p class="text-xs text-gray-800 break-words"><b>On hold, not a choice:</b> ' + esc(d.hold.purpose) + "</p>" : "") +
     (row.rationale ? '<p class="text-xs text-gray-800 break-words"><b>Why:</b> ' + esc(row.rationale) + "</p>" : "") +
-    (row.detail_raw && row.detail_raw !== d.summary ? '<p class="text-xs text-gray-700 break-words">' + esc(row.detail_raw) + "</p>" : "") +
-    '<div class="grid gap-2 sm:grid-cols-2">' + jsonBlock("Before", row.before_data) + jsonBlock("After", row.after_data) + "</div>" +
+    (row.detail_raw && row.detail_raw !== d.summary && !parseMaybeJson(row.detail_raw) ? '<p class="text-xs text-gray-700 break-words">' + esc(row.detail_raw) + "</p>" : "") +
+    changeBlock(row) + thumbsHtml(row) +
     (links ? '<p class="text-xs">' + links + "</p>" : "") +
     (raw ? '<p class="text-[10px] text-gray-400 break-words">' + esc(raw) + "</p>" : "") +
     "</div></details></li>"
   );
+}
+
+/* ── Phase 9: inline Approve / Deny ───────────────────────────────────
+ * Reuses the bell: same brain_notifications row, same brain-safe-act preview/confirm modes
+ * (adminNav run*Preview / run*Confirm), same dismiss (dismissed_at). No second approval system.
+ * Which rows: open bell item with a confirm step (crewMobile hasConfirmStep). Never propose_only holds. */
+
+/** Linked bell row: notice rows carry the notification id as ref_id; proposals link by decision_id. */
+export function notifFor(row, notifs) {
+  if (!row || !notifs) return null;
+  if (row.kind === "notice" && row.ref_id != null) return notifs.byId[String(row.ref_id)] || null;
+  if (row.kind === "proposal" && row.decision_id != null) return notifs.byDecision[String(row.decision_id)] || null;
+  return null;
+}
+
+/** { nid, theme } when the row gets Approve/Deny, else null. hasConfirm = crewMobile hasConfirmStep. */
+export function choiceFor(row, notif, hasConfirm) {
+  if (!row || !notif || typeof hasConfirm !== "function") return null;
+  if (holdInfo(row)) return null; // phase 10: holds / info rows are never a choice
+  if (notif.dismissed_at || notif.acted_at) return null;
+  if (row.kind === "proposal" && String(row.status || "").toLowerCase() !== "proposed") return null;
+  const p = notif.payload && typeof notif.payload === "object" ? notif.payload : {};
+  if (p.propose_only === true || p.apply === false || notif.theme === "bundle_listing_hold") return null;
+  if (!hasConfirm(notif)) return null;
+  return { nid: String(notif.id), theme: String(notif.theme || "") };
+}
+
+/** Bell preview body (mirrors adminNav). null = theme has no preview (bundle); {error} = incomplete draft. */
+export function previewBody(n) {
+  const p = n?.payload && typeof n.payload === "object" ? n.payload : {};
+  if (n?.theme === "stock_sync") return { mode: "preview", notification_id: n.id };
+  if (n?.theme === "listing_draft") {
+    if (!p.product_id || !p.lever || typeof p.after_text !== "string" || !p.after_text) return { error: "listing_draft_incomplete" };
+    const b = { mode: "listing_preview", product_id: p.product_id, lever: p.lever, after_text: p.after_text };
+    if (p.is_test === true) b.is_test = true;
+    return b;
+  }
+  if (n?.theme === "price_draft") {
+    const t = p.target && typeof p.target === "object" ? p.target : {};
+    const b = { mode: "price_preview", product_id: p.product_id, lever: p.lever };
+    if (p.lever === "ebay_price") b.price_cents = t.price_cents;
+    else if (p.lever === "ebay_ads") b.ad_pct = t.ad_pct;
+    else if (p.lever === "best_offer") b.best_offer = t.best_offer;
+    const v = p.lever === "ebay_price" ? b.price_cents : p.lever === "ebay_ads" ? b.ad_pct : b.best_offer;
+    if (!p.product_id || v === null || v === undefined || v === "") return { error: "price_draft_incomplete" };
+    if (p.current_best_offer && typeof p.current_best_offer === "object") b.current_best_offer = p.current_best_offer;
+    if (p.bundle_profit !== null && p.bundle_profit !== undefined && Number.isFinite(Number(p.bundle_profit))) b.bundle_profit = Number(p.bundle_profit);
+    if (p.is_test === true) b.is_test = true;
+    return b;
+  }
+  return null;
+}
+
+/** True when a preview response is the one the bell accepts for that theme. */
+export function previewOk(n, res) {
+  if (!res || !res.ok) return false;
+  if (n?.theme === "stock_sync") return res.mode === "preview";
+  if (n?.theme === "listing_draft") return res.mode === "listing_preview" && res.kind === "text" && Boolean(res.notification_id);
+  if (n?.theme === "price_draft") return res.mode === "price_preview" && Boolean(res.notification_id);
+  return false;
+}
+
+/** Bell confirm body. Listing/price confirm the notification id the preview returned. */
+export function confirmBody(n, preview) {
+  const id = (preview && preview.notification_id) || n?.id;
+  if (n?.theme === "stock_sync") return { mode: "confirm", notification_id: n.id };
+  if (n?.theme === "listing_draft") return { mode: "listing_confirm", notification_id: id };
+  if (n?.theme === "price_draft") return { mode: "price_confirm", notification_id: id };
+  if (n?.theme === "bundle_draft") {
+    const k = n.payload && n.payload.kind;
+    if (k === "new_pack") return { mode: "bundle_confirm_create", notification_id: n.id };
+    if (k === "buy2_discount") return { mode: "bundle_confirm_discount", notification_id: n.id };
+  }
+  return null;
+}
+
+/** One cheap read: bell rows linked to this page (notice ref_id or open proposal decision_id). */
+export async function loadNotifs(sb, rows) {
+  const out = { byId: {}, byDecision: {} };
+  const ids = [...new Set((rows || []).filter((r) => r?.kind === "notice" && r.ref_id != null).map((r) => String(r.ref_id)))];
+  const dids = [...new Set((rows || []).filter((r) => r?.kind === "proposal" && r.decision_id != null &&
+    String(r.status || "").toLowerCase() === "proposed").map((r) => String(r.decision_id)))];
+  const clean = (a) => a.filter((v) => /^[A-Za-z0-9-]+$/.test(v));
+  const parts = [];
+  if (clean(ids).length) parts.push("id.in.(" + clean(ids).join(",") + ")");
+  if (clean(dids).length) parts.push("decision_id.in.(" + clean(dids).join(",") + ")");
+  if (!parts.length) return out;
+  try {
+    const { data, error } = await sb.from("brain_notifications")
+      .select("id, theme, sku, payload, decision_id, dismissed_at, acted_at").or(parts.join(","));
+    if (error || !Array.isArray(data)) return out;
+    for (const n of data) {
+      if (!n || n.id == null) continue;
+      out.byId[String(n.id)] = n;
+      if (n.decision_id != null && !n.dismissed_at && !n.acted_at) out.byDecision[String(n.decision_id)] = n;
+    }
+  } catch { /* buttons just do not show */ }
+  return out;
+}
+
+const BTN = "inline-flex min-h-[44px] min-w-[88px] items-center justify-center rounded-lg px-3 text-sm font-bold active:opacity-80 disabled:opacity-50";
+
+/** Approve/Deny strip for the summary line. cs = { phase, msg }. */
+export function choiceHtml(choice, cs) {
+  if (!choice) return "";
+  const st = cs || { phase: "idle" };
+  const busy = st.phase === "loading";
+  const done = st.phase === "done";
+  const msgCls = st.phase === "error" ? "text-red-700" : done ? "text-emerald-700" : "text-gray-700";
+  return '<div class="mt-2 flex flex-wrap items-center gap-2" data-activity-choice="' + esc(choice.nid) + '">' +
+    (done ? "" :
+      '<button type="button" data-act-approve="' + esc(choice.nid) + '" class="' + BTN + ' bg-black text-white"' + (busy ? " disabled" : "") + ">" +
+        (st.phase === "preview" ? "Confirm change" : "Approve") + "</button>" +
+      '<button type="button" data-act-deny="' + esc(choice.nid) + '" class="' + BTN + ' border border-gray-300 bg-white text-gray-800"' + (busy ? " disabled" : "") + ">Deny</button>") +
+    (st.msg ? '<p class="w-full text-xs ' + msgCls + ' break-words">' + esc(st.msg) + "</p>" : "") +
+    "</div>";
 }
 
 function opt(value, label, cur) {
@@ -213,7 +355,8 @@ export async function mount(panel, opts = {}) {
     const client = await import("./client.js");
     sb = client.getSb();
   }
-  const state = { f: defaultFilters(opts.now), rows: [], more: false, offset: 0, loading: false, seq: 0 };
+  const state = { f: defaultFilters(opts.now), rows: [], more: false, offset: 0, loading: false, seq: 0, products: {},
+    notifs: { byId: {}, byDecision: {} }, choice: new Map(), hasConfirm: undefined };
 
   function paint(body) {
     panel.innerHTML = filtersHtml(state.f) + '<div data-activity-body>' + body + "</div>";
@@ -225,7 +368,10 @@ export async function mount(panel, opts = {}) {
         '<p class="text-sm font-bold text-gray-700">Nothing matches these filters.</p>' +
         '<p class="mt-1 text-xs text-gray-500">Widen the dates, or turn on noise / test rows.</p></div>';
     }
-    return '<ul class="space-y-1.5">' + state.rows.map(rowHtml).join("") + "</ul>" +
+    return '<ul class="space-y-1.5">' + state.rows.map((r) => {
+      const ch = state.hasConfirm ? choiceFor(r, notifFor(r, state.notifs), state.hasConfirm) : null;
+      return rowHtml(r, state.products[r.sku], ch, ch ? state.choice.get(ch.nid) : null);
+    }).join("") + "</ul>" +
       (state.more ? '<div class="mt-3 text-center"><button type="button" data-activity-more class="rounded border-2 border-black bg-white px-4 py-1.5 text-xs font-black uppercase">Load 50 more</button></div>' : "");
   }
 
@@ -256,10 +402,85 @@ export async function mount(panel, opts = {}) {
       }
       return;
     }
+    const [prods, notifs] = await Promise.all([loadProducts(sb, res.rows), loadNotifs(sb, res.rows), getHasConfirm()]);
+    if (seq !== state.seq) return;
+    if (!append) state.choice = new Map();
+    state.notifs = append
+      ? { byId: { ...state.notifs.byId, ...notifs.byId }, byDecision: { ...state.notifs.byDecision, ...notifs.byDecision } }
+      : notifs;
+    state.products = append ? { ...state.products, ...prods } : prods;
     state.rows = append ? state.rows.concat(res.rows) : res.rows;
     state.offset = offset + res.rows.length;
     state.more = res.more;
     paint(listHtml());
+  }
+
+  async function getHasConfirm() {
+    if (state.hasConfirm !== undefined) return state.hasConfirm;
+    if (opts.hasConfirm) { state.hasConfirm = opts.hasConfirm; return state.hasConfirm; }
+    try { state.hasConfirm = (await import("./crewMobile.js")).hasConfirmStep; } catch { state.hasConfirm = null; }
+    return state.hasConfirm;
+  }
+
+  async function safeAct(body) {
+    if (opts.invokeSafeAct) return opts.invokeSafeAct(body);
+    const c = await import("./client.js");
+    return c.invokeSafeAct(body);
+  }
+
+  async function actMsg(res) {
+    try { return (await import("./client.js")).safeActMessage(res); } catch { return "Safe acts are unavailable right now."; }
+  }
+
+  function setChoice(nid, cs) {
+    state.choice.set(nid, cs);
+    const box = panel.querySelector ? panel.querySelector('[data-activity-choice="' + String(nid).replace(/["\\]/g, "") + '"]') : null;
+    if (box && box.outerHTML !== undefined) box.outerHTML = choiceHtml({ nid }, cs);
+    else paint(listHtml());
+  }
+
+  async function approve(nid) {
+    const n = state.notifs.byId[nid];
+    const cs = state.choice.get(nid) || { phase: "idle" };
+    if (!n || cs.phase === "loading" || cs.phase === "done") return;
+    if (cs.phase !== "preview") {
+      const pb = previewBody(n);
+      if (pb && pb.error) { setChoice(nid, { phase: "error", msg: await actMsg({ ok: false, error: pb.error }) }); return; }
+      if (pb) {
+        setChoice(nid, { phase: "loading", msg: "Checking the change (preview, nothing applied)…" });
+        const r = await safeAct(pb);
+        if (previewOk(n, r && r.data)) setChoice(nid, { phase: "preview", preview: r.data, msg: "Preview passed. Nothing changed yet. Tap Confirm change to apply." });
+        else setChoice(nid, { phase: "error", msg: (r && r.message) || "Preview failed." });
+        return;
+      }
+      setChoice(nid, { phase: "preview", msg: "Tap Confirm change to apply." });
+      return;
+    }
+    const body = confirmBody(n, cs.preview);
+    if (!body) return;
+    if (body.mode === "bundle_confirm_create" && typeof window !== "undefined" && window.confirm &&
+      !window.confirm("Create a new eBay 2-pack listing? There is no automatic undo.")) return;
+    setChoice(nid, { phase: "loading", preview: cs.preview, msg: "Applying…" });
+    const r = await safeAct(body);
+    if (r && r.ok && r.data && r.data.mode === body.mode) {
+      setChoice(nid, { phase: "done", msg: "Approved and applied." });
+      setTimeout(() => load(false), 1200);
+    } else {
+      setChoice(nid, { phase: "error", preview: cs.preview, msg: (r && r.message) || "Confirm failed." });
+    }
+  }
+
+  async function deny(nid) {
+    const cs = state.choice.get(nid) || { phase: "idle" };
+    if (cs.phase === "loading" || cs.phase === "done") return;
+    setChoice(nid, { phase: "loading", msg: "Denying…" });
+    let ok = false;
+    try {
+      const { error } = await sb.from("brain_notifications").update({ dismissed_at: new Date().toISOString() }).eq("id", nid);
+      ok = !error;
+    } catch { ok = false; }
+    if (ok) { setChoice(nid, { phase: "done", msg: "Denied (dismissed in the bell)." }); setTimeout(() => load(false), 1200); }
+    else setChoice(nid, { phase: "error", msg: "Deny failed. Try Dismiss in the bell." });
   }
 
   function readInput(el) {
@@ -274,6 +495,16 @@ export async function mount(panel, opts = {}) {
   });
   panel.addEventListener("click", (e) => {
     const t = e.target;
+    const pick = (attr) => (t?.closest ? t.closest("[" + attr + "]") : null);
+    const ap = pick("data-act-approve");
+    const dn = pick("data-act-deny");
+    if (ap || dn) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (ap) approve(ap.getAttribute("data-act-approve"));
+      else deny(dn.getAttribute("data-act-deny"));
+      return;
+    }
     const more = t?.closest ? t.closest("[data-activity-more]") : (t?.dataset && "activityMore" in t.dataset ? t : null);
     if (more && !state.loading) { load(true); return; }
     const reset = t?.closest ? t.closest("[data-activity-reset]") : (t?.dataset && "activityReset" in t.dataset ? t : null);

@@ -220,20 +220,14 @@ function wireTab() {
     const v = on ? "true" : "false";
     if (b.getAttribute("aria-selected") !== v) b.setAttribute("aria-selected", v);
   };
-  const chrome = (on) => {
-    document.getElementById("sourcing")?.classList.toggle("hidden", on);
-    document.getElementById("policy")?.classList.toggle("hidden", on);
-  };
   const show = () => {
     if (tabList) for (const b of tabList.querySelectorAll('[role="tab"]')) setSel(b, b === btn);
     for (const p of document.querySelectorAll(".brain-panel")) p.classList.toggle("hidden", p !== panel);
-    chrome(true);
     mount(panel);
   };
   const hide = () => {
     setSel(btn, false);
     panel.classList.add("hidden");
-    if (location.hash.replace(/^#/, "").toLowerCase() !== "crew") chrome(false);
   };
   btn.addEventListener("click", () => {
     if (!isHash()) history.replaceState(null, "", "#" + TAB);

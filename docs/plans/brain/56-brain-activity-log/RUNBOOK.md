@@ -45,6 +45,17 @@
 
 Old hashes redirect to `#activity`. Kept tabs: Scores, Gate, Usage, Chat, Support, Site, Crew, Market.
 
+## Tools tab
+
+`#tools` holds **Find supplier alts** (`brainSourcing.js`) then **Policy notice** (`policyPaste.js`) as two stacked sections. `#sourcing` / `#policy` open Tools and scroll to that section. Placement only (phase 6); behavior unchanged, and no tab hides them as chrome anymore.
+
+## Approve / Deny on Activity (phase 9)
+
+- Open **proposals** (and unlinked notices) whose bell item has a confirm step (stock sync, listing text draft, price/ads/best-offer draft, buy-2 discount or new 2-pack) show **Approve** and **Deny** on the row itself.
+- **Approve** runs the same brain-safe-act preview the bell runs (nothing changes yet), then the button becomes **Confirm change**; the second tap applies. A new 2-pack still asks "no automatic undo" first. Buy-2 discount has no server preview, so the first tap only arms Confirm.
+- **Deny** dismisses the bell item (same as bell Dismiss). The feed reloads after either choice.
+- No buttons on holds / propose_only rows (e.g. bundle_listing_hold), on items already acted or dismissed, or when the bell row is missing. Those still work from the bell.
+
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
@@ -53,13 +64,16 @@ Old hashes redirect to `#activity`. Kept tabs: Scores, Gate, Usage, Chat, Suppor
 | Error card permission denied | Not signed in as admin, or grant missing | Sign in; re-run the GRANT block from the migration |
 | Empty feed | Filters too narrow | Reset filters (last 7 days, noise off) |
 | Plain-English line looks off | Lever missing from copy map | Add mapping in `activityCopy.js`; run `node scripts/brain/56-brain-activity-log-selftest.mjs` |
+| Expand Before/After shows odd labels or "N fields" | New act/lever shape not in `beforeAfterLines` (phase 7) | Add a formatter in `activityCopy.js` `sideFields` (best_offer / price / ads / qty / listing text are covered); add a selftest case; run the selftest |
+
+- **SKU link (phase 8):** the SKU in a row's meta line opens that channel's listing (eBay item, KK product page, Amazon, TikTok when known) in a new tab; plain text when no id/URL can be resolved.
 
 ## Rollback
 
 UI only (view can stay; it is read-only):
 
 1. In `js/admin/brain/tabs.js`, put `today, decisions, experiments, revive, acts` back in `TAB_IDS` and empty the retired-hash list.
-2. In `pages/admin/brain.html`, restore the five tab buttons/panels from `git show origin/main~N:pages/admin/brain.html` (the commit before plan 56 phase 7 push) and set Today back as default. If Tools was added, remove the Tools tab and restore floating `#sourcing` / `#policy` sections under the Brain card.
+2. In `pages/admin/brain.html`, restore the five tab buttons/panels from `git show origin/main~N:pages/admin/brain.html` (the commit before plan 56 phase 12 push) and set Today back as default. If Tools was added, remove the Tools tab and restore floating `#sourcing` / `#policy` sections under the Brain card.
 3. In `js/admin/brain/index.js`, restore the five panel loaders and the default tab; drop or keep the `activity` loader.
 4. `node --check` the three JS files, load `brain.html` desktop + 390px, then scoped push (no force).
 
@@ -69,3 +83,7 @@ Drop the view only if needed: `DROP VIEW IF EXISTS public.v_brain_activity;` via
 
 - Add writers to the view or expand eBay OAuth for buyer names.
 - Use `supabase db push` or force push.
+
+## Holds are not choices (phase 10)
+
+Rows titled **Pack listing on hold**, **Health note** or **On hold: ... (info only)** never show Approve. A pack hold (plan 53 `bundle_listing_hold`) means the auto pack listing stopped on a missing input; fix the named piece (photos, stock, category, weight or price) and the 5:30 AM ET run retries. Dismiss it in the bell if you don't want it.
