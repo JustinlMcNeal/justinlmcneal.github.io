@@ -128,6 +128,53 @@ export function holdInfo(row) {
   return null;
 }
 
+// ---- Plain-English "why" for automatic acts (plan brain/58 phase 5) ----
+const ROUTE_WORDS = {
+  plan49_listing_auto: "the listing text optimizer (plan 49)", plan51_image_auto: "the photo optimizer (plan 51)",
+  plan53_bundle_mark: "the bundle builder (plan 53)", plan54_price_auto_apply: "the price / ads / Best Offer optimizer (plan 54)",
+};
+const rowText = (row) => String(row?.title_raw ?? "") + " " + String(row?.detail_raw ?? "") + " " + String(row?.rationale ?? "");
+
+/** handoff | qty_lower | multi_buy | fire_sale | null */
+export function autoKind(row) {
+  if (!row) return null;
+  const at = lc(row.action_type), lever = lc(row.lever), b = parseMaybeJson(row.before_data) || {}, t = rowText(row);
+  if (b.auto_handoff === true || /handed to plan\d+_/i.test(t)) return "handoff";
+  if (/qty_lower/.test(at)) return "qty_lower";
+  if (/bundle_discount|volume/.test(at) || lever === "multi_buy" || b.lever === "multi_buy") return "multi_buy";
+  if (at === "site_fire_sale" || b.site_act === "site_fire_sale" || (lever === "promo" && /fire sale/i.test(t))) return "fire_sale";
+  return null;
+}
+
+/** Why the Brain did it on its own, in plain English; null for other rows. */
+export function autoReason(row) {
+  const k = autoKind(row);
+  if (!k) return null;
+  const b = parseMaybeJson(row.before_data) || {}, a = parseMaybeJson(row.after_data) || {}, t = rowText(row);
+  const sku = row.sku || "this SKU";
+  if (k === "handoff") {
+    const m = /handed to (plan\d+_[a-z_]+)/i.exec(t);
+    const route = m ? m[1].toLowerCase() : lc(b.revive_route);
+    return "Revive: " + sku + " has had no eBay sale in 90 days while in stock, so the Brain handed this step to " +
+      (ROUTE_WORDS[route] || "the matching optimizer") + " on its own. It runs under that optimizer's flags, caps and price floor; nothing needed from you.";
+  }
+  if (k === "qty_lower") {
+    return "eBay showed " + (b.qty ?? "more") + " but only " + (a.qty ?? "fewer") + " can ship from stock, so the Brain lowered the eBay quantity to match " +
+      "(it never raises it) to avoid overselling. Undo puts the old number back.";
+  }
+  if (k === "multi_buy") {
+    const pct = /(\d+(?:\.\d+)?)\s*%/.exec(t + " " + String(a.text ?? "")), tier = /buy\s*(\d)/i.exec(t + " " + String(a.text ?? ""));
+    return "Multi-buy: buy " + (tier ? tier[1] : "2") + "+ and save " + (pct ? pct[1] + "%" : "a little") + " on " + sku +
+      " to sell more units per order. The per-unit price after the discount still clears the plan 54 profit floor, and it runs as an experiment " +
+      "(kept, adjusted or dropped on results). Undo restores the old tiers.";
+  }
+  const pct = /(\d+)%/.exec(t), days = /(\d+)\s*days/.exec(t);
+  const s30 = b.site_units_30d, stock = b.stock, prof = b.profit_after_cents;
+  return "Site fire sale: " + (pct ? pct[1] : "20") + "% off " + sku + " on karrykraze.com for " + (days ? days[1] : "14") + " days because it had " +
+    (s30 == null || Number(s30) === 0 ? "no site sales in 30 days" : s30 + " site sales in 30 days") + (stock != null ? " and " + stock + " in stock" : "") +
+    (prof != null ? "; still nets ~" + money(prof) + " per sale" : "") + ". Site only, never stacked with another promo (max 2 at once); undo ends it early.";
+}
+
 export function titleFor(row) {
   const hold = holdInfo(row);
   if (hold) return hold.title;
@@ -137,6 +184,11 @@ export function titleFor(row) {
   const sku = skuPart(row?.sku);
   switch (kind) {
     case "proposal":
+      if (["approved", "acted", "reverted"].includes(st)) {
+        const ak = autoKind(row);
+        if (ak === "handoff") return "Revive step handed to an optimizer for" + (sku || " a SKU");
+        if (ak === "fire_sale") return (st === "reverted" ? "Ended a site fire sale on" : "Started a site fire sale on") + (sku || " a product");
+      }
       if (lever === "relist") return "Suggested a relist / revive checklist for" + (sku || " a listing");
       if (lever === "propose_end") return "Suggested ending the listing for" + (sku || " a SKU");
       return "Suggested a " + leverWords(lever) + " change" + (sku ? " for" + sku : "");
@@ -167,7 +219,9 @@ export function summaryFor(row) {
   const kind = lc(row?.kind);
   const b = row?.before_data || {};
   const a = row?.after_data || {};
+  const why = autoReason(row);
   if (kind === "write") {
+    if (why) return (b.qty != null || a.qty != null) ? "Qty " + (b.qty ?? "?") + " → " + (a.qty ?? "?") + ". " + why : why;
     if (lc(row?.lever) === "best_offer") {
       const l = beforeAfterLines(row).lines;
       if (l.length) return l.slice(0, 2).join("; ");
@@ -184,6 +238,7 @@ export function summaryFor(row) {
     const pct = a.discount_pct != null ? a.discount_pct + "% off" : "discount";
     return pct + " (" + money(b.list_price_cents) + " → " + money(a.offer_price_cents) + "). Open the listing for offer details.";
   }
+  if (why && kind !== "approval") return why;
   if (kind === "approval") return row?.detail_raw ? "Note: " + row.detail_raw : "Status " + (b.status || "?") + " → " + (a.status || row?.status || "?");
   return String(row?.detail_raw || row?.title_raw || row?.rationale || "").slice(0, 240);
 }
@@ -197,6 +252,7 @@ export function describe(row) {
     hold: hold ? { type: hold.type, purpose: hold.purpose } : null,
     title: titleFor(r),
     summary: summaryFor(r),
+    reason: autoReason(r),
     actor: actorLabel(r),
     department,
     specialist: row?.specialist || null,

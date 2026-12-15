@@ -177,6 +177,8 @@ export function buildFireSalePromotion(input: {
     end_date: end.toISOString(),
     is_active: true,
     is_public: true,
+    // Plan 58 phase 5: auto-applied (no code typed) so the grid / cart show the drop; FIRE- code stays the tag.
+    requires_code: false,
     created_by: input.adminUserId && UUID_RE.test(input.adminUserId) ? input.adminUserId : null,
   };
 }

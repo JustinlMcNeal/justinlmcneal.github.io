@@ -25,7 +25,7 @@ const deny = m.describe({ kind: "approval", lever: "price", status: "dismissed",
 ok(/^Justin denied/.test(deny.title) && deny.chip === "denied", "Justin deny");
 
 const w = m.describe({ kind: "write", action_type: "ebay_qty_lower", lever: "qty", status: "applied", sku: "KK-3", source: "auto", before_data: { qty: 5 }, after_data: { qty: 2 } });
-ok(w.title === "Lowered stock on KK-3" && w.summary === "Qty 5 → 2" && w.chip === "ok", "qty write: " + w.title + " / " + w.summary);
+ok(w.title === "Lowered stock on KK-3" && w.summary.startsWith("Qty 5 → 2. eBay showed 5") /* plan 58 p5: plain-English reason appended */ && w.chip === "ok", "qty write: " + w.title + " / " + w.summary);
 const u = m.describe({ kind: "write", action_type: "ebay_price_act", status: "undone", source: "confirm", lever: "price", before_data: { price_cents: 1999 }, after_data: { price_cents: 1799 } });
 ok(u.chip === "reverted" && u.summary === "Price $19.99 → $17.99", "undone price write");
 

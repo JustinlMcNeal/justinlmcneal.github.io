@@ -249,7 +249,8 @@ export function buildNotificationRows(
     if (item.severity === "info") {
       if (!(hasRevive && NOTIFY_KEEP_INFO_IDS.has(item.id))) continue;
     }
-    const dedupe_key = `${createdForDate}:${item.id}`;
+    // Plan 58: revive rows keep one undated key per SKU ('revive-KK-0001', 'revive-more').
+    const dedupe_key = item.theme === "revive" ? item.id : `${createdForDate}:${item.id}`;
     if (seen.has(dedupe_key)) continue;
     seen.add(dedupe_key);
     rows.push({

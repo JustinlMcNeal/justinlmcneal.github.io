@@ -101,6 +101,7 @@ import {
   summarizeViolationSummary,
 } from "../_shared/brainPolicy.ts";
 import { isSiteActMode, runSiteAct, type SiteActMode } from "../_shared/brainSiteActCore.ts";
+import { runAutoFireSales } from "../_shared/brainFireSaleAutoCore.ts";
 import { trialLandedMath, type TrialMathInput } from "../_shared/brainTrialMath.ts";
 import { evaluateTrialCandidate, type ProductsRead, type ProductsRow, type TrialCandidateInput } from "../_shared/brainTrialPolicy.ts";
 import type { ImageGapViewRow } from "../_shared/brainImageGap.ts";
@@ -1751,6 +1752,29 @@ type TextOptimizeItem = {
 
 /** Plan 50: per-call timeout for a revive handoff to listing_auto / price_auto_apply. */
 const REVIVE_HANDOFF_TIMEOUT_MS = 20_000;
+
+/**
+ * Plan 58: revive bundle step -> queue one plan 53 team mark (same_2pack). bundle_create_auto
+ * then decides and publishes under its own flag, daily cap, floor and do-not-list rules.
+ * Dry run writes nothing. An existing open mark for the single is reused (no duplicate).
+ */
+// deno-lint-ignore no-explicit-any
+async function queueReviveBundleMark(service: any, productId: string, dryRun: boolean): Promise<{ http: number | null; body: Record<string, unknown> | null; error: string | null }> {
+  try {
+    const open = await service.from("brain_bundle_pack_marks").select("id, status").eq("single_product_id", productId).eq("is_test", false).in("status", ["marked", "checking", "held", "created"]).limit(1);
+    if (open.error) return { http: 500, body: null, error: "marks_read: " + errMsg(open.error) };
+    if ((open.data || []).length) return { http: 200, body: { ok: true, code: "mark_exists", mark_id: open.data[0].id }, error: null };
+    if (dryRun) return { http: 200, body: { ok: true, code: "would_queue_mark" }, error: null };
+    const ins = await service.from("brain_bundle_pack_marks").insert({
+      single_product_id: productId, member_product_ids: [productId, productId], kind: "same_2pack", source: "team_mark", status: "marked", is_test: false,
+      last_result: { step: "queued", by: "revive", plan: "brain/58" },
+    }).select("id").maybeSingle();
+    if (ins.error) return { http: 500, body: null, error: "mark_insert: " + errMsg(ins.error) };
+    return { http: 200, body: { ok: true, code: "mark_queued", mark_id: ins.data?.id ?? null }, error: null };
+  } catch (e) {
+    return { http: null, body: null, error: errMsg(e) };
+  }
+}
 
 async function callListingAuto(
   supabaseUrl: string,
@@ -3467,13 +3491,20 @@ Deno.serve(async (req) => {
               price_auto: ate.ebay_price_optimize_auto === true,
               ads_auto: ate.ebay_ads_optimize_auto === true,
               best_offer_auto: ate.ebay_best_offer_optimize_auto === true,
+              // Plan 58: plan 51 photo + plan 53 bundle optimizers, each under its own flag.
+              image_auto: ate.image_optimize_ebay === true,
+              bundle_auto: ate.bundle_listing_auto === true,
             };
           } catch {
             reviveFlags = {}; // unreadable settings => proposal only
           }
           const reviveHandoff: ReviveHandoff = async (h) => {
             const body: Record<string, unknown> = { action: "write", product_id: h.product_id, dry_run: h.dry_run, source: "revive" };
-            const r = h.route.route === "plan49_listing_auto"
+            const r = h.route.route === "plan51_image_auto"
+              ? await callImageAuto(supabaseUrl, supabaseServiceKey, cronSecret, body, REVIVE_HANDOFF_TIMEOUT_MS)
+              : h.route.route === "plan53_bundle_mark"
+              ? await queueReviveBundleMark(service, h.product_id, h.dry_run)
+              : h.route.route === "plan49_listing_auto"
               ? await callListingAuto(supabaseUrl, supabaseServiceKey, cronSecret, { ...body, lever: "ebay_title" }, REVIVE_HANDOFF_TIMEOUT_MS)
               : await callPriceAutoApply(supabaseUrl, supabaseServiceKey, cronSecret, { ...body, channel: "ebay", lever: h.route.price_lever }, REVIVE_HANDOFF_TIMEOUT_MS);
             const ok = r.http !== null && r.http < 500 && r.body !== null;
@@ -3491,9 +3522,20 @@ Deno.serve(async (req) => {
           reviveHealth = await writeReviveFailHealth(service, { dry_run: dryRun, errors: reviveFailures }, evalNow);
         }
       }
+      // Plan 58 phase 5: automatic site fire sales (max 2 live, 20% / 14 days, 0 site sales 30d, plenty of
+      // stock, never stacked). Fail-open; writes only when acts_enabled + site_fire_sale + site_fire_sale_auto.
+      let fireSaleAuto: Awaited<ReturnType<typeof runAutoFireSales>> | null = null;
+      if (!includeTest && reqBody?.skip_fire_sale !== true) {
+        try {
+          fireSaleAuto = await runAutoFireSales(service, { loadGovernorState, insertDecision, transitionDecision }, { dryRun, now: evalNow });
+        } catch (e) {
+          console.error(LOG_PREFIX, "fire_sale_auto_failed", e instanceof Error ? e.message : String(e));
+        }
+      }
       return json({
         ...result,
         mode: "evaluate",
+        fire_sale_auto: fireSaleAuto,
         auto_revert_requested: autoRevertRequested,
         auto_revert_allowed: autoRevert,
         auto_revert_executed: false,

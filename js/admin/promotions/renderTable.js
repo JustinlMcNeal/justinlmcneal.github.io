@@ -10,6 +10,26 @@ function badgeClass(type) {
   return "bg-gray-100 text-gray-800";
 }
 
+/** Plan 58: Brain-made fire sales (FIRE- tag) are read-only here; undo lives in the Brain. */
+function isBrainFireSale(p) {
+  if (p?.campaign_tag === "brain_fire_sale") return true;
+  const up = (v) => String(v || "").trim().toUpperCase();
+  return up(p?.code).startsWith("FIRE-") || up(p?.name).startsWith("FIRE-");
+}
+
+const BRAIN_BADGE = `<div class="text-[10px] font-black uppercase tracking-wider text-orange-600 mt-1">Brain fire sale · read-only</div>`;
+
+function editCell(p, mobile) {
+  if (isBrainFireSale(p)) {
+    return mobile
+      ? `<div class="w-full text-center border-2 border-gray-200 text-gray-400 px-4 py-2 text-[11px] font-black uppercase tracking-[.08em] rounded-lg" title="Made by the Brain; undo it in Brain > Site">Read-only</div>`
+      : `<span class="text-[10px] font-black uppercase tracking-[.1em] text-gray-400" title="Made by the Brain; undo it in Brain > Site">Read-only</span>`;
+  }
+  return mobile
+    ? `<button type="button" data-edit="${p.id}" class="w-full border-2 border-black bg-black text-white px-4 py-2 text-[11px] font-black uppercase tracking-[.08em] rounded-lg active:bg-gray-800">Edit</button>`
+    : `<button type="button" data-edit="${escapeHtml(p.id)}" class="border-2 border-black px-4 py-2 text-[10px] font-black uppercase tracking-[.1em] hover:bg-black hover:text-white transition-colors rounded-lg">Edit</button>`;
+}
+
 function getStatusInfo(promo) {
   const now = new Date();
   const start = promo.start_date ? new Date(promo.start_date) : null;
@@ -45,6 +65,7 @@ function mobileCardRow(p, onEditId) {
           <div class="font-black text-sm leading-tight line-clamp-2">${escapeHtml(p.name || "")}</div>
           ${p.code ? `<div class="text-xs text-gray-500 font-mono mt-1 bg-gray-100 inline-block px-2 py-0.5 rounded">${escapeHtml(p.code)}</div>` : '<div class="text-xs text-gray-400 mt-1">Auto-applied</div>'}
           ${p.coupon_landing_enabled ? `<div class="text-[10px] font-black uppercase tracking-wider text-pink-600 mt-1">QR page</div>` : ''}
+          ${isBrainFireSale(p) ? BRAIN_BADGE : ''}
         </div>
         <span class="${statusInfo.class} px-2 py-1 text-[10px] font-bold uppercase tracking-wider rounded-lg flex-shrink-0">
           ${statusInfo.text}
@@ -68,14 +89,7 @@ function mobileCardRow(p, onEditId) {
       
       ${p.description ? `<div class="text-xs text-gray-600 mb-3 line-clamp-2">${escapeHtml(p.description)}</div>` : ''}
       
-      <button
-        type="button"
-        data-edit="${p.id}"
-        class="w-full border-2 border-black bg-black text-white px-4 py-2 text-[11px] font-black uppercase tracking-[.08em]
-               rounded-lg active:bg-gray-800"
-      >
-        Edit
-      </button>
+      ${editCell(p, true)}
     </div>
   `;
 }
@@ -149,6 +163,7 @@ export function renderTable({
           <td class="px-4 py-3">
             <div class="font-bold text-sm">${escapeHtml(p.name || "")}</div>
             ${p.coupon_landing_enabled ? `<div class="text-[10px] font-black uppercase tracking-wider text-pink-600 mt-1">QR page · ${escapeHtml(p.coupon_slug || "")}</div>` : ''}
+            ${isBrainFireSale(p) ? BRAIN_BADGE : ''}
             ${p.description ? `<div class="text-xs text-gray-500 mt-1 line-clamp-1">${escapeHtml(p.description)}</div>` : ''}
           </td>
 
@@ -180,14 +195,7 @@ export function renderTable({
           </td>
 
           <td class="px-4 py-3 text-right">
-            <button
-              type="button"
-              data-edit="${escapeHtml(p.id)}"
-              class="border-2 border-black px-4 py-2 text-[10px] font-black uppercase tracking-[.1em]
-                     hover:bg-black hover:text-white transition-colors rounded-lg"
-            >
-              Edit
-            </button>
+            ${editCell(p, false)}
           </td>
         </tr>
       `;

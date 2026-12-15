@@ -848,11 +848,17 @@ export interface ReviveAutoFlags {
   price_auto?: boolean | null;
   ads_auto?: boolean | null;
   best_offer_auto?: boolean | null;
+  /** Plan 58: plan 51 act_type_enabled.image_optimize_ebay. */
+  image_auto?: boolean | null;
+  /** Plan 58: plan 53 act_type_enabled.bundle_listing_auto. */
+  bundle_auto?: boolean | null;
 }
 
 export type ReviveRoute =
   | { route: "plan49_listing_auto"; lever: "title" }
   | { route: "plan54_price_auto_apply"; lever: string; price_lever: "ebay_price" | "ebay_ads" | "ebay_best_offer" }
+  | { route: "plan51_image_auto"; lever: "image" }
+  | { route: "plan53_bundle_mark"; lever: "bundle" }
   | { route: "proposal_only"; lever: string; reason: string };
 
 /** Which optimizer (if any) applies a step. Fails closed to proposal_only. */
@@ -869,7 +875,11 @@ export function routeForLever(token: unknown, flags: ReviveAutoFlags | null | un
     case "ship_offer":
       return f.best_offer_auto === true ? { route: "plan54_price_auto_apply", lever, price_lever: "ebay_best_offer" } : { route: "proposal_only", lever, reason: "best_offer_auto_off" };
     case "image":
-      return { route: "proposal_only", lever, reason: IMAGE_APPLY_UNAVAILABLE };
+      // Plan 58: plan 51 image_auto when its flag is on (its own caps + experiment rules apply).
+      return f.image_auto === true ? { route: "plan51_image_auto", lever: "image" } : { route: "proposal_only", lever, reason: IMAGE_APPLY_UNAVAILABLE };
+    case "bundle":
+      // Plan 58: queue a plan 53 pack mark; bundle_create_auto publishes under its own flag/cap/floor.
+      return f.bundle_auto === true ? { route: "plan53_bundle_mark", lever: "bundle" } : { route: "proposal_only", lever, reason: "bundle_auto_off" };
     default:
       return { route: "proposal_only", lever: String(lever ?? token ?? ""), reason: "no_apply_path" };
   }
@@ -957,7 +967,7 @@ export function resolveRelistAction(input: RelistResolveInput): RelistAction {
     const step = parseReviveStep(r.revive_step) ?? undefined;
     if (open.some(isRelaunchRow)) return { action: "wait", reason: "open_relaunch_week", step, tried_count: tried };
     const lever = canonicalLever(r.lever);
-    if (open.length === 1 && r.status === "proposed" && lever === "image") {
+    if (open.length === 1 && r.status === "proposed" && lever === "image" && routeForLever("image", input.flags).route === "proposal_only") {
       return { action: "wait", reason: IMAGE_APPLY_UNAVAILABLE + "_pending", step, tried_count: tried };
     }
     if (open.length === 1 && r.status === "proposed" && lever) {
@@ -986,7 +996,7 @@ export function resolveRelistAction(input: RelistResolveInput): RelistAction {
     if (stepRows.length) {
       const last = stepRows[stepRows.length - 1];
       if (isAppliedTry(last)) continue;
-      if (st.lever === "image" && last.status !== "skipped") {
+      if (st.lever === "image" && last.status !== "skipped" && routeForLever("image", input.flags).route === "proposal_only") {
         addSkip(st.step, st.lever, IMAGE_APPLY_UNAVAILABLE);
         continue;
       }
@@ -1018,4 +1028,63 @@ export function resolveRelistAction(input: RelistResolveInput): RelistAction {
 
   if (tried >= 1) return { action: "propose_end", tried_count: tried, skips };
   return { action: "keep_watching", reason: "no_applied_try", tried_count: tried, skips };
+}
+
+// ------------------------------------------------------------------
+// Plan 58 (brain/58-autonomous-revive-qty-promos) phase 2: autonomous revive + one bell item per SKU.
+// ------------------------------------------------------------------
+
+export const REVIVE_BELL_PREFIX = "revive-";
+
+/** One live revive bell row per SKU: no date in the key (same id the pulse revive sensor uses). */
+export function reviveSkuBellKey(sku: string, isTest = false): string {
+  const k = REVIVE_BELL_PREFIX + String(sku ?? "").trim();
+  return isTest ? "smoke-" + k : k;
+}
+
+export type ReviveStepDisposition = { kind: "handoff"; route: string } | { kind: "optimizer_off"; reason: string };
+
+/** Routed steps hand straight to the optimizer (no proposal); optimizer flag off => wait, write nothing. */
+export function reviveStepDisposition(route: ReviveRoute): ReviveStepDisposition {
+  return route.route === "proposal_only" ? { kind: "optimizer_off", reason: route.reason } : { kind: "handoff", route: route.route };
+}
+
+export interface ReviveBellRowLite {
+  id: string;
+  dedupe_key: string;
+  sku?: string | null;
+  created_at?: TimeLike;
+}
+
+/** Strip a leading 'YYYY-MM-DD:' date from a bell dedupe_key. */
+export function undatedBellKey(key: string): string {
+  return String(key ?? "").replace(/^\d{4}-\d{2}-\d{2}:/, "");
+}
+
+/**
+ * Collapse open revive bell rows to the newest per SKU (rows with no SKU group by undated key,
+ * e.g. 'revive-more'). Returns rows to keep (with the undated target key) and ids to dismiss.
+ * Smoke ('smoke-') rows are ignored.
+ */
+export function planReviveBellCollapse(rows: readonly ReviveBellRowLite[] | null | undefined): {
+  keep: { id: string; dedupe_key: string; target_key: string }[];
+  dismiss: string[];
+} {
+  const groups = new Map<string, ReviveBellRowLite[]>();
+  for (const r of rows ?? []) {
+    if (!r || !r.id || String(r.dedupe_key ?? "").startsWith("smoke-")) continue;
+    const sku = typeof r.sku === "string" && r.sku.trim() ? r.sku.trim() : null;
+    const g = sku ? reviveSkuBellKey(sku) : undatedBellKey(r.dedupe_key);
+    const list = groups.get(g) ?? [];
+    list.push(r);
+    groups.set(g, list);
+  }
+  const keep: { id: string; dedupe_key: string; target_key: string }[] = [];
+  const dismiss: string[] = [];
+  for (const [g, list] of [...groups.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    list.sort((a, b) => (toMs(b.created_at) ?? 0) - (toMs(a.created_at) ?? 0) || (String(a.id) < String(b.id) ? 1 : -1));
+    keep.push({ id: String(list[0].id), dedupe_key: String(list[0].dedupe_key), target_key: g });
+    for (const r of list.slice(1)) dismiss.push(String(r.id));
+  }
+  return { keep, dismiss };
 }

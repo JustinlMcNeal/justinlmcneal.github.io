@@ -3,7 +3,12 @@
  *
  * runRevivePass(service, { dryRun, includeTest, cap }) walks REVIVE-CHECKLIST.md
  * one lever at a time on genuinely quiet eBay listings, using the pure state
- * machine in ./brainReviveCore.ts. It only ever PROPOSES:
+ * machine in ./brainReviveCore.ts.
+ * Plan 58 phase 2: a step whose optimizer flag is on is HANDED OFF with no proposal (decision
+ * 'approved' + the plan 45 experiment slot the optimizer activates + one info bell per SKU);
+ * a step whose optimizer is off waits and writes nothing. Only propose_end stays a proposal.
+ * Bell rows use one undated key per SKU (reviveSkuBellKey); a new pass updates that row.
+ * Pre-58 notes (historical):
  *   - step proposal  -> 1 brain_decisions row (actor 'revive', status 'proposed')
  *                       + 1 proposed brain_experiments row + 1 'revive' bell row
  *   - propose_end    -> 1 brain_decisions row (lever 'propose_end') + package
@@ -51,6 +56,8 @@ import {
   isFrozenCoin,
   openExperimentGate,
   reviveActionKey,
+  reviveSkuBellKey,
+  reviveStepDisposition,
   routeForLever,
   seasonHold,
   type ReviveAutoFlags,
@@ -129,7 +136,7 @@ export type ReviveSourceStatus = "ok" | "missing" | "error";
 export type RevivePreviewItem = {
   sku: string;
   cycle_key: string;
-  kind: "propose_step" | "propose_end" | "graduate" | "handoff";
+  kind: "propose_step" | "propose_end" | "graduate" | "handoff" | "handoff_step" | "optimizer_off";
   route?: string;
   handoff?: ReviveHandoffResult | null;
   step?: number;
@@ -153,7 +160,12 @@ export type RevivePassResult = {
   cap: number;
   scanned: number;
   started_cycles: number;
+  /** Step proposals (always 0 since plan 58: steps hand off or wait). */
   proposals: number;
+  /** Plan 58: steps handed straight to an optimizer (no proposal row). */
+  handoff_steps: number;
+  /** Plan 58: steps waiting because the optimizer's own flag is off (no write). */
+  optimizer_off: number;
   propose_ends: number;
   graduated: number;
   paused: Record<string, number>;
@@ -368,11 +380,13 @@ export function reviveProposeEndKey(sku: string, cycleKey: string): string {
 }
 
 /** Bell dedupe_key + created_for_date: live rows are date-scoped, is_test rows are smoke-dated. */
-export function reviveBellKey(decisionKey: string, isTest: boolean, today: string): { dedupe_key: string; created_for_date: string } {
+export function reviveBellKey(decisionKey: string, isTest: boolean, today: string, sku?: string | null): { dedupe_key: string; created_for_date: string } {
   if (isTest) {
     const k = decisionKey.startsWith(SMOKE_PREFIX) ? decisionKey : SMOKE_PREFIX + decisionKey;
     return { dedupe_key: k, created_for_date: SMOKE_BELL_DATE };
   }
+  // Plan 58: one live row per SKU, no date in the key.
+  if (sku && String(sku).trim()) return { dedupe_key: reviveSkuBellKey(String(sku)), created_for_date: today };
   return { dedupe_key: today + ":" + decisionKey, created_for_date: today };
 }
 
@@ -516,9 +530,14 @@ type BellInput = {
   payload: Record<string, unknown>;
 };
 
-/** Upsert exactly one 'revive' bell row (ignore duplicates). Returns its dedupe_key. */
+/**
+ * Plan 58: one 'revive' bell row per SKU. A new pass UPDATES the SKU's row (re-opens it with the
+ * new step) instead of opening another, then dismisses any other open revive row for the SKU.
+ * Smoke rows keep their own keys and the old ignore-duplicates behaviour. Returns its dedupe_key.
+ */
 async function upsertReviveBell(sb: SupabaseClient, b: BellInput): Promise<string> {
-  const k = reviveBellKey(b.decisionKey, b.isTest, b.today);
+  const k = reviveBellKey(b.decisionKey, b.isTest, b.today, b.sku);
+  const live = !b.isTest;
   const row = {
     dedupe_key: k.dedupe_key,
     theme: REVIVE_THEME,
@@ -536,9 +555,20 @@ async function upsertReviveBell(sb: SupabaseClient, b: BellInput): Promise<strin
       is_test: b.isTest,
       ...b.payload,
     },
+    ...(live ? { dismissed_at: null, acted_at: null, created_at: new Date().toISOString() } : {}),
   };
-  const { error } = await sb.from("brain_notifications").upsert(row, { onConflict: "dedupe_key", ignoreDuplicates: true });
+  const { error } = await sb.from("brain_notifications").upsert(row, { onConflict: "dedupe_key", ignoreDuplicates: !live });
   if (error) throw new Error("brain_revive: bell upsert failed: " + errText(error));
+  if (live) {
+    const sup = await sb
+      .from("brain_notifications")
+      .update({ dismissed_at: new Date().toISOString() })
+      .eq("theme", REVIVE_THEME)
+      .eq("sku", b.sku)
+      .is("dismissed_at", null)
+      .neq("dedupe_key", k.dedupe_key);
+    if (sup.error) throw new Error("brain_revive: bell supersede failed: " + errText(sup.error));
+  }
   return k.dedupe_key;
 }
 
@@ -589,6 +619,8 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
     scanned: 0,
     started_cycles: 0,
     proposals: 0,
+    handoff_steps: 0,
+    optimizer_off: 0,
     propose_ends: 0,
     graduated: 0,
     paused: {},
@@ -947,18 +979,26 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
       if (existingStepKeys.has(decisionKey)) continue; // already proposed: idempotent, 0 writes
       const actionKey = reviveActionKey(p.code, lever, today);
       if (actionKeys.has(actionKey)) continue;
+      const route = routeForLever(lever, flags);
+      // Plan 58: no proposal. Optimizer off => the step waits for its flag; nothing is written.
+      const disp = reviveStepDisposition(route);
+      if (disp.kind === "optimizer_off") {
+        bump(result.paused, "optimizer_off:" + disp.reason);
+        result.optimizer_off += 1;
+        result.items.push({ sku: p.code, cycle_key: w.cycleKey, kind: "optimizer_off", step: a.step, lever, ebay_score: w.score, skips: a.skips, written: false, route: route.route, note: disp.reason });
+        continue;
+      }
       if (used >= cap) {
         result.over_cap += 1;
         continue;
       }
       used += 1;
       actionKeys.add(actionKey);
-      const route = routeForLever(lever, flags);
       const step = checklistStep(a.step);
       const item: RevivePreviewItem = {
         sku: p.code,
         cycle_key: w.cycleKey,
-        kind: "propose_step",
+        kind: "handoff_step",
         step: a.step,
         lever,
         attempt,
@@ -970,11 +1010,11 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
         route: route.route,
       };
       if (w.isNewCycle) result.started_cycles += 1;
-      result.proposals += 1;
+      result.handoff_steps += 1;
       result.items.push(item);
       if (dryRun) continue;
 
-      const proposal = "Revive " + p.code + " step " + a.step + " (" + (step?.token ?? lever) + "): try one lever, " + lever;
+      const proposal = "Revive " + p.code + " step " + a.step + " (" + (step?.token ?? lever) + "): handed to " + route.route + " (" + lever + ")";
       const rationale =
         "90d-quiet in-stock eBay listing (cycle " + w.cycleKey + "). " +
         (a.hold ? "Hold: " + a.next_action + ". " : "") +
@@ -984,13 +1024,16 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
         revive: true,
         revive_cycle_key: w.cycleKey,
         revive_attempt: attempt,
-        propose_only: true,
+        propose_only: false,
+        auto_handoff: true,
+        revive_route: route.route,
       };
+      // Plan 58: an automatic handoff, logged as approved (not a proposal waiting on Justin).
       const decision = await insertDecision(service, {
         actor: REVIVE_ACTOR,
         lever,
         usage_class: "light",
-        status: "proposed",
+        status: "approved",
         sku: p.code,
         platform: "ebay",
         proposal,
@@ -1040,17 +1083,17 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
         decisionKey,
         isTest,
         today,
-        severity: "warn",
+        severity: "info",
         sku: p.code,
-        title: "Revive " + p.code + ": step " + a.step + " " + lever,
+        title: "Revive " + p.code + ": step " + a.step + " " + lever + " handed to optimizer",
         detail: rationale,
-        propose: proposal + ". Dismiss to skip this lever.",
+        propose: "No action needed. " + proposal + "; it runs under that optimizer's own flags, caps and floor.",
         decisionId: decision.id,
-        payload: { kind: "revive_step", cycle_key: w.cycleKey, step: a.step, lever, attempt, experiment_id: item.experiment_id, route: route.route },
+        payload: { kind: "revive_step", cycle_key: w.cycleKey, step: a.step, lever, attempt, experiment_id: item.experiment_id, route: route.route, propose_only: false, auto_handoff: true },
       });
       result.rows_written += 1;
       item.written = true;
-      // Plan 50: start the optimizer for this step (it may activate the matching proposed row).
+      // Plan 50/58: start the optimizer for this step (it activates the matching proposed experiment slot).
       if (route.route !== "proposal_only") {
         await callHandoff(item, { sku: p.code, product_id: p.id, step: a.step, lever, route, experiment_id: item.experiment_id ?? null, dry_run: false });
       }
