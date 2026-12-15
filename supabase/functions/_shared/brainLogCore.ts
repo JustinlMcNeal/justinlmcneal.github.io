@@ -93,6 +93,9 @@ export const THEME_LEVERS: Readonly<Record<string, string>> = Object.freeze({
   qty_raise: "qty", // brain/30 phase 6: eBay qty raise / relist proposal bell (stamps the decision only; no experiment)
   parcel_not_received: "restock_parcel", // brain/30 phase 6: approved parcel not received (propose only; no Confirm)
   listing_create: "relaunch", // brain/28 phase 7: listing create preview bell (decision lever relaunch; no experiment, no canonicalLever)
+  season_parcel: "season", // brain/32 phase 8: seasonal themed parcel share proposal (no experiment window)
+  season_tilt: "season", // brain/32 phase 8: seasonal title / bundle / ad posture proposal (propose only)
+  season_stop: "season", // brain/32 phase 8: post-season fire-sale / stop-restock note (propose only)
 });
 
 /** Pulse theme -> decision lever. Anything unknown (or missing) -> "other". */

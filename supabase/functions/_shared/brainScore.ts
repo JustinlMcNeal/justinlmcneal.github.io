@@ -413,6 +413,24 @@ export async function loadSkuScoreSources(
     );
   }
 
+  // 1b. Plan 32: v_brain_sku_in_season (read only). A tagged SKU whose season
+  //     is open keeps its 90-day velocity and is not treated as dead on a quiet
+  //     30 days; it rides the existing seasonal_quiet context, no second score.
+  //     Absent until 20270219b is applied => fail open (empty set).
+  const inSeasonCodes = new Set<string>();
+  let inSeasonWired = true;
+  try {
+    const seasonRows = await readAllPages("v_brain_sku_in_season", () =>
+      sb.from("v_brain_sku_in_season").select("code").eq("in_season", true).order("code", { ascending: true })
+    );
+    for (const r of seasonRows) {
+      const c = typeof r.code === "string" ? r.code.trim() : "";
+      if (c) inSeasonCodes.add(c);
+    }
+  } catch (_e) {
+    inSeasonWired = false;
+  }
+
   // 2. product_variants (bundle side + component side mapping).
   const variantRows = await readAllPages("product_variants", () =>
     sb
@@ -599,7 +617,7 @@ export async function loadSkuScoreSources(
       gallery_count: galleryCount.get(id) ?? 0,
       ebay_cache_created_at: cacheMin.get(id) ?? null,
       estimated_unit_margin_cents: estimatedMarginCents(numOrNull(p.ebay_price_cents), numOrNull(p.unit_cost)),
-      seasonal_quiet: seasonalWired ? p.seasonal_quiet === true : false,
+      seasonal_quiet: (seasonalWired && p.seasonal_quiet === true) || inSeasonCodes.has(String(p.code ?? "").trim()),
     });
   }
 
@@ -747,6 +765,8 @@ export async function loadSkuScoreSources(
       site_unmapped_sessions: siteUnmapped.size,
       seasonal_quiet_wired: seasonalWired ? 1 : 0,
       seasonal_quiet_true: products.filter((p) => p.seasonal_quiet === true).length,
+      season_in_season_wired: inSeasonWired ? 1 : 0,
+      season_in_season_skus: inSeasonCodes.size,
       prev_score_rows: currentRows.length,
       history_rows_7d: historyRows.length,
     },

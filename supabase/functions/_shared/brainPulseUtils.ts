@@ -30,6 +30,9 @@ export type PulseItem = {
     | "qty_raise"
     | "parcel_not_received"
     | "listing_create"
+    | "season_parcel"
+    | "season_tilt"
+    | "season_stop"
     | "other";
   severity: PulseSeverity;
   sku?: string;

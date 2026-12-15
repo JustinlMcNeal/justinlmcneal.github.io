@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f58f86" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/imgs/icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/imgs/icons/favicon-32x32.png" />
+  <title>Admin · Seasons</title>
+
+  <script src="https://cdn.tailwindcss.com"><\/script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            kkpink: '#f58f86',
+            kkpeach: '#f6dcc6',
+          },
+          borderWidth: {
+            '4': '4px',
+          },
+        },
+      },
+    };
+  <\/script>
+
+  <link rel="stylesheet" href="/css/theme/base.css">
+  <link rel="stylesheet" href="/css/theme/components.css">
+</head>
+
+<!-- brain/32-seasonal-engine phase 11: phone season calendar. Save posts season_upsert; the browser never updates brain_seasons. -->
+<body class="kk-page kk-admin bg-gray-50 min-h-screen" data-seasons-page="1">
+  <div id="kkAdminNavMount"></div>
+
+  <main class="max-w-3xl mx-auto px-3 sm:px-6 py-3">
+    <header class="bg-white rounded-2xl border-4 border-black p-4 sm:p-6 mb-4 sm:mb-6">
+      <div class="inline-block bg-black text-white px-2 py-1 text-[10px] font-black uppercase tracking-[.25em] mb-2">Brain · Seasons</div>
+      <h1 class="text-2xl sm:text-4xl font-black tracking-tight">Season calendar</h1>
+      <p class="text-[10px] font-black uppercase tracking-[.14em] text-gray-500 mt-3">Themed share 25-50%. Proposals only. Moving holidays stay inactive until you set a date.</p>
+    </header>
+
+    <section data-seasons-mount class="mb-6">
+      <p class="text-xs text-gray-500">Checking admin access…</p>
+    </section>
+  </main>
+
+  <script type="module" src="/js/admin/brainSeasons.js"><\/script>
+  <script type="module" src="/js/shared/pwa.js"><\/script>
+</body>
+</html>

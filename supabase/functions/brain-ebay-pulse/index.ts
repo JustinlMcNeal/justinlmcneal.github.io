@@ -81,6 +81,7 @@ import {
   type ProfitRow,
 } from "../_shared/brainProfitDriftCore.ts";
 import { buildRestockParcelProposal } from "../_shared/parcelProposal.ts";
+import { runSeasonScan, runSeasonUpsert } from "../_shared/brainSeasonMode.ts";
 import {
   type BrainPolicyResult,
   buildPolicyIngestRows,
@@ -266,7 +267,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
 /** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | SiteActMode | TrialMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | SiteActMode | TrialMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -2921,6 +2922,10 @@ Deno.serve(async (req) => {
       ? "analytics_compare"
       : body?.mode === "analytics_flag"
       ? "analytics_flag"
+      : body?.mode === "season_scan"
+      ? "season_scan"
+      : body?.mode === "season_upsert"
+      ? "season_upsert"
       : isParcelMode(body?.mode)
       ? body.mode
       : isTrialMode(body?.mode)
@@ -3398,6 +3403,18 @@ Deno.serve(async (req) => {
   // runAllSensors. Never receives stock, never changes stock / channel qty, never writes parcel_not_received.
   if (isParcelMode(mode)) {
     const res = await runParcelMode(service, mode, { isCron, adminUserId, dryRun, body: reqBody });
+    return json(res.body, res.http);
+  }
+
+  // brain/32-seasonal-engine phase 8 — season_scan (LIGHT; cron secret or admin, same as store) and season_upsert
+  // (admin JWT only; cron / service key => 403). Both dispatch BEFORE runAllSensors. Scan: one bell per open season
+  // per ET day (decision_id + dedupe_key). Upsert: lever-season decision first, then one brain_seasons row. No eBay.
+  if (mode === "season_scan") {
+    const res = await runSeasonScan(service, { dryRun }, { insertDecision });
+    return json(res.body, res.http);
+  }
+  if (mode === "season_upsert") {
+    const res = await runSeasonUpsert(service, { isCron, adminUserId, body: reqBody, dryRun }, { insertDecision });
     return json(res.body, res.http);
   }
 

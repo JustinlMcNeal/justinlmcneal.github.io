@@ -23,9 +23,23 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { PulseItem } from "./brainPulseUtils.ts";
 import {
   buildRestockProposal,
+  enforceHardCap,
   FALLBACK_MODEL,
+  HARD_CAP_GRAMS,
+  lineSkipReason,
+  parcelTotals,
   PLANNER_PATH,
+  priceLines,
+  profitPerChargedGram,
+  resolveRates,
+  resolveShippingModel,
+  softCapUsd,
+  trialReserve,
+  withinHardCap,
+  type BuildInput,
   type EmptySlot,
+  type HolidayWindow,
+  type SkippedLine,
   type ProfitRates,
   type ProposalLine,
   type RestockCandidate,
@@ -119,7 +133,11 @@ export type RestockLoaderMeta = {
     parcel_fit: SourceState;
     sku_scores: SourceState;
     revive_board: SourceState;
+    /** Plan 32 v_brain_season_open + brain_sku_season_tags (fail-open to plan 13 fallback). */
+    season: SourceState;
   };
+  /** Plan 32 themed-share source: "view" = season calendar, "fallback" = plan 13 25% + beanie list. */
+  season: SeasonMeta | null;
   notes: string[];
   writes: 0;
 };
@@ -398,6 +416,205 @@ export function proposalToItem(p: RestockProposal): RestockPulseItem | null {
 }
 
 // ---------------------------------------------------------------------------
+// Optional: plan 32 season hook (brain/32-seasonal-engine phase 9)
+// When v_brain_season_open has an in_lead or in_window row, the themed share
+// is that row's themed_share_pct (clamped 25-50) and the themed pool is
+// brain_sku_season_tags for the open slugs. If the view or tags error (e.g.
+// not applied yet), keep plan 13's fallback: core buildRestockProposal with
+// THEMED_SHARE 25% and BEANIE_THEMED_CODES. Reads only; never orders.
+// ---------------------------------------------------------------------------
+
+export const SEASON_VIEW = "v_brain_season_open";
+export const SEASON_TAGS = "brain_sku_season_tags";
+export const SEASON_SHARE_MIN = 25;
+export const SEASON_SHARE_MAX = 50;
+
+/** primary null = view answered but no season is open (no themed share). */
+export type SeasonTilt = { slugs: string[]; primary: string | null; themed_share_pct: number; in_window: boolean; product_ids: string[] };
+export type SeasonMeta = { source: "view" | "fallback"; slugs: string[]; primary: string | null; themed_share_pct: number; tagged: number };
+export type SeasonLoad = { tilt: SeasonTilt | null; state: SourceState; note?: string };
+
+const truthy = (v: unknown): boolean => v === true || v === "true" || v === "t";
+
+export function clampSeasonShare(pct: unknown): number {
+  const n = numOrNull(pct);
+  if (n === null) return SEASON_SHARE_MIN;
+  return Math.min(SEASON_SHARE_MAX, Math.max(SEASON_SHARE_MIN, n));
+}
+
+/** Pure. in_window beats in_lead, then higher share, then slug. Tags of every open slug form the pool. */
+export function pickSeasonTilt(rows: Record<string, unknown>[] | null | undefined, tags: Record<string, unknown>[] | null | undefined): SeasonTilt {
+  const open = (rows ?? [])
+    .map((r) => ({ slug: str(r.slug), share: clampSeasonShare(r.themed_share_pct), in_window: truthy(r.in_window), in_lead: truthy(r.in_lead) }))
+    .filter((r): r is { slug: string; share: number; in_window: boolean; in_lead: boolean } => !!r.slug && (r.in_window || r.in_lead));
+  if (!open.length) return { slugs: [], primary: null, themed_share_pct: 0, in_window: false, product_ids: [] };
+  open.sort((a, b) => Number(b.in_window) - Number(a.in_window) || b.share - a.share || a.slug.localeCompare(b.slug));
+  const slugs = [...new Set(open.map((r) => r.slug))];
+  const set = new Set(slugs);
+  const ids = [...new Set((tags ?? []).filter((t) => set.has(String(t.season_slug ?? ""))).map((t) => str(t.product_id)).filter((x): x is string => !!x))].sort();
+  return { slugs, primary: open[0].slug, themed_share_pct: open[0].share, in_window: open[0].in_window, product_ids: ids };
+}
+
+async function loadSeasonTilt(sb: SupabaseClient): Promise<SeasonLoad> {
+  try {
+    const { data, error } = await sb.from(SEASON_VIEW).select("slug, themed_share_pct, in_window, in_lead");
+    if (error) throw error;
+    const rows = (data ?? []) as Record<string, unknown>[];
+    const openSlugs = [...new Set(rows.filter((r) => truthy(r.in_window) || truthy(r.in_lead)).map((r) => str(r.slug)).filter((x): x is string => !!x))];
+    if (!openSlugs.length) return { tilt: pickSeasonTilt([], []), state: "empty", note: "season: view ok, no open window; no themed share" };
+    const { data: tagData, error: tagErr } = await sb.from(SEASON_TAGS).select("product_id, season_slug").in("season_slug", openSlugs);
+    if (tagErr) throw tagErr;
+    return { tilt: pickSeasonTilt(rows, (tagData ?? []) as Record<string, unknown>[]), state: "ok" };
+  } catch (e) {
+    return { tilt: null, state: looksMissing(e) ? "missing" : "error", note: "season view failed open; plan 13 25%/beanie fallback: " + errMsg(e) };
+  }
+}
+
+type SeasonDraft = { c: RestockCandidate; qty: number; themed: boolean };
+
+function seasonRank(cs: RestockCandidate[], model: ShippingModel, rates: ProfitRates): RestockCandidate[] {
+  return cs
+    .map((c) => ({ c, k: profitPerChargedGram(c, model, rates) ?? -Infinity }))
+    .sort((a, b) => {
+      if (Math.abs(b.k - a.k) > 1e-9) return b.k - a.k;
+      const sa = num(a.c.score_overall);
+      const sb2 = num(b.c.score_overall);
+      if (sb2 !== sa) return sb2 - sa;
+      return String(a.c.code ?? a.c.product_id).localeCompare(String(b.c.code ?? b.c.product_id));
+    })
+    .map((x) => x.c);
+}
+
+function seasonSliceSpend(drafts: SeasonDraft[], themed: boolean, model: ShippingModel): number {
+  return drafts.filter((d) => d.themed === themed).reduce((s, d) => s + (num(d.c.last_unit_price_cny) * d.qty) / model.fxRate, 0);
+}
+
+/** Same greedy fill as the core (marginal profit > 0, cash, slice, 8.5 kg cap). */
+function seasonFill(drafts: SeasonDraft[], pool: RestockCandidate[], themed: boolean, sliceLimitUsd: number, cashLimitUsd: number, model: ShippingModel, rates: ProfitRates): void {
+  const sliceStart = seasonSliceSpend(drafts, themed, model);
+  for (const c of seasonRank(pool, model, rates)) {
+    const k = profitPerChargedGram(c, model, rates);
+    if (k === null || !(k > 0)) continue;
+    const want = Math.floor(num(c.suggested_qty));
+    let d = drafts.find((x) => x.c.product_id === c.product_id);
+    while ((d ? d.qty : 0) < want) {
+      const trial: SeasonDraft[] = d ? drafts.map((x) => (x === d ? { ...x, qty: x.qty + 1 } : x)) : [...drafts, { c, qty: 1, themed }];
+      const flat = trial.map((x) => ({ unit_weight_g: num(x.c.unit_weight_g), unit_price_cny: num(x.c.last_unit_price_cny), qty: x.qty }));
+      if (!withinHardCap(flat, model)) break;
+      if (parcelTotals(flat, model).cashUsd > cashLimitUsd + 1e-9) break;
+      if (seasonSliceSpend(trial, themed, model) - sliceStart > sliceLimitUsd + 1e-9) break;
+      if (d) d.qty += 1;
+      else {
+        d = { c, qty: 1, themed };
+        drafts.push(d);
+      }
+    }
+  }
+}
+
+/**
+ * Core builder with the season calendar's share + tag pool instead of the
+ * hardcoded 25% / beanie list. Pure. Same caps, filters, and profit guard.
+ */
+export function buildSeasonalRestockProposal(input: BuildInput, tilt: SeasonTilt): RestockProposal {
+  const model = resolveShippingModel(input.model);
+  const rates = resolveRates(input.rates);
+  const open = tilt.primary !== null && tilt.themed_share_pct > 0;
+  const holiday: HolidayWindow = { open, holiday: tilt.primary, days_until: null, beanie: false };
+  const exclude = new Set((input.excludeProductIds ?? []).map(String));
+  const profit = input.profit30dUsd === null || input.profit30dUsd === undefined || !Number.isFinite(Number(input.profit30dUsd)) ? null : Number(input.profit30dUsd);
+  const softCap = softCapUsd(profit);
+  const caps = (trialUsd: number, themedUsd: number) => ({ profit_30d_usd: profit, soft_cap_usd: softCap, trial_reserve_usd: trialUsd, themed_budget_usd: themedUsd, hard_cap_grams: HARD_CAP_GRAMS });
+  const base = (status: RestockProposal["status"], reason: string | null): RestockProposal => ({
+    status,
+    reason,
+    lines: [],
+    skipped: [],
+    dropped: [],
+    trial_slots: [],
+    themed_slots: [],
+    holiday,
+    caps: caps(0, 0),
+    totals: { units: 0, raw_grams: 0, charged_grams: 0, items_usd: 0, ship_usd: 0, cash_usd: 0, expected_profit_usd: 0 },
+    model,
+    planner_path: PLANNER_PATH,
+  });
+
+  const skipped: SkippedLine[] = [];
+  const live: RestockCandidate[] = [];
+  for (const c of (input.candidates ?? []).filter((x) => x && x.product_id)) {
+    if (exclude.has(String(c.product_id)) || c.stop_restocking === true) skipped.push({ product_id: c.product_id, code: c.code ?? null, reason: "stop_restocking" });
+    else if (c.score_state === "excluded") skipped.push({ product_id: c.product_id, code: c.code ?? null, reason: "score_excluded" });
+    else live.push(c);
+  }
+  if (!live.length) return { ...base("silent", "no_cover_candidates"), skipped };
+  if (!(softCap > 0)) return { ...base("warn", "soft_cap_zero"), skipped };
+
+  const fillable: RestockCandidate[] = [];
+  for (const c of live) {
+    const why = lineSkipReason(c, model);
+    if (why) skipped.push({ product_id: c.product_id, code: c.code ?? null, reason: why });
+    else fillable.push(c);
+  }
+
+  const trial = trialReserve(softCap);
+  const fillBudget = Math.max(0, round2(softCap - trial.reserve_usd));
+  const themedBudget = open ? round2((fillBudget * tilt.themed_share_pct) / 100) : 0;
+  const generalBudget = round2(fillBudget - themedBudget);
+
+  const drafts: SeasonDraft[] = [];
+  const themedSlots: EmptySlot[] = [];
+  if (themedBudget > 0) {
+    const ids = new Set(tilt.product_ids);
+    seasonFill(drafts, fillable.filter((c) => ids.has(String(c.product_id))), true, themedBudget, fillBudget, model, rates);
+    const left = round2(themedBudget - seasonSliceSpend(drafts, true, model));
+    if (left >= 1) themedSlots.push({ kind: "themed", budget_usd: left, holiday: tilt.primary ?? undefined });
+  }
+  const themedIds = new Set(drafts.map((d) => d.c.product_id));
+  const reservedThemed = themedSlots.reduce((s, x) => s + x.budget_usd, 0);
+  seasonFill(drafts, fillable.filter((c) => !themedIds.has(c.product_id)), false, generalBudget, round2(fillBudget - reservedThemed), model, rates);
+
+  let lines = priceLines(drafts, model, rates);
+  const dropped: SkippedLine[] = [];
+  for (let guard = 0; guard < 50; guard++) {
+    const bad = lines.filter((l) => !(l.expected_profit_usd > 0));
+    if (!bad.length) break;
+    for (const b of bad) dropped.push({ product_id: b.product_id, code: b.code, reason: "non_positive_profit" });
+    const badIds = new Set(bad.map((b) => b.product_id));
+    const keep = drafts.filter((d) => !badIds.has(d.c.product_id));
+    drafts.length = 0;
+    drafts.push(...keep);
+    lines = priceLines(drafts, model, rates);
+  }
+  const capped = enforceHardCap(lines, model);
+  lines = capped.lines;
+  dropped.push(...capped.dropped);
+
+  if (!lines.length) {
+    return { ...base("warn", "empty_after_filters"), skipped, dropped, trial_slots: trial.slots, themed_slots: themedSlots, caps: caps(trial.reserve_usd, themedBudget) };
+  }
+  const t = parcelTotals(lines, model);
+  return {
+    ...base("proposal", null),
+    lines,
+    skipped,
+    dropped,
+    trial_slots: trial.slots,
+    themed_slots: themedSlots,
+    caps: caps(trial.reserve_usd, themedBudget),
+    totals: {
+      units: t.units,
+      raw_grams: Math.round(t.rawG),
+      charged_grams: Math.round(t.chargedG),
+      items_usd: round2(t.itemsCny / model.fxRate),
+      ship_usd: round2(t.shipCny / model.fxRate),
+      cash_usd: round2(t.cashUsd),
+      expected_profit_usd: round2(lines.reduce((s, l) => s + l.line_profit_usd, 0)),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // The one builder (mode:"restock" and sensorRestockParcel both call this)
 // ---------------------------------------------------------------------------
 
@@ -423,7 +640,8 @@ export async function buildRestockParcelProposal(sb: SupabaseClient, opts: Resto
     model: { ...FALLBACK_MODEL },
     model_source: "fallback",
     fit_samples: 0,
-    sources: { cover: "ok", cash_cap: "ok", parcel_fit: "skipped", sku_scores: "skipped", revive_board: "skipped" },
+    sources: { cover: "ok", cash_cap: "ok", parcel_fit: "skipped", sku_scores: "skipped", revive_board: "skipped", season: "skipped" },
+    season: null,
     notes,
     writes: 0,
   };
@@ -467,10 +685,11 @@ export async function buildRestockParcelProposal(sb: SupabaseClient, opts: Resto
   const codes = candidates.map((c) => (c.code ? String(c.code).toUpperCase() : "")).filter(Boolean);
 
   // 3) Optional sources, all fail-open, run in parallel (reads only).
-  const [fitRes, scoreRes, stopRes] = await Promise.all([
+  const [fitRes, scoreRes, stopRes, seasonRes] = await Promise.all([
     opts.skipFit ? Promise.resolve(null) : loadParcelFit(sb),
     loadOverallScores(sb, codes),
     loadStopCodes(sb, codes),
+    loadSeasonTilt(sb),
   ]);
 
   let fittedModel: Partial<ShippingModel> | null = null;
@@ -500,13 +719,22 @@ export async function buildRestockParcelProposal(sb: SupabaseClient, opts: Resto
 
   // 5) Pure core. Higher score first so equal-ranked lines prefer winners
   //    (core rankCandidates also tie-breaks on score_overall).
-  const proposal = buildRestockProposal({
+  //    Plan 32: season calendar share + tags when the view answers; on a view
+  //    error keep plan 13's fallback (core 25% + beanie codes).
+  meta.sources.season = seasonRes.state;
+  if (seasonRes.note) notes.push(seasonRes.note);
+  const buildInput: BuildInput = {
     candidates: sortCandidatesForTies(enriched),
     profit30dUsd,
     today,
     model: fittedModel,
     rates: opts.rates ?? null,
-  });
+  };
+  const tilt = seasonRes.tilt;
+  const proposal = tilt ? buildSeasonalRestockProposal(buildInput, tilt) : buildRestockProposal(buildInput);
+  meta.season = tilt
+    ? { source: "view", slugs: tilt.slugs, primary: tilt.primary, themed_share_pct: tilt.themed_share_pct, tagged: tilt.product_ids.length }
+    : { source: "fallback", slugs: [], primary: null, themed_share_pct: 25, tagged: 0 };
 
   meta.status = proposal.status;
   meta.reason = proposal.reason;

@@ -166,6 +166,11 @@
           <h2 id="sourcingTitle" class="text-sm font-black uppercase tracking-wider mb-2">Find supplier alts</h2>
           <div data-sourcing-mount><p class="text-xs text-gray-500">Loading sourcing...</p></div>
         </section>
+        <!-- Seasons (brain/32-seasonal-engine phase 11): js/admin/brainSeasons.js. Save posts season_upsert on brain-ebay-pulse; no direct table update. Full page: /pages/admin/seasons.html -->
+        <section id="seasons" aria-labelledby="seasonsTitle" class="mt-3 rounded-xl border border-gray-200 p-3 sm:p-4">
+          <h2 id="seasonsTitle" class="text-sm font-black uppercase tracking-wider mb-2">Season calendar</h2>
+          <div data-seasons-mount><p class="text-xs text-gray-500">Loading seasons...</p></div>
+        </section>
         <!-- Policy paste (brain/27-policy-guard phase 8): js/admin/brain/policyPaste.js -> brain-safe-act mode policy_paste. Admin JWT; no eBay call. -->
         <section id="policy" aria-labelledby="policyTitle" class="mt-3 rounded-xl border border-gray-200 p-3 sm:p-4">
           <h2 id="policyTitle" class="text-base font-black uppercase tracking-wider mb-2">Policy notice</h2>
@@ -181,6 +186,7 @@
   <script type="module" src="/js/admin/brainSourcing.js"></script>
   <script type="module" src="/js/admin/brain/policyPaste.js"></script>
   <script type="module" src="/js/admin/brain/marketIntel.js"></script>
+  <script type="module" src="/js/admin/brainSeasons.js"></script>
 <script type="module" src="/js/shared/pwa.js"></script>
 <!-- Crew tab wiring (brain/38-crew-bots-and-mobile phase 9). index.js TAB_IDS does not list crew, so this script owns its show/hide. Read-only: never calls brain-safe-act. -->
 <script type="module">
