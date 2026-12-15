@@ -199,6 +199,11 @@
           <h2 id="labelCostTitle" class="text-sm font-black uppercase tracking-wider mb-2">eBay label cost</h2>
           <div data-label-cost-mount><p class="text-xs text-gray-500">Loading labels...</p></div>
         </section>
+        <!-- Visibility (brain/61-ebay-visibility-triage phase 4): js/admin/brain/visibility.js. Read-only v_brain_visibility_triage + brain_visibility_findings; funnel, lost-click queue, cause/owner, rank probe. No Fix button, no listing write. -->
+        <section id="visibility" aria-labelledby="visibilityTitle" class="mt-3 rounded-xl border border-gray-200 p-3 sm:p-4">
+          <h2 id="visibilityTitle" class="text-sm font-black uppercase tracking-wider mb-2">eBay visibility</h2>
+          <div data-visibility-mount><p class="text-xs text-gray-500">Loading visibility...</p></div>
+        </section>
         <!-- Policy paste (brain/27-policy-guard phase 8): js/admin/brain/policyPaste.js -> brain-safe-act mode policy_paste. Admin JWT; no eBay call. -->
         <section id="policy" aria-labelledby="policyTitle" class="mt-3 rounded-xl border border-gray-200 p-3 sm:p-4">
           <h2 id="policyTitle" class="text-base font-black uppercase tracking-wider mb-2">Policy notice</h2>
@@ -220,6 +225,7 @@
   <script type="module" src="/js/admin/brain/cta.js?v=20261215fix"></script>
   <script type="module" src="/js/admin/brain/cashflow.js?v=20261215fix"></script>
   <script type="module" src="/js/admin/brain/labelCost.js?v=20261215fix"></script>
+  <script type="module" src="/js/admin/brain/visibility.js?v=20261215fix"></script>
 <script type="module" src="/js/shared/pwa.js?v=20261215fix"></script>
 <!-- Crew tab wiring (brain/38-crew-bots-and-mobile phase 9). index.js TAB_IDS does not list crew, so this script owns its show/hide. Read-only: never calls brain-safe-act. -->
 <script type="module">

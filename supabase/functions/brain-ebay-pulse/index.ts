@@ -71,7 +71,7 @@ import {
 import { runRevivePass, writeReviveFailHealth, type ReviveAutoFlags, type ReviveHandoff } from "../_shared/brainRevive.ts";
 import { loadGovernorState } from "../_shared/brainGovernor.ts";
 import { createSupportDraft, ingestSupportMessages, isSupportAction, moveSupportDraft, parsePasteBody, SupportError } from "../_shared/brainSupport.ts";
-import { EBAY_API, getAccessToken } from "../_shared/ebayUtils.ts";
+import { EBAY_API, getAccessToken, getAppToken } from "../_shared/ebayUtils.ts";
 import {
   buildTrafficUrl,
   classifyTrafficError,
@@ -254,6 +254,7 @@ import { PULSE_MODE as BUNDLE_LISTING_PULSE_MODE, runBundleListingCreatePulse } 
 import { isParcelMode, type ParcelMode } from "../_shared/brainParcelInboundCore.ts";
 import { runParcelMode } from "../_shared/brainParcelInbound.ts";
 import { runLabelCost } from "../_shared/brainLabelCost.ts";
+import { runVisibility } from "../_shared/brainVisibilityMode.ts";
 import { collectTickFailures, SELLER_OFFER_AUTO_MODE, SELLER_OFFER_TICK_MODE, writeSellerOfferHealthNote } from "../_shared/brainSellerOffer.ts";
 import {
   buildEvalResult,
@@ -282,7 +283,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
 /** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | "label_cost" | MileageMode | SiteActMode | TrialMode | CtaMode | CashflowMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | "label_cost" | "visibility" | MileageMode | SiteActMode | TrialMode | CtaMode | CashflowMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -3081,6 +3082,8 @@ Deno.serve(async (req) => {
       ? "review_quality"
       : body?.mode === "label_cost"
       ? "label_cost"
+      : body?.mode === "visibility"
+      ? "visibility"
       : isMileageMode(body?.mode)
       ? body.mode
       : isParcelMode(body?.mode)
@@ -3690,6 +3693,21 @@ Deno.serve(async (req) => {
       const msg = e instanceof Error ? e.message : String(e);
       console.error(LOG_PREFIX, "label_cost_failed", msg);
       return json({ ok: false, mode: "label_cost", dry_run: dryRun, error: "label_cost_failed", detail: msg, written: 0 }, 500);
+    }
+  }
+
+  // brain/61-ebay-visibility-triage phase 3 — visibility (light, propose-only). Same cron-secret / admin-JWT auth
+  // as score. Dispatches BEFORE runAllSensors. Reads v_brain_visibility_triage + brain_visibility_findings; returns the
+  // ranked queue and at most 10 proposed visibility_fix decisions (49/51/54 = hint rows). probe:true runs the read-only
+  // Browse API rank probe (1 call per listing per ET day, capped). dry_run writes nothing. No bell, no listing write.
+  if (mode === "visibility") {
+    try {
+      const res = await runVisibility(service, { dryRun, probe: reqBody.probe === true, dryRunRead: reqBody.dry_run_read === true, insertDecision, getAppToken, fetchFn: fetch, apiBase: EBAY_API });
+      return json(res.body, res.http);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(LOG_PREFIX, "visibility_failed", msg);
+      return json({ ok: false, mode: "visibility", dry_run: dryRun, error: "visibility_failed", detail: msg, written: 0 }, 500);
     }
   }
 

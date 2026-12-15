@@ -4,9 +4,9 @@
 
 **Done when:** `v_brain_visibility_triage` is live and a SELECT returns the ranked queue; the Tools section shows the funnel, queue, cause and owner per listing on a phone-width layout; `VISIBILITY-FINDINGS.md` records cohort A and B causes; a dry `mode:"visibility"` run writes no listing; any live category or specifics fix is within the cap, logged with undo and tracked as a plan 45 experiment (or 0 changes with a reason); no scraping, no spend, and no do-not-list, backorder or frozen-coin SKU was touched. Every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-15)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 5 (apply, deploy, cron, evidence, capped live category/specifics fix), 6 (runbook, scoped push + close)
 
@@ -35,6 +35,16 @@
 | Optimizer output so far | text trials 3 live / 2 restored / 1 failed; photo 3 restored / 3 refused; price 5 live / 4 restored / 3 failed |
 
 The title-length and category rows are small samples. Phase 1 tests them before any listing change; nothing here asserts a cause until the findings doc does.
+
+## Phase 1 findings
+
+Run 2026-12-15 (ET), read-only. Full detail in [`VISIBILITY-FINDINGS.md`](VISIBILITY-FINDINGS.md).
+
+- 47 listable active listings (KK-1053 was added today). Cohort A (>= 500 imp): 11 listings, 10,737 imp, 37 views (0.34%), so the problem is clicks. Cohort B (< 50 imp): 25 listings (10 at zero), 164 imp, 9 views.
+- 45230 vs 45237: **neither category nor title length explains the gap.** Medians are 325 vs 2, CTR is about the same (0.42% vs 0.37%), and name length is about the same (23 vs 25). The average gap comes from 4 in-stock winter beanies.
+- Cohort A causes: title front 4 (plan 49), photo 2 (plan 51), price 1 (plan 54), no signal or frozen 4. Cohort B causes: photo 9, category 5 and aspects 4 (phase 5), title front 1, stock, new or duplicate 6.
+- Caveats: traffic covers only 2 days (2026-12-13..14), not 30. The DB has no live eBay title (`title_len` is the site name), no listing aspects and no policy ids. Phase 3 must read `get_item` / `get_offers` before scoring title front or aspects.
+- Plan 33 tables and views exist but hold no comps or keywords yet (1 voided test row). The rank probe should write into `brain_market_comps` so the title-gap and price-position views fill from it.
 
 ## Not covered by Done plans
 
