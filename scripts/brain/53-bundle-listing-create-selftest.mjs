@@ -206,5 +206,8 @@ check("p4: runbook exists", () => readFileSync(join(ROOT, "docs", "ops", "bundle
     return a.Brand[0] === "Unbranded" && !("Department" in a);
   });
 }
+check("qty guard: dry-run estimate gives 0 packs when the single has no stock (KK-0035 case)", () => C.estimatePackQtyFromMembers([{ available: 0, qty: 2 }]) === 0);
+check("qty guard: dry-run estimate uses the limiting member and holds on unreadable qty", () => C.estimatePackQtyFromMembers([{ available: 5, qty: 2 }, { available: 1, qty: 1 }]) === 1 && C.estimatePackQtyFromMembers([{ available: null, qty: 2 }]) === null);
+check("qty guard: decidePack holds no_stock when plan 48 packs are 0", () => C.packQty({ data: 0 }) === null && C.packQty({ data: 1 }) === 1);
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

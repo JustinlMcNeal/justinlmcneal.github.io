@@ -373,3 +373,17 @@ export function packAspectSectionRows(productId: string, aspects: Record<string,
   for (const [k, vals] of Object.entries(aspects)) for (const v of vals) rows.push({ product_id: productId, section: PACK_ASPECT_SECTION, content: `${k}: ${v}`, position: pos++ });
   return rows;
 }
+
+/** Dry-run estimate before a pack shell exists: packs = min over members of floor(member available / member qty). Null if any member qty is unreadable. */
+export function estimatePackQtyFromMembers(members: ReadonlyArray<{ available: unknown; qty: number }>): number | null {
+  if (!members.length) return null;
+  let packs: number | null = null;
+  for (const m of members) {
+    const a = toNum(m.available);
+    const q = toNum(m.qty);
+    if (a === null || q === null || q <= 0) return null;
+    const n = Math.floor(Math.max(0, a) / q);
+    packs = packs === null ? n : Math.min(packs, n);
+  }
+  return packs;
+}

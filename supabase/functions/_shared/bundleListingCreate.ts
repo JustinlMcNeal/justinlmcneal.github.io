@@ -21,6 +21,8 @@ import {
   isFrozenCoin,
   isLockedPack,
   normCode,
+  estimatePackQtyFromMembers,
+  packQty,
   packAspectsFromSingle,
   packAspectSectionRows,
   PACK_ASPECT_SECTION,
@@ -579,7 +581,35 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
   // Specifics gap fix: pack specifics are copied from the single's live eBay item.
   const specifics = await loadPackSpecifics(service, deps, single, shell, packCode, kind, memberProducts);
   item.specifics = specifics.ok ? { copied: Object.keys(specifics.aspects).length, added: specifics.added } : { error: specifics.reason };
-  if (ctx.dryRun) return { ...item, outcome: specifics.ok ? "would_publish" : "would_hold", ...(specifics.ok ? {} : { reason: "missing_specifics", detail: specifics.reason }), shell: shell ? "reuse" : "create" };
+  if (ctx.dryRun) {
+    // Qty guard check (read-only): plan 48 available packs for an existing shell, else estimated from member availability.
+    let dryQty: number | null = null;
+    try {
+      let pv: string | null = null;
+      if (shell?.id) {
+        const sv = await service.from("product_variants").select("id, is_active").eq("product_id", shell.id);
+        // deno-lint-ignore no-explicit-any
+        const act = (sv.data || []).filter((v: any) => v.is_active !== false);
+        if (!sv.error && act.length === 1) pv = String(act[0].id);
+      }
+      if (pv) {
+        dryQty = packQty(await service.rpc(QTY_RPC, { p_variant_id: pv }));
+      } else {
+        const ms: Array<{ available: unknown; qty: number }> = [];
+        for (const m of kind.members) {
+          const vid = String(variantOf.get(String((byCode.get(normCode(m.code)) ?? {}).id))?.id ?? "");
+          const r = vid ? await service.rpc(QTY_RPC, { p_variant_id: vid }) : { error: "no_variant" };
+          ms.push({ available: r.error ? null : (Array.isArray(r.data) ? r.data[0] : r.data), qty: m.qty });
+        }
+        const est = estimatePackQtyFromMembers(ms);
+        dryQty = est !== null && est > 0 ? est : null;
+      }
+    } catch { dryQty = null; }
+    item.qty = dryQty;
+    if (!specifics.ok) return { ...item, outcome: "would_hold", reason: "missing_specifics", detail: specifics.reason, shell: shell ? "reuse" : "create" };
+    if (dryQty === null) return { ...item, outcome: "would_hold", reason: "no_stock", detail: "plan 48 available packs under 1 or unreadable", shell: shell ? "reuse" : "create" };
+    return { ...item, outcome: "would_publish", shell: shell ? "reuse" : "create" };
+  }
   if (!specifics.ok) return await recordHold(service, deps, c, item, ctx, "missing_required_field", "missing_specifics: " + specifics.reason, packCode, single.code);
 
   const m0 = await saveMark(service, c, { status: "checking", pack_code: packCode, floor_cents_sum: pre.floorCents, price_cents: priceCents, last_result: { step: "checking" } }, ctx.isTest);
