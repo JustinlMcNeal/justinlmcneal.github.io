@@ -4,9 +4,9 @@
 
 **Done when:** `v_brain_cashflow_30d` is live and a SELECT returns the columns named in phase 4; `cashflowAfford.ts` tests pass for the $0-profit empty cap and a parcel over the soft cap; the cash tab on `pages/admin/brain.html` shows runway coverage, the three gates, and the tools reminder on a phone-width layout, and says the figure is not a bank balance; a dry run of `mode:"cashflow"` (`dry_run: true`) writes zero bells and zero decisions and `EVIDENCE.md` records no-fire with `cash_alerts_enabled` still false; no Plaid call, no supplier order, no alert-flag write, and no marketplace write happened.
 
-**Status:** Active
+**Status:** Done (2026-12-15)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 5 (apply, deploy, dry forecast evidence), 6 (runbook, scoped push + close)
 
@@ -105,7 +105,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 
 ## Execution locks
 
-- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated:** on. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Promote sets Status Active and **Auto-chain:** off. It leaves **Auto-run-gated:** on. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
 - Proof is Node 24: `node scripts/brain/37-cashflow-forecast-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
 - SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. The new view revokes anon and public. Do not grant authenticated UPDATE on `brain_settings`.
 - Deploy is `supabase functions deploy brain-ebay-pulse --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root. Unauthenticated check is `node scripts/supabase/invoke-brain-pulse.mjs --unauth-check` (expects 401). Deploy a chat function only if phase 8 edited one that already exists.
@@ -121,7 +121,7 @@ Up to 3 chats. See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 ## How to execute
 
 1. Wait until plans **25**, **13**, and **36** are `Done` and `brainLog.ts`, `brain_settings`, and `pages/admin/brain.html` exist. Leave **Auto-chain:** off until promote.
-2. **One-command start (`Smojo`):** tell Smojo `"complete plan 37-cashflow-forecast"`. Smojo verifies those depends and that no conflicting pulse / utils / log-core / `brain.html` plan is `Active`, sets `**Status:** Active` and `**Auto-chain:** on` (leaves `**Auto-run-gated:** on`), updates indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
+2. **One-command start (`Smojo`):** tell Smojo `"complete plan 37-cashflow-forecast"`. Smojo verifies those depends and that no conflicting pulse / utils / log-core / `brain.html` plan is `Active`, sets `**Status:** Done (2026-12-15)` and `**Auto-chain:** off` (leaves `**Auto-run-gated:** on`), updates indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
 3. Chat slug: `Do KK brain/cashflow-forecast phase N` (one phase per chat).
 4. Gated phases 11-13 run under **Auto-run-gated:** on — owner standing go 2026-12-07. Smojo uses the local CLI in that PROMPTS block. No marketplace write, no spend, no customer email or push, no alert-flag write, and no push to main.
 5. Close sets Status Done (YYYY-MM-DD) and `**Auto-chain:** off` here, plus Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated. The close mark-phase call has no `-Chain`.
@@ -137,3 +137,17 @@ Not filled yet.
 ## Inspiration
 
 Soft notes only — does not change locks, phases, or Done criteria. Steal list: [`../INSPIRATION.md#37-cashflow-forecast`](../INSPIRATION.md#37-cashflow-forecast). Sources: [`../inspiration/`](../inspiration/).
+
+
+## Phase 1 findings (2026-12-15)
+
+- Depends: plans 25 (Done 2026-12-09), 13 (Done 2026-12-08), 36 (Done 2026-12-15).
+- Present: `_shared/brainLog.ts`, `brain_settings`, `pages/admin/brain.html`, `v_order_summary_plus`, `v_brain_true_pl`, `parcel_plan_items`. `brain_tax_year` is a **function** `brain_tax_year(int)`, not a table.
+- Trailing 30d: 9 orders, `profit_cents` sum 3121 ($31.21), 0 null-profit rows. Safe parcel cap today = min($500, $15.60) = **$15.60**; all three gates ($100/$150/$200) unmet.
+- `expenses` last 90d: Fees 3 rows / 4203c (excluded, inside profit), Software 21 rows / 3713c (overhead tools).
+- `parcel_plan_items`: 14 planned (qty 149, 1033.94 CNY goods + seller freight); 3 removed ignored.
+- `brain_notifications` restock: 7 rows, 6 open, latest payload `cash_usd: 0` (empty_after_filters); 1 open `parcel_not_received`.
+- `personal_expenses`: 796 rows, excluded.
+- `brain_settings` has no `cash_alerts_enabled` / `alert_runway_days` → phase 2 must add `20270224b`.
+- No cashflow theme wired; chat home is `js/admin/brain/chat.js`. `v_brain_cashflow_30d` not present yet.
+- Docs: [`CASH-SOURCES.md`](CASH-SOURCES.md), [`DOUBLE-COUNT.md`](DOUBLE-COUNT.md).

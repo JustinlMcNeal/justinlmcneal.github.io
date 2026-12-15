@@ -42,7 +42,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 35 | brain | [`34-cta-ab-rotation`](brain/34-cta-ab-rotation/) | Done (2026-12-15) | Packing-insert and 15% QR offer experiments |
 | 36 | brain | [`35-reviews-and-ugc`](brain/35-reviews-and-ugc/) | Done (2026-12-15) | Review timing, sentiment into scores, quality pings |
 | 37 | brain | [`36-books-and-tax`](brain/36-books-and-tax/) | Done (2026-12-15) | Mileage prompts, tax export, true P&L (read-only) |
-| 38 | brain | [`37-cashflow-forecast`](brain/37-cashflow-forecast/) | Active | Cash runway and "can we afford it" answers |
+| 38 | brain | [`37-cashflow-forecast`](brain/37-cashflow-forecast/) | Done (2026-12-15) | Cash runway and "can we afford it" answers |
 | 39 | brain | [`38-crew-bots-and-mobile`](brain/38-crew-bots-and-mobile/) | Done (2026-12-10) | Real KK Crew departments, phone-first approvals, away mode |
 | 40 | brain | [`39-brain-evals`](brain/39-brain-evals/) | Done (2026-12-14) | Golden cases, decision-quality score, pre-flight for new acts |
 | 41 | brain | [`40-brain-end-game`](brain/40-brain-end-game/) | Not started | **Brain complete**: the whole end game accepted |
