@@ -591,6 +591,36 @@ await check("variations: unresolved variant (no offer id) -> skip, no write", as
   const r = await run(deps, W({ lever: "ebay_price", price_cents: 1900 }));
   return r.body.error === "variation_unresolved" && eb.calls.length === 0;
 });
+await check("best offer: variant listing (Inventory Item Group key) -> skipped cleanly, no eBay write", async () => {
+  const { eb, deps } = setup({ product: { ebay_item_group_key: "KK-0101-GROUP" } });
+  const r = await run(deps, W({ lever: "ebay_best_offer" }));
+  return r.body.error === "best_offer_unsupported_variation" && eb.calls.length === 0;
+});
+await check("best offer: several variant offers on one listing -> skipped cleanly, no eBay write", async () => {
+  const cache = [{ product_id: PID, ebay_item_id: "L1", ebay_sku: "KK-0101-BLK", listing_status: "active", raw_payload_json: { offerId: "OF1" } }, { product_id: PID, ebay_item_id: "L1", ebay_sku: "KK-0101-BRN", listing_status: "active", raw_payload_json: { offerId: "OF2" } }];
+  const { eb, deps } = setup({ cache }, { offers: { OF2: { price: 2000, bo: { enabled: false, acc: null, dec: null } } } });
+  const r = await run(deps, W({ lever: "ebay_best_offer" }));
+  return r.body.error === "best_offer_unsupported_variation" && eb.calls.length === 0;
+});
+await check("best offer: single (non-group) listing still writes bestOfferTerms", async () => {
+  const { eb, deps } = setup();
+  const r = await run(deps, W({ lever: "ebay_best_offer" }));
+  return r.body.written === true && eb.calls.length === 1 && eb.calls[0].body.bestOfferTerms?.bestOfferEnabled === true;
+});
+await check("price: variant listing with group key is not affected by the Best Offer skip", async () => {
+  const { eb, deps } = setup({ product: { ebay_item_group_key: "KK-0101-GROUP" } });
+  const r = await run(deps, W({ lever: "ebay_price", price_cents: 1900 }));
+  return r.body.error !== "best_offer_unsupported_variation";
+});
+await check("ads auth: ebay-manage-ads trusts exact service key / verified service_role JWT / cron secret, not unsigned claims", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../../supabase/functions/ebay-manage-ads/index.ts", import.meta.url), "utf8");
+  const gate = src.slice(src.indexOf("const trustedCaller"), src.indexOf("const supabase = createServiceClient();", src.indexOf("const trustedCaller")));
+  return src.includes('import { isServiceRoleBearer } from "../_shared/amazonAuthUtils.ts";')
+    && src.includes("const trustedCaller = isCronSecretCaller(req) || await isVerifiedServiceRole(authHeader);")
+    && src.includes("if (!trustedCaller) {")
+    && !gate.includes("decodeJwtRole");
+});
 await check("policy guard refusal (plan 27) blocks the write", async () => {
   const { eb, deps } = setup({}, {}, { policyCheck: async () => ({ ok: false, code: "policy_blocked", reason: "blocked" }) });
   const r = await run(deps, W({ lever: "ebay_price", price_cents: 1900 }));

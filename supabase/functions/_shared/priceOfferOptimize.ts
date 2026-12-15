@@ -701,6 +701,8 @@ export type VariantPlan =
 // deno-lint-ignore no-explicit-any
 export async function planVariants(deps: PriceAutoDeps, lever: Lever, product: any): Promise<VariantPlan> {
   if (lever === "ebay_ads" || lever === "site_price") return { ok: true, variants: null, fanOut: "listing" };
+  // Plan 54 fix (2026-12-14): eBay does not allow Best Offer on multi-variation listings (error 25737). Skip variant listings cleanly.
+  if (lever === "ebay_best_offer" && str(product?.ebay_item_group_key)) return { ok: false, code: "best_offer_unsupported_variation", detail: "multi-variation listing (Inventory Item Group " + str(product.ebay_item_group_key) + "): eBay does not support Best Offer" };
   const listingId = str(product?.ebay_listing_id) || null;
   let rows: unknown[] | null = [];
   let cacheError: unknown = null;
@@ -714,6 +716,7 @@ export async function planVariants(deps: PriceAutoDeps, lever: Lever, product: a
   const res = resolvePriceVariants({ productOfferId: product?.ebay_offer_id, listingId, ebaySku: product?.ebay_sku, cacheRows: rows, cacheError });
   if (!res.ok) return { ok: false, code: "variation_unresolved", detail: res.code + (res.detail ? ": " + res.detail : "") };
   if (res.variants.length <= 1) return { ok: true, variants: res.variants, fanOut: "single" };
+  if (lever === "ebay_best_offer") return { ok: false, code: "best_offer_unsupported_variation", detail: "multi-variation listing (" + res.variants.length + " variant offers): eBay does not support Best Offer" };
   const prices: Array<number | null> = [];
   for (const v of res.variants) {
     const got = await readLiveOfferWithRetry(deps, v.offerId);

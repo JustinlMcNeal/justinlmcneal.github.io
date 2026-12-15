@@ -1,6 +1,7 @@
 // ebay-manage-ads — Promoted Listings General (CPS) MVP
 // Actions: ensure_campaign, get_listing_ad, set_listing_ad, remove_listing_ad, sync_listing_ad
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
+import { isServiceRoleBearer } from "../_shared/amazonAuthUtils.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   corsHeaders,
@@ -12,6 +13,91 @@ import {
 const MKTG_API = `${EBAY_API}/sell/marketing/v1`;
 const DEFAULT_CAMPAIGN_NAME = "KK Promoted General";
 const DEFAULT_BID_PCT = 2.0;
+
+
+// Plan 54 fix (2026-12-14): trusted internal callers. The brain callers send the env service key, which is not a JWT,
+// so the old unsigned-claim check refused them with 401 Unauthorized.
+function constantTimeEqualStr(a: string, b: string): boolean {
+
+  if (!a || !b || a.length !== b.length) return false;
+
+  let diff = 0;
+
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+
+  return diff === 0;
+
+}
+
+function isCronSecretCaller(req: Request): boolean {
+
+  const secret = Deno.env.get("CRON_SECRET") || "";
+
+  if (!secret) return false;
+
+  const hdr = (req.headers.get("x-cron-secret") || "").trim();
+
+  if (hdr && constantTimeEqualStr(hdr, secret)) return true;
+
+  const auth = req.headers.get("authorization") || "";
+
+  const bearer = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "";
+
+  return !!bearer && constantTimeEqualStr(bearer, secret);
+
+}
+
+
+
+async function isVerifiedServiceRole(authHeader: string | null): Promise<boolean> {
+
+  if (isServiceRoleBearer(authHeader)) return true;
+
+  if (!authHeader?.toLowerCase().startsWith("bearer ")) return false;
+
+  const token = authHeader.slice(7).trim();
+
+  const parts = token.split(".");
+
+  if (parts.length !== 3) return false;
+
+  try {
+
+    const payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+
+    const padded = payload + "=".repeat((4 - (payload.length % 4)) % 4);
+
+    const parsed = JSON.parse(atob(padded)) as { role?: string };
+
+    if (parsed.role !== "service_role") return false;
+
+  } catch {
+
+    return false;
+
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+
+  if (!supabaseUrl) return false;
+
+  try {
+
+    const resp = await fetch(`${supabaseUrl}/auth/v1/admin/users?page=1&per_page=1`, {
+
+      headers: { Authorization: `Bearer ${token}`, apikey: token },
+
+    });
+
+    return resp.status === 200;
+
+  } catch {
+
+    return false;
+
+  }
+
+}
 
 function decodeJwtRole(authHeader: string | null): string | null {
   if (!authHeader?.toLowerCase().startsWith("bearer ")) return null;
@@ -447,8 +533,11 @@ serve(async (req) => {
   }
 
   const authHeader = req.headers.get("authorization");
+  if (!authHeader && !req.headers.get("x-cron-secret")) return json({ error: "Unauthorized" }, 401);
+  // Plan 54 fix: exact env service key, verified legacy service_role JWT, or the cron secret. Unsigned role claims are not trusted.
+  const trustedCaller = isCronSecretCaller(req) || await isVerifiedServiceRole(authHeader);
+  if (!trustedCaller) {
   if (!authHeader) return json({ error: "Unauthorized" }, 401);
-  if (decodeJwtRole(authHeader) !== "service_role") {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
     const caller = createClient(supabaseUrl, supabaseAnonKey, {
