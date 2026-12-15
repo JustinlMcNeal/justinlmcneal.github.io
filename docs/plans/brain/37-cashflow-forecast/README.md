@@ -4,13 +4,19 @@
 
 **Done when:** `v_brain_cashflow_30d` is live and a SELECT returns the columns named in phase 4; `cashflowAfford.ts` tests pass for the $0-profit empty cap and a parcel over the soft cap; the cash tab on `pages/admin/brain.html` shows runway coverage, the three gates, and the tools reminder on a phone-width layout, and says the figure is not a bank balance; a dry run of `mode:"cashflow"` (`dry_run: true`) writes zero bells and zero decisions and `EVIDENCE.md` records no-fire with `cash_alerts_enabled` still false; no Plaid call, no supplier order, no alert-flag write, and no marketplace write happened.
 
-**Status:** Not started
+**Status:** Active
 
-**Auto-chain:** off
+**Auto-chain:** on
 
-**Gated phases:** 11, 12, 13
+**Gated phases:** 5 (apply, deploy, dry forecast evidence), 6 (runbook, scoped push + close)
 
 **Auto-run-gated:** on
+
+**Owner approval:** Justin approved full run 2026-12-15 (t208u): Auto-chain on, Auto-run-gated on; covers migrations, deploys, scoped pushes and capped live eBay writes for this plan's purpose. Customer email/SMS and spending still need his go.
+
+**Trim:** Trimmed 2026-12-15 (t208u) from 15 to 6 phases (see PHASES.md). Older phase numbers below refer to the 15-phase draft. Propose and read-only; "can we afford X" answers only; never spends.
+
+**Batch order (t208u):** Waiting (after 34 Done). Plan 34 phase 6 is the release point; it was already dispatched before this trim, so if it closes without releasing 37, set plan 37 phase 1 to `Not started` and run `next.ps1 -Send -Plan brain/37-cashflow-forecast`. UI mounts as a section in the existing Tools tab.
 
 Gated phases apply the two `20270224` files, deploy `brain-ebay-pulse`, and invoke `mode cashflow` with `dry_run: true`. They do not write a marketplace, spend, email or push a customer, push to main, flip `cash_alerts_enabled`, or insert a bell. Smojo runs 11-13 under the standing go (2026-12-07) with the CLI in each PROMPTS block. Turning alerts on or inserting a cashflow bell is a write. It is not a phase. Standing go does not cover it.
 
