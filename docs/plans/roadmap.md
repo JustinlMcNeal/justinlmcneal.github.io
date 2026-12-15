@@ -40,7 +40,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 33 | brain | [`32-seasonal-engine`](brain/32-seasonal-engine/) | Done (2026-12-14) | Season calendar, themed parcels, seasonal tilt |
 | 34 | brain | [`33-market-intel`](brain/33-market-intel/) | Done (2026-12-14) | Approved-source comps and demand signals (ban-risk safe) |
 | 35 | brain | [`34-cta-ab-rotation`](brain/34-cta-ab-rotation/) | Active (Waiting after 36 Done) | Packing-insert and 15% QR offer experiments |
-| 36 | brain | [`35-reviews-and-ugc`](brain/35-reviews-and-ugc/) | Active | Review timing, sentiment into scores, quality pings |
+| 36 | brain | [`35-reviews-and-ugc`](brain/35-reviews-and-ugc/) | Done (2026-12-15) | Review timing, sentiment into scores, quality pings |
 | 37 | brain | [`36-books-and-tax`](brain/36-books-and-tax/) | Active (Waiting after 35 Done) | Mileage prompts, tax export, true P&L (read-only) |
 | 38 | brain | [`37-cashflow-forecast`](brain/37-cashflow-forecast/) | Not started | Cash runway and "can we afford it" answers |
 | 39 | brain | [`38-crew-bots-and-mobile`](brain/38-crew-bots-and-mobile/) | Done (2026-12-10) | Real KK Crew departments, phone-first approvals, away mode |

@@ -43,6 +43,7 @@ import {
   validateScoreRow,
 } from "./brainScoreCore.ts";
 import { insertDecision, transitionDecision } from "./brainLog.ts";
+import { annotateReviewSentiment, loadReviewSentiment } from "./brainReviewQuality.ts";
 import type { ScoreTraffic } from "./brainScoreCore.ts";
 
 // ---------------------------------------------------------------------------
@@ -1042,6 +1043,9 @@ async function runSkuScoreInner(sb: SupabaseClient, opts: RunSkuScoreOptions = {
   } catch (e) {
     return { ...base, ok: false, error: "compute_failed: " + errText(e), source_counts: src.counts };
   }
+  // brain/35 phase 3: why.review_sentiment from v_brain_review_sentiment. Annotation only (no weight or
+  // COEFFICIENTS_VERSION change); a missing view or read error leaves review_sentiment null and scoring goes on.
+  annotateReviewSentiment(rows, (await loadReviewSentiment(sb)).rows);
   const invalid = rows.map((r) => [r, validateScoreRow(r)] as const).filter(([, e]) => e !== null);
   if (invalid.length) {
     const [r, e] = invalid[0];

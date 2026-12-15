@@ -96,6 +96,7 @@ export const THEME_LEVERS: Readonly<Record<string, string>> = Object.freeze({
   season_parcel: "season", // brain/32 phase 8: seasonal themed parcel share proposal (no experiment window)
   season_tilt: "season", // brain/32 phase 8: seasonal title / bundle / ad posture proposal (propose only)
   season_stop: "season", // brain/32 phase 8: post-season fire-sale / stop-restock note (propose only)
+  quality: "supplier", // brain/35 phase 3: low site rating -> stop restock + find a better supplier (propose only)
 });
 
 /** Pulse theme -> decision lever. Anything unknown (or missing) -> "other". */

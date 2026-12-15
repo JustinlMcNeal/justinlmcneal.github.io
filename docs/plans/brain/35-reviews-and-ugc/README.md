@@ -4,9 +4,9 @@
 
 **Done when:** `v_brain_review_sentiment` and `v_brain_review_coupons` are live and contain no email or phone; score rows carry `why.review_sentiment` without a weight change; a low rating raises one phone-readable bell (theme `quality`, propose-only) that says stop-restock and find a supplier, and does not end a listing or write stock; `send-review-request` honors `delay_days` on the delivery path in code and is not invoked by this plan; a gated smoke changes `delay_days` and restores it in the same visit with zero new `sms_sends` rows; UGC photos are a list for plan 22. Every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-15)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 6 (apply, deploy, evidence, runbook, scoped push + close)
 
@@ -130,7 +130,19 @@ ENDGAME's gate column for 35 says "deploy". This README also gates the admin pus
 
 ## Phase 1 findings
 
-Not filled yet.
+Read-only inventory, 2026-12-15 (phase 1). No SQL applied, nothing deployed, `send-review-request` not invoked.
+
+- **Depends:** plans 06 (Done 2026-12-07), 17 (Done 2026-12-09), 43 (Done 2026-12-14). `supabase/functions/_shared/brainLog.ts` and `pages/admin/brain.html` exist. Gate passes.
+- **`reviews`** (`20260226_create_reviews.sql`): `product_id` TEXT = product code `KK-XXXX` (join `products.code`), `rating` SMALLINT 1-5, `status` TEXT default `pending`, `photo_url`, `coupon_code`, `coupon_sent_at`, `order_session_id`, `created_at`. PII columns `reviewer_email`, `reviewer_name` must never appear in brain views.
+- **`review_coupons`:** `review_id` FK -> `reviews.id`, `code` unique, `discount_type` (percentage/fixed), `discount_value` default 5, `used_at`, `used_order_id`, `expires_at`, `created_at`. Redemption = `used_at is not null`.
+- **`review_settings` `sms_request`** (`20260416_create_review_requests.sql`): `{"enabled": false, "delay_days": 7, "mto_delay_days": 14, "max_products_per_order": 3}`, insert on conflict do nothing.
+- **`send-review-request` `handleBatch`** (index.ts ~246): `normalDelay = sms_request.delay_days ?? days_ago ?? 7`, `mtoDelay = mto_delay_days ?? 14`. With `session_id` it filters `orders_raw` by session only and skips the date cutoff, so delay is ignored on the delivery path. Phase 4 fixes that branch only.
+- **`shippo-webhook` `triggerReviewRequest`** (~331) POSTs `{ batch: true, session_id }` on DELIVERED. Do not edit.
+- **Score loader:** `_shared/brainScore.ts` `loadSkuScoreSources` (~480) plus `enrichStorageWhy` (~311) set `why.*`; `brainScoreCore.ts` holds weights / `COEFFICIENTS_VERSION`. Pulse `mode === "score"` at brain-ebay-pulse index.ts ~3609; `runAllSensors` ~3748 (new `review_quality` mode goes before it).
+- **Bell themes:** `THEME_LEVERS` in `_shared/brainLogCore.ts` (~70); no `quality` key yet. `PulseItem` type is in `brain-ebay-pulse/brainPulseUtils.ts` (~5). Note plan 17 already has `site_review` -> `support` (review backlog / low ratings); phase 3 must not double-bell the same SKU and day.
+- **Tools tab mounts** (brain.html): `#tools` panel line ~166 with Seasons section ~173 (`data-seasons-mount`); scripts at ~188-193 all use `?v=20261215fix`. Phase 5 adds one section + one script tag with that same version.
+- **Reusable views:** plan 26 `v_brain_sku_velocity`, `v_brain_sku_profit_unit`, `v_brain_sku_scores_heat`, `v_brain_listing_health`; plan 45 `v_brain_experiments_active` / `v_brain_experiments_history`. None cover reviews, so phase 2 views stay new.
+- **Policy:** see [`POLICY.md`](POLICY.md).
 
 ## Inspiration
 

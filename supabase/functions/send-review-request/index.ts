@@ -5,6 +5,7 @@
 // are created with provider_message_sid, enabling twilio-webhook delivery tracking
 // and correct sms_v_flow_performance delivered counts.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { decideReviewTiming } from "../_shared/brainReviewTiming.ts";
 
 const supabaseUrl  = Deno.env.get("SUPABASE_URL")!;
 const serviceKey   = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -300,6 +301,20 @@ async function handleBatch(
   const errors: string[] = [];
 
   for (const order of orders) {
+    // KK Brain plan 35 phase 4: delivery path (session_id set) skips the date
+    // filter above, so honor delay_days here. Wait = skip; never send early.
+    if (sessionId) {
+      const timing = decideReviewTiming({
+        orderDate: order.order_date,
+        delayDays: normalDelay,
+        mtoDelayDays: mtoDelay,
+      });
+      if (timing.action === "wait") {
+        totalSkipped++;
+        continue;
+      }
+    }
+
     // Need a phone number from the order
     const phone = order.phone_number;
 
