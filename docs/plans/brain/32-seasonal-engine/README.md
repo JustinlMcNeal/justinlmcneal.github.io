@@ -7,20 +7,15 @@
 **Status:** Active
 
 **Auto-chain:** on
-**Gated phases:** 6 (apply, deploy, live evidence, push + close)
+**Gated phases:** 13, 14
 **Auto-run-gated:** on
 
 **Owner approval:** Justin approved full run 2026-12-14 (t201u): Auto-chain on, Auto-run-gated on; covers migrations, deploys, scoped pushes and capped live eBay writes for this plan's purpose. Customer email/SMS and spending still need his go.
-
-- **Depends:** plans 13, 14, 15 Done. Batch t201u: runs in parallel with plan 57 (no shared primary files). Plan 44 Depends on this plan (shared brain-ebay-pulse).
-
-**Trim:** Trimmed 2026-12-14 from 16 to 6 phases. Scope change (t201u): may apply season tilts through the existing autonomous optimizers where data-backed and capped; parcel and restock stay proposals. Must deliver `v_brain_sku_in_season` (columns `sku`, `seasonal`, `in_season`) so plan 50 revive has season data.
-
 Phase 13 pushes the seasons page and adminNav.js to main.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../13-restock-parcel/`](../13-restock-parcel/) · [`../14-listing-acts/`](../14-listing-acts/) · [`../15-bundles-engine/`](../15-bundles-engine/) · [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · [`../01-foundation/SKU-SCORE.md`](../01-foundation/SKU-SCORE.md)
 
-> Note 2026-12-14 (t201u): this plan is trimmed to 6 phases (see PHASES.md). Older phase numbers below refer to the 16-phase draft. Phase 6 now does apply, deploy, live evidence, push and close. Season tilts may apply through existing autonomous optimizers where data-backed and capped; parcel and restock stay proposals.
+> **Reconcile 2026-12-14 (23:4x ET):** Plan 32 jobs ran in Justin's local checkout (`D:\SMOJO\Online\Buisness\kk6\justinlmcneal.github.io`, base 858ce1f), which never got the 6-phase trim 8685555. They ran the original 16-phase plan, and phases 1-12 are Done there (uncommitted). This plan keeps the 16-phase numbering so the chain stays consistent; the 6-phase trim on main is superseded. Work files are staged on top of main a4f91d2 (plan 57) in the temp worktree `%TEMP%\kk-p32-fix`; phase 13 pushes from a temp worktree off origin/main, no force. Phase 10 bug fixed before apply: `v_brain_sku_in_season` now exposes `sku` (= `code`), `seasonal` and `in_season`; selftest `scripts/brain/32-seasonal-engine-sku-view-selftest.mjs`. Plan 57 is Done (a4f91d2); brain.html here is a4f91d2 + the seasons mount in Tools.
 
 ## Why
 
@@ -97,7 +92,7 @@ Up to 3 chats.
 
 ## Execution locks
 
-- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** off.
+- Promote sets Status Active and **Auto-chain:** on. It leaves **Auto-run-gated** as written. Close sets Status Done (YYYY-MM-DD) and **Auto-chain:** on.
 - Proof is Node 24: `node scripts/brain/32-seasonal-engine-pN-selftest.mjs`. Do not require `deno check` or `deno test`. Pure modules have zero `Deno`, zero `https://` imports, and zero `node:` imports. No `node:` import anywhere under `supabase/functions/`. An edge file that already imports Deno is proved by a self-test that reads the source, checks the new branch, and rejects `node:` imports. It does not import that edge file.
 - SQL apply is `node scripts/supabase/brain-exec-sql.mjs --file ...`. Never `supabase db push`. RLS audit must print `RLS_AUDIT_PASSED`. Rollback self-tests pass `--expect-error <exception_token>`.
 - Deploy is `supabase functions deploy <fn> --project-ref yxdzvzscufkvewecvagq --no-verify-jwt`. Never `supabase functions download` in the repo root.
@@ -112,15 +107,27 @@ Up to 3 chats.
 
 ## How to execute
 
-1. Wait until plans **13**, **14**, and **15** Status start with `Done` and `_shared/brainLog.ts` exists. Leave **Auto-chain:** off until promote.
+1. Wait until plans **13**, **14**, and **15** Status start with `Done` and `_shared/brainLog.ts` exists. Leave **Auto-chain:** on until promote.
 2. **One-command start (`Smojo`):** tell Smojo `"complete plan 32-seasonal-engine"`. Smojo verifies 13+14+15 are `Done` and no conflicting pulse / `parcelProposal.ts` / `adminNav.js` plan is `Active`, sets `**Status:** Active` and `**Auto-chain:** on` (leaves `**Auto-run-gated:** off`), updates indexes, and runs `powershell -NoProfile -File scripts/kk-crew-dispatch/next.ps1 -Send`.
 3. Chat slug: `Do KK brain/32-seasonal-engine phase N` (one phase per chat).
 4. **Auto-run-gated:** off. Smojo stops at gated phases 13–14 for Justin's go in that chat (standing go does not cover a push to main). After the go, run the local CLI in the PROMPTS block. Never `supabase db push`.
-5. Close sets Status Done (YYYY-MM-DD) and `**Auto-chain:** off` here, plus Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated. The close mark-phase call has no `-Chain`.
+5. Close sets Status Done (YYYY-MM-DD) and `**Auto-chain:** on` here, plus Done (date) on `docs/plans/README.md`, `docs/plans/brain/README.md`, and `docs/plans/roadmap.md`. It does not flip Auto-run-gated. The close mark-phase call has no `-Chain`.
 
 ## Phase 1 findings
 
-Filled by phase 1. Empty until then.
+Recorded 2026-12-14 (phase 1).
+
+- **Depends:** plan 13 Done (2026-12-08), 14 Done (2026-12-08), 15 Done (2026-12-09). `supabase/functions/_shared/brainLog.ts` exists. Not recreated.
+- **Season column:** no season table or season column on products. Only related column: `products.seasonal_quiet` (plan 50, `20270228_brain_sku_score_accuracy.sql`), a quiet-hold flag, not a calendar. `20261220_brain_experiments.sql` already treats lever `season` as never-active.
+- **Beanie list:** KK-0001, KK-0016, KK-0017, KK-0022, KK-0035 are plan 13's shrug list (its README); no season table backs them. KK-0016 also appears as a SKU reference in code (not a season list): supabase\functions\_shared\brainBundleAct.ts, supabase\functions\_shared\brainBundleCreate.ts, supabase\functions\_shared\brainBundleDraft.ts, supabase\functions\_shared\brainBundleMath.ts, supabase\functions\_shared\brainReviveCore.ts, supabase\functions\_shared\brainScoreCore.ts, supabase\functions\_shared\bundleListingCreateCore.ts, supabase\functions\_shared\ebayOrderVariantResolve.ts, supabase\functions\_shared\ebayUtils.ts, supabase\functions\_shared\parcelProposalCore.ts.
+- **parcelProposal.ts:** exists (`_shared/parcelProposal.ts`, has `themed` / `themed_slots`). Phase 9 can hook it.
+- **Score module (plan 06):** exists: `_shared/brainScore.ts` + `_shared/brainScoreCore.ts`. Phase 10 may add a read of `v_brain_sku_in_season` only.
+- **brainRevive.ts:** exists (90-day quiet start rule). Phase 10 names it, does not change it.
+- **brain.html:** exists at `pages/admin/brain.html`. Phase 11 may mount the seasons script there.
+- **Levers:** `brainExperimentCore.ts` maps `season` → `season` (`canonicalLever("season")` is `season`); window table has `season: null`, so `windowFor("season")` is null.
+- **Themes:** `season_parcel` / `season_tilt` / `season_stop` are not yet on `PulseItem` or `THEME_LEVERS` (phase 8 adds them).
+- **Function count:** 18 `[functions.*]` in `supabase/config.toml`. No new function.
+- **Prefix 20270219:** free. No `supabase/migrations/20270219*` file; no other plan README reserves it. `20270218` (plan 31) and `20270220` (plan 33) untouched.
 
 ## Inspiration
 
