@@ -431,6 +431,8 @@ export async function processEbayQuantityPatches(params: {
   items: EbayQuantityPatchItem[];
   preview: boolean;
   now: string;
+  /** Plan 58: refuse any patch whose target is not strictly below the live eBay qty (never raise, fail closed on unknown live qty). */
+  lowerOnly?: boolean;
 }): Promise<{ results: EbayPatchResult[]; summary: { succeeded: number; failed: number; skipped: number } }> {
   const results: EbayPatchResult[] = [];
   let succeeded = 0;
@@ -469,6 +471,20 @@ export async function processEbayQuantityPatches(params: {
       continue;
     }
 
+    if (params.lowerOnly) {
+      const live = validation.liveQty;
+      if (live == null || !(item.targetQty < live)) {
+        skipped += 1;
+        results.push({
+          ...base,
+          status: "skipped",
+          previousQty: live ?? item.previousQty,
+          error: live == null ? "lower_only_live_qty_unknown" : "lower_only_not_a_lower",
+        });
+        if (i < params.items.length - 1) await sleep(EBAY_CACHE_DELAY_MS);
+        continue;
+      }
+    }
     if (validation.alreadyMatched) {
       if (!params.preview) {
         await updateEbayCacheQtyAfterPush(params.client, item, params.now);

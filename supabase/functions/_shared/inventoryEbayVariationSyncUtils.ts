@@ -31,6 +31,8 @@ export type EbayVariationQtySyncRequest = {
   variantId: string;
   quantity: number;
   preview?: boolean;
+  /** Plan 58: never raise the child qty (skip unless target < live child qty). */
+  lowerOnly?: boolean;
   syncContext?: InventorySyncRunContext | null;
   requestedBy?: string | null;
 };
@@ -386,6 +388,7 @@ export async function syncEbayVariationChildQuantity({
     items: [patchItem],
     preview: false,
     now,
+    lowerOnly: request.lowerOnly === true,
   });
 
   const patchResult = results[0];

@@ -102,6 +102,7 @@ import {
 } from "../_shared/brainPolicy.ts";
 import { isSiteActMode, runSiteAct, type SiteActMode } from "../_shared/brainSiteActCore.ts";
 import { runAutoFireSales } from "../_shared/brainFireSaleAutoCore.ts";
+import { runQtyMultiBuyAuto } from "../_shared/brainQtyMultiBuyAuto.ts";
 import { trialLandedMath, type TrialMathInput } from "../_shared/brainTrialMath.ts";
 import { evaluateTrialCandidate, type ProductsRead, type ProductsRow, type TrialCandidateInput } from "../_shared/brainTrialPolicy.ts";
 import type { ImageGapViewRow } from "../_shared/brainImageGap.ts";
@@ -3532,10 +3533,21 @@ Deno.serve(async (req) => {
           console.error(LOG_PREFIX, "fire_sale_auto_failed", e instanceof Error ? e.message : String(e));
         }
       }
+      // Plan 58 follow-up: nightly autonomous eBay qty lower (lower only) + multi-buy, same place as fire sales.
+      // Fail-open; each writes only when its brain_settings flag is on (ebay_qty_lower_auto / ebay_multibuy_auto) and not dry.
+      let qtyMultiBuyAuto: Awaited<ReturnType<typeof runQtyMultiBuyAuto>> | null = null;
+      if (!includeTest && reqBody?.skip_qty_multibuy !== true) {
+        try {
+          qtyMultiBuyAuto = await runQtyMultiBuyAuto(service, { dryRun, now: evalNow, supabaseUrl: supabaseUrl ?? "", serviceKey: supabaseServiceKey ?? "", cronSecret });
+        } catch (e) {
+          console.error(LOG_PREFIX, "qty_multibuy_auto_failed", e instanceof Error ? e.message : String(e));
+        }
+      }
       return json({
         ...result,
         mode: "evaluate",
         fire_sale_auto: fireSaleAuto,
+        qty_multibuy_auto: qtyMultiBuyAuto,
         auto_revert_requested: autoRevertRequested,
         auto_revert_allowed: autoRevert,
         auto_revert_executed: false,

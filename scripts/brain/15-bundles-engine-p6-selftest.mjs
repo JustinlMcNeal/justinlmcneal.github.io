@@ -174,7 +174,9 @@ check("index: confirm runs every check before the first eBay call; update/create
 });
 check("index: no publish / end / delete action anywhere in the bundle code", () => {
   assert.ok(!/withdraw|delete_item|delete_offer|publish|create_item|create_offer|update_item_group|delete_volume_discount/.test(BUNDLE_CODE));
-  assert.ok(!/withdraw|delete_item|delete_offer|update_item_group/.test(IDX), "plan 14 scan still clean");
+  // Stale-scan fix 2026-12-14: later plans (28/52) added "never withdraw" notes in comments and undo strings.
+  // Scan for the ACTIONS themselves (quoted action names / call bodies), not prose that says Brain never withdraws.
+  assert.ok(!/["'`](withdraw|withdraw_group|delete_item|delete_offer|update_item_group)["'`]|action:\s*["'`](withdraw|delete_item|delete_offer)/.test(IDX), "plan 14 scan still clean");
 });
 check("index: confirm stores previous percent on the act row; decision via transitionDecision", () => {
   const b = bodies.handleBundleConfirmDiscount;
@@ -183,7 +185,8 @@ check("index: confirm stores previous percent on the act row; decision via trans
   assert.ok(/transitionDecision\(service, plan\.decisionId, "approved"/.test(b));
   assert.ok(/transitionDecision\(service, plan\.decisionId, "acted"/.test(b));
   assert.ok(/transitionDecision\(service, plan\.decisionId, "failed"/.test(b));
-  assert.ok(/buildBundleExperimentPlan\(/.test(b) && /proposeExperiment\(/.test(b) && /activateExperiment\(/.test(b));
+  // Plan 45 (4b5beea) routes the proposal through proposeOrMatchExperiment, which calls proposeExperiment when nothing matches.
+  assert.ok(/buildBundleExperimentPlan\(/.test(b) && /propose(OrMatch)?Experiment\(/.test(b) && /activateExperiment\(/.test(b));
   assert.ok(/window_days: ep\.windowDays/.test(b));
   assert.ok(/tripAfterWriteFailures\(service, "bundle_confirm_discount"/.test(b));
   assert.ok(/before_qty: i\.previousPercent/.test(MOD), "act row before_qty = previous percent");
