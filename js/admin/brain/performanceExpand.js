@@ -8,11 +8,12 @@
 
 import { invokeSafeAct as clientSafeAct, safeActMessage } from "./client.js";
 import { describe } from "./activityCopy.js";
+import { progressHtml } from "./performanceProgress.js?v=20261215grid";
 import {
   choiceFor, choiceHtml, confirmBody, loadNotifs, noChoiceHtml, noChoiceReason, notifFor, previewBody, previewOk,
 } from "./activity.js";
 
-const EXP_COLS = "sku, platform, lever, started_at, window_days, window_ends_at, days_in, days_left";
+const EXP_COLS = "sku, platform, lever, started_at, window_days, window_ends_at, days_in, days_left, metrics_before";
 const ACT_COLS = "activity_id, ts, kind, action_type, lever, status, sku, platform, department, specialist, " +
   "source, actor_raw, title_raw, detail_raw, rationale, before_data, after_data, decision_id, ref_id, " +
   "link_url, is_noise, needs_attention, is_test";
@@ -21,7 +22,7 @@ const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
 
 /** Empty slot placed at the top of each row's hidden detail; filled when the row opens. */
-export const EXPAND_SLOT = '<div data-perf-expand class="mb-2 space-y-2"></div>';
+export const EXPAND_SLOT = '<div data-perf-expand class="contents"></div>';
 
 function fmtEt(v) {
   if (!v) return "";
@@ -91,7 +92,7 @@ export async function loadExpand(sb, sku) {
   return out;
 }
 
-function expLine(x) {
+function expLine(x, chart) {
   const lever = String(x?.lever || "").replace(/_/g, " ").trim() || "a change";
   const inDays = numOrNull(x?.days_in);
   const winDays = numOrNull(x?.window_days);
@@ -104,6 +105,7 @@ function expLine(x) {
     '<p class="font-semibold text-gray-900 break-words">Testing ' + esc(lever) + (x?.platform ? " on " + esc(x.platform) : "") + "</p>" +
     '<p class="text-gray-600 break-words">' + esc(bits.filter(Boolean).join(" \u00b7 ") || "Window not set") + "</p>" +
     (x?.started_at ? '<p class="text-[11px] text-gray-500">Started ' + esc(fmtEt(x.started_at)) + "</p>" : "") +
+    progressHtml(x, chart) +
     "</li>";
 }
 
@@ -120,7 +122,7 @@ function propLine(p, cs) {
 }
 
 function section(title, body) {
-  return '<div><p class="text-[11px] font-bold uppercase text-gray-500">' + esc(title) + "</p>" + body + "</div>";
+  return '<div class="min-w-0"><p class="text-[11px] font-bold uppercase text-gray-500">' + esc(title) + "</p>" + body + "</div>";
 }
 
 function emptyLine(text) {
@@ -128,10 +130,10 @@ function emptyLine(text) {
 }
 
 /** Expand body. getCs(nid) = current Approve/Deny state for that bell item. */
-export function expandHtml(data, getCs = () => null) {
+export function expandHtml(data, getCs = () => null, chart = undefined) {
   if (!data) return '<p class="text-xs text-gray-500">Loading experiments and proposals\u2026</p>';
   const exps = data.expError ? emptyLine(data.expError)
-    : data.experiments.length ? '<ul class="mt-0.5 space-y-1">' + data.experiments.map(expLine).join("") + "</ul>"
+    : data.experiments.length ? '<ul class="mt-0.5 space-y-1">' + data.experiments.map((x) => expLine(x, chart)).join("") + "</ul>"
       : emptyLine("No open experiments for this SKU.");
   const props = data.propError ? emptyLine(data.propError)
     : data.proposals.length ? '<ul class="mt-0.5 space-y-1">' + data.proposals.map((p) => propLine(p, p.choice ? getCs(p.choice.nid) : null)).join("") + "</ul>"

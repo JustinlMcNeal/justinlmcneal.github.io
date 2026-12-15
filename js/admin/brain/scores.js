@@ -19,8 +19,8 @@ import { getSb, escHtml, isMissingRelation } from "./client.js";
 import { renderEmpty } from "./empty.js";
 import { DEFAULT_VIEW, filterSortRows, hiddenCount, platformAvailability, thumbUrl, testingBySku } from "./performanceRows.js";
 import { controlsHtml, rowHtml } from "./performanceRender.js";
-import { EXPAND_SLOT, choiceController, expandHtml, loadExpand } from "./performanceExpand.js";
-import { CHART_SLOT, chartHtml } from "./performanceChart.js";
+import { EXPAND_SLOT, choiceController, expandHtml, loadExpand } from "./performanceExpand.js?v=20261215grid";
+import { CHART_SLOT, chartHtml } from "./performanceChart.js?v=20261215grid";
 import { DEFAULT_WINDOW, loadChartData } from "./performanceChartData.js";
 import { jumpToActivity } from "./brainJump.js";
 import { startSoftRefresh } from "./brainSoftRefresh.js";
@@ -208,7 +208,7 @@ function renderList(panel, st) {
       (hidden ? " \u00b7 " + hidden + " excluded/unscored hidden" : "") + ".";
   }
   list.innerHTML = shown.length
-    ? shown.map((r) => rowHtml(r, st.view, st.thumbs.get(r.sku), st.testing.get(r.sku), EXPAND_SLOT + CHART_SLOT + detailHtml(r))).join("")
+    ? shown.map((r) => rowHtml(r, st.view, st.thumbs.get(r.sku), st.testing.get(r.sku), '<div data-perf-grid class="mb-2 grid grid-cols-1 items-start gap-2 sm:grid-cols-2">' + EXPAND_SLOT + CHART_SLOT + "</div>" + detailHtml(r))).join("")
     : '<li class="rounded border-2 border-dashed border-gray-300 p-3 text-sm text-gray-500">' +
       (st.view.q ? "No SKU matches that search." : "Nothing scored on this platform yet. Turn on Show excluded to see every SKU.") + "</li>";
   if (st.openSku) {
@@ -223,7 +223,7 @@ function rowFor(panel, sku) {
 
 function paintExpand(li, st) {
   const slot = li.querySelector("[data-perf-expand]");
-  if (slot) slot.innerHTML = expandHtml(st.expand.get(li.dataset.sku), st.ctl.state);
+  if (slot) slot.innerHTML = expandHtml(st.expand.get(li.dataset.sku), st.ctl.state, st.chart.get(li.dataset.sku));
 }
 
 function setOpen(li, open, st) {
@@ -237,6 +237,7 @@ function setOpen(li, open, st) {
 function paintChart(li, st) {
   const slot = li.querySelector("[data-perf-chart]");
   if (slot) slot.innerHTML = chartHtml(st.chart.get(li.dataset.sku), st.view.focus, st.chartWin);
+  paintExpand(li, st); // experiment progress strip uses the chart data
 }
 
 /** Phase 4: load score history, units and changes once per SKU (cached for chip / focus changes). */

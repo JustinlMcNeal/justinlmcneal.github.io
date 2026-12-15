@@ -12,7 +12,7 @@ const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
 
 /** Empty slot inside each row's hidden detail; filled when the row opens. */
-export const CHART_SLOT = '<div data-perf-chart class="mb-2"></div>';
+export const CHART_SLOT = '<div data-perf-chart class="contents"></div>';
 
 const W = 600;
 const H = 190;
@@ -112,7 +112,7 @@ function svgHtml(model, sku) {
       '<rect x="' + (x(m.day) - 8).toFixed(1) + '" y="' + (MARK_Y - 9) + '" width="16" height="18" fill="transparent" stroke="none"/>' +
       shapeSvg(m.shape, x(m.day), MARK_Y) + "</g>");
   });
-  return '<svg viewBox="0 0 ' + W + " " + H + '" class="block h-auto w-full" role="img" aria-label="Score history chart for ' + esc(sku) + '">' + parts.join("") + "</svg>";
+  return '<svg viewBox="0 0 ' + W + " " + H + '" class="kk-perf-svg block" style="height:180px;width:100%;max-width:560px" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Score history chart for ' + esc(sku) + '">' + parts.join("") + "</svg>";
 }
 
 function legendHtml(model) {
@@ -126,12 +126,12 @@ function legendHtml(model) {
   return '<div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-gray-600">' + keys.filter(Boolean).join("") + shapes.join("") + "</div>";
 }
 
-function changesHtml(model, sku) {
+function section(title, body) {
   const items = [];
   for (const m of [...model.markers].reverse()) for (const it of m.items) items.push({ day: m.day, it });
   if (!items.length) return "";
   const shown = items.slice(0, MAX_CHANGE_ROWS);
-  return '<ul class="mt-2 space-y-1">' + shown.map(({ day, it }) => {
+  return '<ul class="mt-0.5 space-y-1">' + shown.map(({ day, it }) => {
     const lines = changeLines(it);
     return '<li><button type="button" data-perf-jump data-sku="' + esc(sku) + '" data-day="' + esc(day) + '" ' +
       'class="min-h-[44px] w-full rounded border border-gray-200 bg-white px-2 py-1 text-left text-xs hover:bg-gray-50">' +
@@ -154,11 +154,11 @@ export function chartHtml(data, focus, win, now = new Date()) {
   }).join("");
   const head = '<div class="flex flex-wrap items-center justify-between gap-1.5"><p class="text-xs font-black uppercase">Score over time</p>' +
     '<div class="flex gap-1" role="group" aria-label="Chart window">' + chips + "</div></div>";
-  const box = (inner) => '<div class="rounded border border-gray-200 bg-gray-50 p-2">' + head + inner + "</div>";
+  const box = (inner) => '<div class="min-w-0 rounded border border-gray-200 bg-gray-50 p-2">' + head + inner + "</div>";
   if (!data) return box('<p class="mt-2 text-xs text-gray-500">Loading chart\u2026</p>');
   if (data.failed) return box('<p class="mt-2 text-xs text-gray-500">Couldn\u2019t load the chart right now.</p>');
   const model = chartModel(data, focus, win, now);
   if (model.empty) return box('<p class="mt-2 text-xs text-gray-500">No score history, sales or changes in this window yet.</p>');
   const note = !model.score.length ? '<p class="mt-1 text-[11px] text-gray-500">No score history for this platform in this window.</p>' : "";
-  return box('<div class="mt-1">' + svgHtml(model, data.sku) + "</div>" + note + legendHtml(model) + changesHtml(model, data.sku));
+  const changes = changesHtml(model, data.sku);
 }

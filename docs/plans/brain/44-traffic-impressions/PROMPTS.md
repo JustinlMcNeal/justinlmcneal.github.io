@@ -100,5 +100,6 @@ Exit when: the PHASES phase 6 Exit column is true.
 Chain: powershell -NoProfile -File scripts/kk-crew-dispatch/mark-phase.ps1 -Plan brain/44-traffic-impressions -Phase 6 -Status Done
 No -Chain.
 On hard failure mark Blocked without -Chain.
+Push safeguard: push only from a temp worktree off origin/main, no force; never copy local brain.html/index.js/tabs.js over main; merge only the Traffic additions (see PHASES phase 6 PUSH SAFEGUARD).
 Then stop.
 ```
