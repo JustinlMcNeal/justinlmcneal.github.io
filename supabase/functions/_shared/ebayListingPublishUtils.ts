@@ -61,7 +61,7 @@ export function normalizeProductAspects(
   requiredAspectNames: string[] = [],
 ): Record<string, unknown> {
   const normalized = isRecord(aspects) ? { ...aspects } : {};
-  for (const aspectName of ["Brand", "Type", "Department", ...requiredAspectNames]) {
+  for (const aspectName of ["Brand", "Type", "Department", "Color", ...requiredAspectNames]) {
     if (!hasAspectValue(normalized, aspectName)) {
       normalized[aspectName] = [defaultRequiredAspectValue(aspectName, title)];
     }

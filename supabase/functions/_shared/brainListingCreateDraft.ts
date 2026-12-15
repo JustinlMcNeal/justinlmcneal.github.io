@@ -415,7 +415,7 @@ export function buildListingAspects(
   const title = str(product?.name);
   const lower = title.toLowerCase();
   const lines = [...sectionLines(sections, "sizing"), ...sectionLines(sections, "description")];
-  const out: Record<string, string[]> = { Brand: ["Unbranded"] };
+  const out: Record<string, string[]> = { Brand: ["Unbranded"], Department: ["Unisex Adults"] };
   const color = normalizeEbayColor(colorValue);
   if (color) out.Color = [color];
   if (lines.some((l) => /one size/i.test(l))) out.Size = ["One Size"];
@@ -424,6 +424,30 @@ export function buildListingAspects(
   else if (lines.some((l) => /faux leather/i.test(l))) out.Material = ["Faux Leather"];
   if (/bracelet/.test(lower)) out.Type = ["Bracelet"];
   else if (/belt/.test(lower)) out.Type = ["Belt"];
+  else if (/beanie|balaclava|knit hat/.test(lower)) {
+    out.Department = ["Women"];
+    out.Style = ["Beanie"];
+    out.Type = ["Beanie"];
+  } else if (/keychain|key chain|charm/.test(lower)) {
+    out.Type = ["Keychain"];
+  } else if (/plush|plushie/.test(lower)) {
+    out.Type = ["Plush"];
+  } else if (/necklace|pendant/.test(lower)) {
+    out.Type = ["Necklace"];
+    out.Style = ["Pendant"];
+  } else if (/purse|crossbody|tote|handbag/.test(lower)) {
+    out.Department = ["Women"];
+    out.Style = [/crossbody/.test(lower) ? "Crossbody" : "Shoulder Bag"];
+    out["Exterior Material"] = [/velvet/.test(lower) ? "Velvet" : /leather/.test(lower) ? "Faux Leather" : "Fabric"];
+    if (color) out["Exterior Color"] = [color];
+    else if (/cherry|red/.test(lower)) out["Exterior Color"] = ["Red"];
+    else if (/cream|beige|white/.test(lower)) out["Exterior Color"] = ["Beige"];
+    else out["Exterior Color"] = ["Multicolor"];
+  } else if (/d[\s-]?ring|clasp|hook|carabiner/.test(lower)) {
+    out.Type = ["Key Ring"];
+  }
+  // Category required Color when no variant color was supplied (e.g. style-named keychain variants).
+  if (!out.Color) out.Color = ["Multicolor"];
   if (/bracelet/.test(lower) && /chain/.test(lower)) out.Style = ["Chain"];
   // Plan 53 gap fix (2026-12-14): pack shells store copied eBay specifics as "ebay_aspect" rows ("Name: value").
   for (const line of sectionLines(sections, "ebay_aspect")) {
