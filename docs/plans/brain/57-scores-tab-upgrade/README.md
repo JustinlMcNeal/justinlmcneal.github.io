@@ -4,17 +4,25 @@
 
 **Done when:** Tab label is **Performance** (`#scores` redirects); collapsed rows are dense (thumb + SKU/name + primary score + delta + optional “testing…”); default sort is **worst scores first**; excluded/unscored SKUs are **hidden** until **Show excluded** is on; platform focus covers Overall / eBay / Site / Amazon (Walmart / TikTok disabled until scored); expand shows open experiments (window + ends-at) **and** pending proposals with **Approve / Deny** (same confirm paths as Activity/bell); chart chips **30 / 90 / All** with multi-line series (score primary; profit and/or units when a cheap series exists); change markers use distinct shapes by lever type, multi-change days use one combined shape, hover shows before/after, click opens Activity on that item; experiment close triggers the **existing** nightly score job path (not a second scorer); while Performance is open, soft-refetch every **30s** (pause when browser tab hidden; no full-page reload; **no AI**); `EVIDENCE.md` desktop + 390px; indexes Done.
 
-**Status:** Backlog (Not started) — promote when plan **56** is Done (owner: tell Smojo to run 57 next)
+**Status:** Active
 
-**Auto-chain:** off
+**Auto-chain:** on
 
-**Gated phases:** 9, 15
+**Gated phases:** 6 (runbook, scoped push UI + close)
 
-**Auto-run-gated:** off
+**Auto-run-gated:** on
+
+**Owner approval:** Justin approved full run 2026-12-14 (t201u): Auto-chain on, Auto-run-gated on; covers migrations, deploys, scoped pushes and capped live eBay writes for this plan's purpose. Customer email/SMS and spending still need his go.
+
+- **Depends:** plans 06, 10, 43, 56 Done (56 Done 2026-12-14). Batch t201u: runs in parallel with plan 32 (no shared primary files). Plan 44 Depends on this plan (shared brain.html, index.js). UI only.
+
+**Trim:** Trimmed 2026-12-14 from 15 to 6 phases. UI only on top of plan 56; dropped the experiment-end score hook (backend) and the optional thin view (SQL).
 
 Phase 9 may deploy a small pulse/score hook (reuse `mode:"score"`). Phase 15 is scoped UI (+ hook) push. Prefer **no** new edge function name — extend existing pulse/score entry only if needed. Standing go does not cover deploy or push.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · scores [`../06-sku-score/`](../06-sku-score/) · accuracy [`../43-sku-score-accuracy/`](../43-sku-score-accuracy/) · learning [`../07-learning-loop/`](../07-learning-loop/) · experiment review [`../45-experiment-review/`](../45-experiment-review/) · Activity [`../56-brain-activity-log/`](../56-brain-activity-log/) · Walmart [`../55-walmart-pod/`](../55-walmart-pod/) · TikTok [`../23-tiktok-shop/`](../23-tiktok-shop/) · Amazon [`../21-amazon-pod/`](../21-amazon-pod/) · desk [`../10-brain-page/`](../10-brain-page/) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
+
+> Note 2026-12-14 (t201u): this plan is trimmed to 6 phases (see PHASES.md). Older phase numbers below refer to the 15-phase draft. The experiment-end score hook and optional thin view are dropped (UI only). Phase 6 is the gated push and close, covered by the t201u approval.
 
 ## Why (owner 2026-12-14)
 

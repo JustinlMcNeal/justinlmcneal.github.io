@@ -40,7 +40,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/29-image-pipeline/`](brain/29-image-pipeline/) | Done (2026-12-13) | Improved photos with before/after approval and undo (creative decision) |
 | [`brain/30-restock-raise-acts/`](brain/30-restock-raise-acts/) | Done (2026-12-13) | Confirmed raise of eBay qty after parcels arrive |
 | [`brain/31-parcel-automation/`](brain/31-parcel-automation/) | Done (2026-12-14) | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
-| [`brain/32-seasonal-engine/`](brain/32-seasonal-engine/) | Not started | Season calendar, themed parcels, seasonal tilt |
+| [`brain/32-seasonal-engine/`](brain/32-seasonal-engine/) | Active | Season calendar, themed parcels, seasonal tilt |
 | [`brain/33-market-intel/`](brain/33-market-intel/) | Done (2026-12-14) | Approved-source comps and demand signals (ban-risk safe) |
 | [`brain/34-cta-ab-rotation/`](brain/34-cta-ab-rotation/) | Not started | Packing-insert and 15% QR offer experiments |
 | [`brain/35-reviews-and-ugc/`](brain/35-reviews-and-ugc/) | Not started | Review timing, sentiment into scores, quality pings |
@@ -52,7 +52,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/41-crew-specialist-bots/`](brain/41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialists under Smojo + Crew org chart (V1 live / grayed V2) |
 | [`brain/42-seller-initiated-offers/`](brain/42-seller-initiated-offers/) | Done (2026-12-13) | eBay Negotiation: send offers to interested buyers (confirm + auto) |
 | [`brain/43-sku-score-accuracy/`](brain/43-sku-score-accuracy/) | Done (2026-12-14) | More accurate nightly SKU scores: allocated profit, site score, overall weights |
-| [`brain/44-traffic-impressions/`](brain/44-traffic-impressions/) | Not started | First-party site traffic, eBay impressions, and score use after counts exist |
+| [`brain/44-traffic-impressions/`](brain/44-traffic-impressions/) | Active | First-party site traffic, eBay impressions, and score use after counts exist |
 | [`brain/45-experiment-review/`](brain/45-experiment-review/) | Done (2026-12-14) | More accurate daily experiment review, matching proposal apply, visible results, and a morning note |
 | [`brain/47-ebay-order-finance-sync/`](brain/47-ebay-order-finance-sync/) | Done (2026-12-13) | Keep eBay order and finance sync separate, run finance after orders, and settle labels and later order changes |
 | [`brain/48-sale-channel-qty-sync/`](brain/48-sale-channel-qty-sync/) | Done (2026-12-13) | Automatic quantity sync: sale/cancel/drift pushes current sellable stock, lowers first, capped auto-raise, no Confirm |
@@ -64,7 +64,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/54-price-ads-offer-optimizer/`](brain/54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
 | [`brain/55-walmart-pod/`](brain/55-walmart-pod/) | Backlog (Parked 2026-12-14) | Small Walmart Marketplace pod after Amazon: GS1/~$1k capital gate, seller API, lower-only qty |
 | [`brain/56-brain-activity-log/`](brain/56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; plain expand, SKU links, inline Approve/Deny, hold clarity, photo thumbs; soft-refresh 30s (Activity/Crew) |
-| [`brain/57-scores-tab-upgrade/`](brain/57-scores-tab-upgrade/) | Backlog (Not started) | Performance tab (was Scores): dense rows, proposals+Approve, multi-metric chart, experiment-end rescore |
+| [`brain/57-scores-tab-upgrade/`](brain/57-scores-tab-upgrade/) | Active | Performance tab (was Scores): dense rows, proposals+Approve, multi-metric chart, experiment-end rescore |
 | [`brain/58-autonomous-revive-qty-promos/`](brain/58-autonomous-revive-qty-promos/) | Done | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
 | [`brain/59-site-marketing-campaigns/`](brain/59-site-marketing-campaigns/) | Backlog (Not started) | KK site marketing campaigns: goal + window + tactics (fire sale, consented SMS, banner, coupon), lift vs baseline, consent gaps, owner go per send |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |

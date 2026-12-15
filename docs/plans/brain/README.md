@@ -40,7 +40,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`29-image-pipeline/`](29-image-pipeline/) | Done (2026-12-13) | Improved photos with before/after approval and undo (creative decision) |
 | [`30-restock-raise-acts/`](30-restock-raise-acts/) | Done (2026-12-13) | Confirmed raise of eBay qty after parcels arrive |
 | [`31-parcel-automation/`](31-parcel-automation/) | Done (2026-12-14) | Inbound tracking, door-time estimates, receiving checklist, Baestao decision |
-| [`32-seasonal-engine/`](32-seasonal-engine/) | Not started | Season calendar, themed parcels, seasonal tilt |
+| [`32-seasonal-engine/`](32-seasonal-engine/) | Active | Season calendar, themed parcels, seasonal tilt |
 | [`33-market-intel/`](33-market-intel/) | Done (2026-12-14) | Approved-source comps and demand signals (ban-risk safe) |
 | [`34-cta-ab-rotation/`](34-cta-ab-rotation/) | Not started | Packing-insert and 15% QR offer experiments |
 | [`35-reviews-and-ugc/`](35-reviews-and-ugc/) | Not started | Review timing, sentiment into scores, quality pings |
@@ -52,7 +52,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`41-crew-specialist-bots/`](41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialists under Smojo + Crew org chart (V1 / grayed V2) |
 | [`42-seller-initiated-offers/`](42-seller-initiated-offers/) | Done (2026-12-13) | eBay Negotiation API: send offers to interested buyers (confirm + auto) |
 | [`43-sku-score-accuracy/`](43-sku-score-accuracy/) | Done (2026-12-14) | More accurate nightly SKU scores: allocated profit, site score, overall weights |
-| [`44-traffic-impressions/`](44-traffic-impressions/) | Not started | First-party site traffic, eBay impressions, and score use after counts exist |
+| [`44-traffic-impressions/`](44-traffic-impressions/) | Active | First-party site traffic, eBay impressions, and score use after counts exist |
 | [`45-experiment-review/`](45-experiment-review/) | Done (2026-12-14) | More accurate daily experiment review, matching proposal apply, visible results, and a morning note |
 | [`47-ebay-order-finance-sync/`](47-ebay-order-finance-sync/) | Done (2026-12-13) | Keep eBay order and finance sync separate, run finance after orders, and settle labels and later order changes |
 | [`48-sale-channel-qty-sync/`](48-sale-channel-qty-sync/) | Done (2026-12-13) | Automatic quantity sync: sale/cancel/drift pushes current sellable stock, lowers first, capped auto-raise, no Confirm |
@@ -64,7 +64,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`54-price-ads-offer-optimizer/`](54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
 | [`55-walmart-pod/`](55-walmart-pod/) | Backlog (Parked 2026-12-14) | Small Walmart Marketplace pod after Amazon: GS1/~$1k capital gate, seller API, lower-only qty (≤10 SKU smoke) |
 | [`56-brain-activity-log/`](56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; expand/SKU links; inline Approve/Deny; hold clarity; photo thumbs; soft-refresh 30s |
-| [`57-scores-tab-upgrade/`](57-scores-tab-upgrade/) | Backlog (Not started) | Performance tab: dense rows, proposals+Approve, multi-metric chart, experiment-end rescore |
+| [`57-scores-tab-upgrade/`](57-scores-tab-upgrade/) | Active | Performance tab: dense rows, proposals+Approve, multi-metric chart, experiment-end rescore |
 | [`58-autonomous-revive-qty-promos/`](58-autonomous-revive-qty-promos/) | Done | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
 | [`59-site-marketing-campaigns/`](59-site-marketing-campaigns/) | Backlog (Not started) | KK site marketing campaigns: goal + window + tactics (fire sale, consented SMS, banner, coupon), lift vs baseline, consent gaps, owner go per send |
 

@@ -1,18 +1,26 @@
 # KK Brain — seasonal engine
 
-**Goal:** Keep seasons as rows Justin can edit on his phone, tag SKUs, and propose themed parcel share, gift titles, bundles, ad posture, and post-season stop-restock. Do not apply those tilts here.
+**Goal:** Keep seasons as rows Justin can edit on his phone, tag SKUs, and propose themed parcel share, gift titles, bundles, ad posture, and post-season stop-restock. Season tilts may apply through the existing autonomous optimizers where data-backed and capped (t201u); parcel and restock stay proposals.
 
 **Done when:** `brain_seasons` and `brain_sku_season_tags` are live; on the evidence date the open-season view lists the windows that contain that date; a phone save changes one row through `season_upsert` and writes a decision; one `season_tilt` bell exists; no eBay title, ad, or bundle was written; plan 13's themed share reads `v_brain_season_open` when that file exists.
 
-**Status:** Not started
+**Status:** Active
 
-**Auto-chain:** off
-**Gated phases:** 13, 14
-**Auto-run-gated:** off
+**Auto-chain:** on
+**Gated phases:** 6 (apply, deploy, live evidence, push + close)
+**Auto-run-gated:** on
+
+**Owner approval:** Justin approved full run 2026-12-14 (t201u): Auto-chain on, Auto-run-gated on; covers migrations, deploys, scoped pushes and capped live eBay writes for this plan's purpose. Customer email/SMS and spending still need his go.
+
+- **Depends:** plans 13, 14, 15 Done. Batch t201u: runs in parallel with plan 57 (no shared primary files). Plan 44 Depends on this plan (shared brain-ebay-pulse).
+
+**Trim:** Trimmed 2026-12-14 from 16 to 6 phases. Scope change (t201u): may apply season tilts through the existing autonomous optimizers where data-backed and capped; parcel and restock stay proposals. Must deliver `v_brain_sku_in_season` (columns `sku`, `seasonal`, `in_season`) so plan 50 revive has season data.
 
 Phase 13 pushes the seasons page and adminNav.js to main.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · [`../ENDGAME.md`](../ENDGAME.md) · [`../13-restock-parcel/`](../13-restock-parcel/) · [`../14-listing-acts/`](../14-listing-acts/) · [`../15-bundles-engine/`](../15-bundles-engine/) · [`../01-foundation/CHANNELS.md`](../01-foundation/CHANNELS.md) · [`../01-foundation/SKU-SCORE.md`](../01-foundation/SKU-SCORE.md)
+
+> Note 2026-12-14 (t201u): this plan is trimmed to 6 phases (see PHASES.md). Older phase numbers below refer to the 16-phase draft. Phase 6 now does apply, deploy, live evidence, push and close. Season tilts may apply through existing autonomous optimizers where data-backed and capped; parcel and restock stay proposals.
 
 ## Why
 
