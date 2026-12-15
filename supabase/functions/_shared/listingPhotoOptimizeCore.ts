@@ -398,3 +398,70 @@ export function rankAndCap<T extends RankRow>(rows: T[], cap: number = MAX_WRITE
 export function healthDedupeKey(easternDate: string): string {
   return HEALTH_FAIL_PREFIX + ":" + str(easternDate);
 }
+
+// ---------------------------------------------------------------------------
+// Crop guard (2026-12-14): crops only trim near-uniform border / background.
+// ---------------------------------------------------------------------------
+
+export const CROP_BG_TOLERANCE = 28;      // max per-channel distance from the border colour to count as background
+export const CROP_BG_UNIFORM_MIN = 0.9;   // share of border-band pixels that must match the border colour
+export const CROP_MARGIN = 0.03;         // safety margin kept around the content box (share of the side)
+export const CROP_MIN_TRIM = 0.02;       // skip when the safe crop would trim less than 2% in total
+
+export type SafeCrop = { ok: true; crop: { x: number; y: number; w: number; h: number }; content: { left: number; top: number; right: number; bottom: number } }
+  | { ok: false; reason: string };
+
+/**
+ * Content bounding box on RGBA pixels, background = median colour of the outer border band.
+ * Returns a crop that only removes background outside the content box plus margin, or a skip reason:
+ * background_not_uniform, subject_touches_edge, no_border_to_trim, crop_out_of_bounds.
+ */
+export function safeBorderCrop(rgba: ArrayLike<number>, width: number, height: number): SafeCrop {
+  if (!(width > 0 && height > 0) || rgba.length < width * height * 4) return { ok: false, reason: "image_unreadable" };
+  const band = Math.max(2, Math.round(Math.min(width, height) * 0.01));
+  const rs: number[] = [], gs: number[] = [], bs: number[] = [];
+  const border: number[] = [];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (x < band || y < band || x >= width - band || y >= height - band) {
+        const i = (y * width + x) * 4;
+        border.push(i); rs.push(rgba[i]); gs.push(rgba[i + 1]); bs.push(rgba[i + 2]);
+      }
+    }
+  }
+  const med = (a: number[]) => { const s = a.slice().sort((p, q) => p - q); return s[Math.floor(s.length / 2)]; };
+  const bg = [med(rs), med(gs), med(bs)];
+  const isBg = (i: number) => rgba[i + 3] < 16 || (Math.abs(rgba[i] - bg[0]) <= CROP_BG_TOLERANCE && Math.abs(rgba[i + 1] - bg[1]) <= CROP_BG_TOLERANCE && Math.abs(rgba[i + 2] - bg[2]) <= CROP_BG_TOLERANCE);
+  const uniform = border.filter(isBg).length / Math.max(1, border.length);
+  if (uniform < CROP_BG_UNIFORM_MIN) return { ok: false, reason: "background_not_uniform" };
+  let left = width, top = height, right = -1, bottom = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!isBg((y * width + x) * 4)) {
+        if (x < left) left = x;
+        if (x > right) right = x;
+        if (y < top) top = y;
+        if (y > bottom) bottom = y;
+      }
+    }
+  }
+  if (right < 0) return { ok: false, reason: "no_content_found" };
+  const mx = Math.ceil(width * CROP_MARGIN), my = Math.ceil(height * CROP_MARGIN);
+  // Content (plus margin) reaching an edge means the subject touches that edge: never cut there.
+  const x0 = Math.max(0, left - mx), y0 = Math.max(0, top - my);
+  const x1 = Math.min(width, right + 1 + mx), y1 = Math.min(height, bottom + 1 + my);
+  if (left - mx <= 0 || top - my <= 0 || right + 1 + mx >= width || bottom + 1 + my >= height) return { ok: false, reason: "subject_touches_edge" };
+  const trimmed = (x0 + (width - x1)) / width + (y0 + (height - y1)) / height;
+  if (trimmed < CROP_MIN_TRIM) return { ok: false, reason: "no_border_to_trim" };
+  const r4 = (v: number) => Math.round(v * 10000) / 10000;
+  const crop = { x: r4(x0 / width), y: r4(y0 / height), w: r4((x1 - x0) / width), h: r4((y1 - y0) / height) };
+  if (crop.w < CROP_MIN_KEEP || crop.h < CROP_MIN_KEEP) return { ok: false, reason: "crop_out_of_bounds" };
+  return { ok: true, crop, content: { left, top, right, bottom } };
+}
+
+/** True when a crop box (fractions) stays outside the content box plus margin. */
+export function cropKeepsContent(crop: { x: number; y: number; w: number; h: number }, content: { left: number; top: number; right: number; bottom: number }, width: number, height: number): boolean {
+  const mx = Math.ceil(width * CROP_MARGIN), my = Math.ceil(height * CROP_MARGIN);
+  const cx0 = crop.x * width, cy0 = crop.y * height, cx1 = (crop.x + crop.w) * width, cy1 = (crop.y + crop.h) * height;
+  return cx0 <= content.left - mx + 1 && cy0 <= content.top - my + 1 && cx1 >= content.right + 1 + mx - 1 && cy1 >= content.bottom + 1 + my - 1;
+}

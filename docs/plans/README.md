@@ -57,6 +57,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/48-sale-channel-qty-sync/`](brain/48-sale-channel-qty-sync/) | Done (2026-12-13) | Automatic quantity sync: sale/cancel/drift pushes current sellable stock, lowers first, capped auto-raise, no Confirm |
 | [`brain/49-listing-text-optimizer/`](brain/49-listing-text-optimizer/) | Done (2026-12-13) | Rewrite eBay titles and descriptions from sales data, apply without Confirm, judge on profit, and retry a later version against the winner |
 | [`brain/50-revive-relist/`](brain/50-revive-relist/) | Done (2026-12-14) | Start the next listing fix for a quiet SKU, count a try only after it ran, and propose an end only after applied tries fail |
+|
 | [`brain/52-listing-create-after-receive/`](brain/52-listing-create-after-receive/) | Done (2026-12-13) | After receive, create a listing only when that channel has none, publish a complete draft, and leave an already listed SKU on quantity sync |
 | [`brain/54-price-ads-offer-optimizer/`](brain/54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
