@@ -4,25 +4,18 @@
 
 **Done when:** Site page views and per-product views are stored without customer identity; admin paths and obvious bots are left out; eBay traffic is read from the official Analytics traffic report and stored; a scope error is recorded and does not add scopes; the Brain page can show site traffic totals, per-product views, and eBay impressions; scores use the stored counts only after the minimum sample; a listing with many impressions and no sales scores below a listing with fewer impressions and real sales when the other inputs match; missing traffic stays unwired and invents no counts; live proofs sit in `EVIDENCE.md`; every earlier PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-15)
 
-**Auto-chain:** on
+**Auto-chain:** off
 
-**Gated phases:** 6 (apply, deploy, first read, push, score, cron, close)
+**Gated phases:** 12, 13, 14, 15, 16, 17
 
 **Auto-run-gated:** on
 
 **Owner approval:** Justin approved full run 2026-12-14 (t201u): Auto-chain on, Auto-run-gated on; covers migrations, deploys, scoped pushes and capped live eBay writes for this plan's purpose. Customer email/SMS and spending still need his go.
-
-- **Depends:** plan 43 Done; **batch sequence:** plans **32** and **57** Done (shared `brain-ebay-pulse` with 32; `brain.html`/`index.js` with 57). Phase 1 stays `Waiting (after 32 and 57 Done)` until both READMEs are Done; when the second closes, set phase 1 to `Not started` and run `next.ps1 -Send -Plan brain/44-traffic-impressions`.
-
-**Trim:** Trimmed 2026-12-14 from 18 to 6 phases. Scopes: reuse existing consented `sell.analytics.readonly` only; no new scopes. If the stored token lacks it (`scope_missing`), that is a needs-Justin reconnect item.
-
 Gated phases apply SQL, deploy, call the eBay Analytics read, push storefront and admin files to `main`, write scores, or schedule the import cron. Standing go does not cover the push to `main` or the first live Analytics read.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · score plan [`../43-sku-score-accuracy/README.md`](../43-sku-score-accuracy/README.md) · prior scores [`../06-sku-score/README.md`](../06-sku-score/README.md) · eBay traffic report [`../../../ebayAPI/ebayAnalytics_001.md`](../../../ebayAPI/ebayAnalytics_001.md) · ops [`../../../ops/brain-sku-score.md`](../../../ops/brain-sku-score.md) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
-
-> Note 2026-12-14 (t201u): this plan is trimmed to 6 phases (see PHASES.md). Older phase numbers below refer to the 18-phase draft. Phase 6 is the gated apply/deploy/first read/push/score/cron/close phase, covered by the t201u approval.
 
 ## Why
 
@@ -106,6 +99,16 @@ NOT:  beside another Active editor of brain-ebay-pulse, brainScoreCore.ts, or br
 3. Chat slug: `Do KK brain/traffic-impressions phase N`.
 4. Gated phases 12–17 wait for owner go. Phase 14 is the first live Analytics read. Phase 15 pushes the named storefront and admin files.
 5. Close marks this README, both indexes, and the roadmap `Done (YYYY-MM-DD)`.
+
+## Phase 1 findings
+
+Run 2026-12-14 (phase 1, read-only, no eBay call, no SQL): plan 43 Status is `Done (2026-12-14)`. Required files exist: `brainScoreCore.ts`, `brain-ebay-pulse/index.ts`, `pages/admin/brain.html`. Only plan 20 is Active elsewhere and does not list these files.
+
+- Function count: `supabase/config.toml` has 18 `[functions.*]` entries.
+- Migration prefix `20270229` is free: no `supabase/migrations/20270229*` file.
+- Scores do not read `analytics_daily.views`: no `analytics_daily` or `views` read in `_shared/brainScore*.ts`.
+- `get_traffic_report` is absent: no `traffic_report` reference in `ebay-manage-listing`.
+- Token refresh: `ebay-refresh-token/index.ts` lists `sell.analytics.readonly` (`analyticsScope`, line ~149). `_shared/ebayUtils.ts` base scopes do not list it.
 
 ## Grounded now (phase 1 re-checks)
 

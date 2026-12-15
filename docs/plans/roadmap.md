@@ -49,7 +49,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 42 | brain | [`41-crew-specialist-bots`](brain/41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialists under Smojo + Crew org chart (V1 / grayed V2) |
 | 43 | brain | [`42-seller-initiated-offers`](brain/42-seller-initiated-offers/) | Done (2026-12-13) | eBay Negotiation: send offers to interested buyers (confirm + auto; 2-hour tick) |
 | 44 | brain | [`43-sku-score-accuracy`](brain/43-sku-score-accuracy/) | Done (2026-12-14) | More accurate nightly SKU scores: allocated profit, site score, overall weights |
-| 45 | brain | [`44-traffic-impressions`](brain/44-traffic-impressions/) | Active | First-party site traffic, eBay impressions, and score use after counts exist |
+| 45 | brain | [`44-traffic-impressions`](brain/44-traffic-impressions/) | Done (2026-12-15) | First-party site traffic, eBay impressions, and score use after counts exist |
 | 46 | brain | [`45-experiment-review`](brain/45-experiment-review/) | Done (2026-12-14) | More accurate daily experiment review, matching proposal apply, visible results, and a morning note |
 | 47 | brain | [`47-ebay-order-finance-sync`](brain/47-ebay-order-finance-sync/) | Done (2026-12-13) | Keep eBay order and finance sync separate, run finance after orders, and settle labels and later order changes |
 | 48 | brain | [`48-sale-channel-qty-sync`](brain/48-sale-channel-qty-sync/) | Done (2026-12-13) | Automatic quantity sync: sale/cancel/drift pushes current sellable stock, lowers first, capped auto-raise, no Confirm |
