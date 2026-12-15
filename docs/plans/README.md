@@ -34,7 +34,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/23-tiktok-shop/`](brain/23-tiktok-shop/) | Not started | TikTok Shop after Amazon is stable |
 | [`brain/24-brain-complete/`](brain/24-brain-complete/) | Not started | Brain 2.0: all channels accepted |
 | [`brain/25-profit-sot-audit/`](brain/25-profit-sot-audit/) | Done (2026-12-09) | Audit the Orders-page profit number, drift check, gate tracker feed |
-| [`brain/26-analytics-views/`](brain/26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
+| [`brain/26-analytics-views/`](brain/26-analytics-views/) | Done (2026-12-14) | One cheap SQL data layer for sensors, scores and the Brain page |
 | [`brain/27-policy-guard/`](brain/27-policy-guard/) | Done (2026-12-10) | Policy packs as data; policy_warning runs before every write |
 | [`brain/28-listing-creation-pipeline/`](brain/28-listing-creation-pipeline/) | Active | List-everywhere drafts from an admin product |
 | [`brain/29-image-pipeline/`](brain/29-image-pipeline/) | Done (2026-12-13) | Improved photos with before/after approval and undo (creative decision) |

@@ -39,7 +39,8 @@
 // POLICY.md sources only via _shared/marketIntelCore.ts; no outbound HTTP; propose-only gap decisions per SKU per ET day.
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bearerToken, constantTimeEqual, corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
-import { runAllSensors } from "../_shared/brainPulseSensors.ts";
+import { analyticsSensorPairs, runAllSensors } from "../_shared/brainPulseSensors.ts";
+import { compareSensorPairs, decideFlagChange, readAnalyticsViewsFlag, writeAnalyticsViewsFlag } from "../_shared/brainAnalyticsCompare.ts";
 import {
   buildNotificationRows,
   buildPulsePackage,
@@ -263,7 +264,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
 /** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void"  | SiteActMode | TrialMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | SiteActMode | TrialMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -2891,6 +2892,10 @@ Deno.serve(async (req) => {
       ? "comps_ingest"
       : body?.mode === "comps_void"
       ? "comps_void"
+      : body?.mode === "analytics_compare"
+      ? "analytics_compare"
+      : body?.mode === "analytics_flag"
+      ? "analytics_flag"
       : isParcelMode(body?.mode)
       ? body.mode
       : isTrialMode(body?.mode)
@@ -3223,6 +3228,33 @@ Deno.serve(async (req) => {
     return json({ ok: true, mode: "heartbeat", dry_run: false, health, decision_id: decisionId, decision_created: decisionCreated, dedupe_key: dedupeKey, written: 1 }, 200);
   }
 
+
+  // brain/26-analytics-views phase 3 — analytics_compare / analytics_flag (LIGHT, read-mostly). Admin JWT or exact
+  // service key only; cron => 403. Dispatches BEFORE runAllSensors. analytics_compare is read-only (old queries vs
+  // the five v_brain_* views). analytics_flag: no body.enable => read state; enable:false => always allowed
+  // (rollback to old queries); enable:true => refused unless a fresh compare is zero-diff with no errors.
+  // dry_run => zero writes. No marketplace calls.
+  if (mode === "analytics_compare" || mode === "analytics_flag") {
+    if (isCron) return json({ ok: false, mode, error: "admin_or_service_only", written: 0 }, 403);
+    const flag = await readAnalyticsViewsFlag(service);
+    if (mode === "analytics_compare") {
+      const compare = await compareSensorPairs(analyticsSensorPairs(service));
+      return json({ ok: compare.ok, mode, flag, compare, written: 0 }, compare.ok ? 200 : 500);
+    }
+    const enable = reqBody.enable === true ? true : reqBody.enable === false ? false : null;
+    if (enable === null) return json({ ok: true, mode, flag, written: 0 });
+    const compare = enable ? await compareSensorPairs(analyticsSensorPairs(service)) : null;
+    const decision = decideFlagChange(enable, compare);
+    if (!decision.allowed) return json({ ok: false, mode, flag, compare, decision, written: 0 }, 409);
+    if (dryRun) return json({ ok: true, mode, dry_run: true, flag, compare, decision, written: 0 });
+    try {
+      await writeAnalyticsViewsFlag(service, enable);
+    } catch (e) {
+      return json({ ok: false, mode, error: e instanceof Error ? e.message : String(e), written: 0 }, 500);
+    }
+    const after = await readAnalyticsViewsFlag(service);
+    return json({ ok: after.readable && after.on === enable, mode, flag: after, compare, decision, written: 1 });
+  }
 
   // brain/33-market-intel phase 3 — comps_ingest / comps_void (LIGHT). Admin JWT or service key only; cron => 403.
   // Dispatches BEFORE runAllSensors. No outbound HTTP; propose-only gap decisions; dry_run => zero writes.

@@ -12,6 +12,7 @@
 import type { PulseItem } from "./brainPulseUtils.ts";
 import { buildRestockParcelProposal } from "./parcelProposal.ts";
 import { runSiteSensors } from "./brainSiteSensors.ts";
+import { readAnalyticsViewsFlag, type SensorPair } from "./brainAnalyticsCompare.ts";
 
 // deno-lint-ignore no-explicit-any
 type Sb = any;
@@ -417,8 +418,32 @@ export async function sensorSoftProfit(client: Sb): Promise<PulseItem[]> {
 
 const REVIVE_EMAIL_CAP = 5;
 
-/** Phase 11 — revive / propose-end candidates (active on eBay, no recent sales). */
-export async function sensorRevive(client: Sb): Promise<PulseItem[]> {
+/** Phase 11 — revive candidates, uncapped. Old path: products + v_ebay_product_recent_sales.
+ *  Views path (brain/26): v_brain_listing_health (already DO-NOT-LIST exactly false) ebay_units_30d = 0. */
+export async function reviveCandidates(client: Sb, useViews = false): Promise<PulseItem[]> {
+  const toItem = (p: { code?: string | null; name?: string | null }): PulseItem => ({
+    id: `revive-${p.code}`,
+    theme: "revive",
+    severity: "warn",
+    sku: p.code ?? undefined,
+    title: "No eBay sales in 30d (active)",
+    detail: `${p.name || p.code} — start revive checklist before propose-end. Use 90d secondary for seasonal.`,
+    propose: `Open revive checklist for ${p.code} (price, bundle, images, title, ads). Propose-end only after logged results — never auto-end.`,
+    proposeOnly: true,
+  } as PulseItem);
+
+  if (useViews) {
+    const { data, error } = await client
+      .from("v_brain_listing_health")
+      .select("sku, name, ebay_status, ebay_units_30d")
+      .eq("ebay_status", "active")
+      .limit(200);
+    if (error) throw new Error(`revive_sensor_views:${error.message}`);
+    return (data || [])
+      .filter((r: { ebay_units_30d?: number | null }) => Number(r.ebay_units_30d || 0) === 0)
+      .map((r: { sku?: string; name?: string | null }) => toItem({ code: r.sku, name: r.name }));
+  }
+
   const { data: active, error } = await client
     .from("products")
     .select("code, name, ebay_status, ebay_do_not_list")
@@ -435,22 +460,18 @@ export async function sensorRevive(client: Sb): Promise<PulseItem[]> {
   if (salesErr) throw new Error(`revive_sales:${salesErr.message}`);
 
   const sold = new Set<string>((sales || []).map((r: { product_code?: string }) => String(r.product_code || "")));
-
   const items: PulseItem[] = [];
   for (const p of active || []) {
     if (skipDoNotList(p)) continue;
     if (sold.has(String(p.code))) continue;
-    items.push({
-      id: `revive-${p.code}`,
-      theme: "revive",
-      severity: "warn",
-      sku: p.code,
-      title: "No eBay sales in 30d (active)",
-      detail: `${p.name || p.code} — start revive checklist before propose-end. Use 90d secondary for seasonal.`,
-      propose: `Open revive checklist for ${p.code} (price, bundle, images, title, ads). Propose-end only after logged results — never auto-end.`,
-      proposeOnly: true,
-    });
+    items.push(toItem(p));
   }
+  return items;
+}
+
+/** Phase 11 — revive / propose-end candidates (active on eBay, no recent sales), capped for the email. */
+export async function sensorRevive(client: Sb, useViews = false): Promise<PulseItem[]> {
+  const items = await reviveCandidates(client, useViews);
   const shown = items.slice(0, REVIVE_EMAIL_CAP);
   if (items.length > REVIVE_EMAIL_CAP) {
     shown.push({
@@ -466,36 +487,7 @@ export async function sensorRevive(client: Sb): Promise<PulseItem[]> {
   return shown;
 }
 
-/** Phase 12 — velocity spikes (last 7d vs prior 23d of a 30d window). */
-export async function sensorVelocity(client: Sb): Promise<PulseItem[]> {
-  const d7ms = new Date(daysAgoIso(7)).getTime();
-  const { data, error } = await client
-    .from("v_ebay_product_recent_sales")
-    .select("product_code, quantity, sold_at")
-    .gte("sold_at", daysAgoIso(30))
-    .limit(2000);
-  if (error) {
-    return [{
-      id: "velocity-gap",
-      theme: "velocity",
-      severity: "info",
-      title: "Velocity sensor read failed",
-      detail: error.message,
-      propose: "Fix v_ebay_product_recent_sales access; then email early on sell-through spikes.",
-      proposeOnly: true,
-    }];
-  }
-
-  const recent = new Map<string, number>();
-  const prior = new Map<string, number>();
-  for (const row of data || []) {
-    const code = String(row.product_code || "");
-    if (!code) continue;
-    const q = Number(row.quantity) || 0;
-    if (new Date(row.sold_at).getTime() >= d7ms) recent.set(code, (recent.get(code) || 0) + q);
-    else prior.set(code, (prior.get(code) || 0) + q);
-  }
-
+function velocityItems(recent: Map<string, number>, prior: Map<string, number>): PulseItem[] {
   const items: PulseItem[] = [];
   for (const [code, r] of recent.entries()) {
     const p = prior.get(code) || 0;
@@ -513,7 +505,72 @@ export async function sensorVelocity(client: Sb): Promise<PulseItem[]> {
       });
     }
   }
-  return items.slice(0, 15);
+  return items;
+}
+
+/** Phase 12 — velocity spike candidates, uncapped. Old path: raw v_ebay_product_recent_sales rows.
+ *  Views path (brain/26): v_brain_sku_velocity ebay_units_7d vs (ebay_units_30d - ebay_units_7d). */
+export async function velocityCandidates(client: Sb, useViews = false): Promise<PulseItem[]> {
+  const gap = (msg: string): PulseItem[] => [{
+    id: "velocity-gap",
+    theme: "velocity",
+    severity: "info",
+    title: "Velocity sensor read failed",
+    detail: msg,
+    propose: useViews
+      ? "Fix v_brain_sku_velocity access or turn act_type_enabled.analytics_views off; then email early on sell-through spikes."
+      : "Fix v_ebay_product_recent_sales access; then email early on sell-through spikes.",
+    proposeOnly: true,
+  }];
+  const recent = new Map<string, number>();
+  const prior = new Map<string, number>();
+
+  if (useViews) {
+    const { data, error } = await client
+      .from("v_brain_sku_velocity")
+      .select("sku, ebay_units_7d, ebay_units_30d")
+      .gt("ebay_units_30d", 0)
+      .limit(2000);
+    if (error) return gap(error.message);
+    for (const row of data || []) {
+      const code = String(row.sku || "");
+      if (!code) continue;
+      const r7 = Number(row.ebay_units_7d) || 0;
+      const r30 = Number(row.ebay_units_30d) || 0;
+      if (r7 > 0) recent.set(code, r7);
+      if (r30 - r7 > 0) prior.set(code, r30 - r7);
+    }
+    return velocityItems(recent, prior);
+  }
+
+  const d7ms = new Date(daysAgoIso(7)).getTime();
+  const { data, error } = await client
+    .from("v_ebay_product_recent_sales")
+    .select("product_code, quantity, sold_at")
+    .gte("sold_at", daysAgoIso(30))
+    .limit(2000);
+  if (error) return gap(error.message);
+  for (const row of data || []) {
+    const code = String(row.product_code || "");
+    if (!code) continue;
+    const q = Number(row.quantity) || 0;
+    if (new Date(row.sold_at).getTime() >= d7ms) recent.set(code, (recent.get(code) || 0) + q);
+    else prior.set(code, (prior.get(code) || 0) + q);
+  }
+  return velocityItems(recent, prior);
+}
+
+/** Phase 12 — velocity spikes (last 7d vs prior 23d of a 30d window), capped. */
+export async function sensorVelocity(client: Sb, useViews = false): Promise<PulseItem[]> {
+  return (await velocityCandidates(client, useViews)).slice(0, 15);
+}
+
+/** brain/26 phase 3 — old vs views pairs for mode analytics_compare (uncapped candidate lists). */
+export function analyticsSensorPairs(client: Sb): Record<string, SensorPair> {
+  return {
+    revive: { old: () => reviveCandidates(client, false), views: () => reviveCandidates(client, true) },
+    velocity: { old: () => velocityCandidates(client, false), views: () => velocityCandidates(client, true) },
+  };
 }
 
 /** brain/13-restock-parcel phase 6 — one parcel order-list proposal (0–1 items, theme "restock", never
@@ -549,14 +606,16 @@ export async function sensorRestockParcel(client: Sb): Promise<PulseItem[]> {
 }
 
 export async function runAllSensors(client: Sb): Promise<PulseItem[]> {
+  // brain/26 phase 3: views only when act_type_enabled.analytics_views is exactly true; unreadable => old queries.
+  const useViews = (await readAnalyticsViewsFlag(client)).on === true;
   const batches = await Promise.all([
     sensorStockSync(client),
     sensorMultiBuy(client),
     sensorListingHealth(client),
     sensorAds(client),
     sensorSoftProfit(client),
-    sensorRevive(client),
-    sensorVelocity(client),
+    sensorRevive(client, useViews),
+    sensorVelocity(client, useViews),
     sensorRestockParcel(client),
     // brain/17 phase 3: site sensors (read-only, proposeOnly; store stamps levers via THEME_LEVERS, no insertDecision here)
     runSiteSensors(client) as Promise<PulseItem[]>,

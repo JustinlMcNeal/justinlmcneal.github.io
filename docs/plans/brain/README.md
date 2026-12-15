@@ -34,7 +34,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`23-tiktok-shop/`](23-tiktok-shop/) | Not started | TikTok Shop after Amazon is stable |
 | [`24-brain-complete/`](24-brain-complete/) | Not started | **Brain 2.0** — all channels accepted (not the final close) |
 | [`25-profit-sot-audit/`](25-profit-sot-audit/) | Done (2026-12-09) | Audit the Orders-page profit number, drift check, gate tracker feed |
-| [`26-analytics-views/`](26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
+| [`26-analytics-views/`](26-analytics-views/) | Done (2026-12-14) | One cheap SQL data layer for sensors, scores and the Brain page |
 | [`27-policy-guard/`](27-policy-guard/) | Done (2026-12-10) | Policy packs as data; policy_warning runs before every write |
 | [`28-listing-creation-pipeline/`](28-listing-creation-pipeline/) | Active | List-everywhere drafts from an admin product |
 | [`29-image-pipeline/`](29-image-pipeline/) | Done (2026-12-13) | Improved photos with before/after approval and undo (creative decision) |

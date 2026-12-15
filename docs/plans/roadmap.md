@@ -31,7 +31,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 24 | brain | [`23-tiktok-shop`](brain/23-tiktok-shop/) | Not started | TikTok Shop after Amazon is stable |
 | 25 | brain | [`24-brain-complete`](brain/24-brain-complete/) | Not started | **Brain 2.0** — all channels accepted |
 | 26 | brain | [`25-profit-sot-audit`](brain/25-profit-sot-audit/) | Done (2026-12-09) | Audit the Orders-page profit number, drift check, gate tracker feed |
-| 27 | brain | [`26-analytics-views`](brain/26-analytics-views/) | Not started | One cheap SQL data layer for sensors, scores and the Brain page |
+| 27 | brain | [`26-analytics-views`](brain/26-analytics-views/) | Done (2026-12-14) | One cheap SQL data layer for sensors, scores and the Brain page |
 | 28 | brain | [`27-policy-guard`](brain/27-policy-guard/) | Done (2026-12-10) | Policy packs as data; policy_warning runs before every write |
 | 29 | brain | [`28-listing-creation-pipeline`](brain/28-listing-creation-pipeline/) | Active | List-everywhere drafts from an admin product |
 | 30 | brain | [`29-image-pipeline`](brain/29-image-pipeline/) | Done (2026-12-13) | Improved photos with before/after approval and undo (creative decision) |
