@@ -4,9 +4,9 @@
 
 **Done when:** `brain_seasons` and `brain_sku_season_tags` are live; on the evidence date the open-season view lists the windows that contain that date; a phone save changes one row through `season_upsert` and writes a decision; one `season_tilt` bell exists; no eBay title, ad, or bundle was written; plan 13's themed share reads `v_brain_season_open` when that file exists.
 
-**Status:** Active
+**Status:** Done (2026-12-14)
 
-**Auto-chain:** on
+**Auto-chain:** off
 **Gated phases:** 13, 14
 **Auto-run-gated:** on
 
