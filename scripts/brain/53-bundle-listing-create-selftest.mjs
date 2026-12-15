@@ -201,9 +201,10 @@ check("p4: runbook exists", () => readFileSync(join(ROOT, "docs", "ops", "bundle
     const a = D.buildListingAspects({ name: "2-Pack Cherry Bag Charm" }, rows, null);
     return rows.every((r) => r.section === "ebay_aspect") && a.Type[0] === "Bag Charm / Keychain" && a.Department[0] === "Women" && a.Color[0] === "Red, Gold, White" && a.Brand[0] === "Unbranded";
   });
-  check("specifics: products without ebay_aspect rows keep the old aspects", () => {
+  check("specifics: products without ebay_aspect rows keep the default aspects", () => {
     const a = D.buildListingAspects({ name: "Cherry Bag Charm" }, [], null);
-    return a.Brand[0] === "Unbranded" && !("Department" in a);
+    // 546a6a0 defaults: Department "Unisex Adults", charm Type "Keychain", Color "Multicolor" when no pack rows exist.
+    return a.Brand[0] === "Unbranded" && a.Department?.[0] === "Unisex Adults" && a.Department.length === 1 && a.Color?.[0] === "Multicolor";
   });
 }
 check("qty guard: dry-run estimate gives 0 packs when the single has no stock (KK-0035 case)", () => C.estimatePackQtyFromMembers([{ available: 0, qty: 2 }]) === 0);

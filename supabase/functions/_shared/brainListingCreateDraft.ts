@@ -449,6 +449,8 @@ export function buildListingAspects(
   // Category required Color when no variant color was supplied (e.g. style-named keychain variants).
   if (!out.Color) out.Color = ["Multicolor"];
   if (/bracelet/.test(lower) && /chain/.test(lower)) out.Style = ["Chain"];
+  // Values guessed from the title/defaults above; the first copied pack value for a name replaces them.
+  const guessed = new Set(Object.keys(out).map((k) => k.toLowerCase()));
   // Plan 53 gap fix (2026-12-14): pack shells store copied eBay specifics as "ebay_aspect" rows ("Name: value").
   for (const line of sectionLines(sections, "ebay_aspect")) {
     const m = /^([^:]{1,65})\s*:\s*(.+)$/.exec(line);
@@ -457,6 +459,7 @@ export function buildListingAspects(
     if (!key || !val) continue;
     const existing = Object.keys(out).find((k) => k.toLowerCase() === key.toLowerCase());
     if (!existing) out[key] = [val];
+    else if (guessed.delete(existing.toLowerCase())) out[existing] = [val];
     else if (existing === "Brand") { if (out[existing].length === 1 && out[existing][0] === "Unbranded") out[existing] = [val]; else if (!out[existing].includes(val)) out[existing] = [...out[existing], val]; }
     else if (!out[existing].includes(val)) out[existing] = [...out[existing], val];
   }
