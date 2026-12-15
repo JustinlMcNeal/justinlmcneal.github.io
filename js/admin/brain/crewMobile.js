@@ -10,6 +10,7 @@
  */
 
 import { getSb, escHtml, easternDateKey, isMissingRelation } from "./client.js";
+import { startSoftRefresh } from "./brainSoftRefresh.js";
 
 const VIEW = "v_brain_dept_scoreboard";
 const VIEW_COLUMNS = [
@@ -233,4 +234,11 @@ export async function mount(panel) {
     fill(needsBody, loadNeedsMe, renderNeedsMe, "needs-me"),
     fill(boardBody, loadScoreboard, renderScoreboard, "scoreboard"),
   ]);
+  // Plan 56 phase 13: soft-refetch needs-me + scoreboard every 30s while #crew is open and visible. Reads only, no AI.
+  if (typeof document !== "undefined") {
+    startSoftRefresh(panel, () => Promise.all([
+      fill(needsBody, loadNeedsMe, renderNeedsMe, "needs-me"),
+      fill(boardBody, loadScoreboard, renderScoreboard, "scoreboard"),
+    ]));
+  }
 }

@@ -27,3 +27,10 @@
 - **Desktop + 390px:** offline mount pass via the UI selftest: Activity default, retired hashes to #activity, #sourcing / #policy to #tools, Tools tab holds Find supplier alts + Policy notice, plain-English expand, linked SKU when ids exist, inline Approve/Deny only on confirmable proposals (no Approve on bundle holds), photo thumbs stack when https URLs exist. Live phone eyeball after the Pages deploy is left to Justin (needs admin sign-in).
 - **Scoped push:** activity.js, activityCopy.js, activityThumbs.js, tabs.js, index.js, marketIntel.js (Tools chrome-hide removed), brain.html (Tools tab button + #tools panel only; uncommitted crew layout CSS left local), both selftests, plan 56 docs, three indexes (plan 56 row only). Migration already on main, unchanged. No force.
 - **Close:** README + three indexes Done (2026-12-14), Auto-chain off.
+
+## Phase 14 — Soft-refresh push + close (2026-12-14)
+
+- **Checks (temp worktree off origin/main):** node --check activity.js / crewMobile.js / brainSoftRefresh.js / index.js / activityCopy.js exit 0; 56-soft-refresh-selftest ok; 56-brain-activity-log-selftest exit 0; 56-brain-activity-log-ui-selftest ok (32 checks).
+- **30s soft-refresh verified, no AI:** Activity page 1 and Crew needs-me + scoreboard re-read Supabase every 30s via brainSoftRefresh.js only while that tab panel is shown and the browser tab is visible; paused when hidden, after Load more, mid Approve, or while typing a filter. No Grok / AI / dispatch calls, no page reload.
+- **Scoped push:** brainSoftRefresh.js (new), soft-refresh selftest (new), phase 13 hunks only applied onto main's activity.js (keeps the no-choice chips already on main) and crewMobile.js (uncommitted crew automations catalog and layout left local), plan 56 docs, three indexes (plan 56 row only). No force.
+- **Close:** README + three indexes Done (2026-12-14), Auto-chain off.

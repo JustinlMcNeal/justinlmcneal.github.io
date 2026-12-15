@@ -2,19 +2,19 @@
 
 **Goal:** One Brain-page **Activity** tab that shows what the Brain / KK Crew did — proposals, approvals, marketplace writes, offers, messages, read-only noise — with filters, action-type color, status marks, department (and specialist when present), and plain-English lines so Justin is not stuck decoding raw decision jargon.
 
-**Done when:** `#activity` is the default Brain tab; Today / Decisions / Experiments / Revive / Acts are removed from the tab bar (old hashes redirect to `#activity`); a live feed shows proposal → Justin approve/deny → acted write as linked rows where that path exists; **actionable** proposed rows have **Approve / Deny** on the same line (reuse existing bell / safe-act confirm paths — no new writers); **hold / info** rows (e.g. bundle pack waiting on missing inputs) read as “on hold — fix X,” not as a fake approve choice; filters cover type, department, status, SKU, date, and noise; seller offers link to the listing/offer surface without requiring new eBay OAuth scopes for buyer identity; expand **Before / After** reads as plain English (what changed), not raw JSON; **image** acts show thumbnail before/after photos in expand when URLs exist; the **SKU** on a row is a hyperlink to the platform listing (eBay / KK site / Amazon / TikTok) when a URL can be resolved, otherwise plain text; **Find supplier alts** and **Policy notice** live on a **Tools** tab (`#tools`); Scores / Gate / Usage / Chat / Support / Site / Crew / Market / Tools stay; `EVIDENCE.md` records a phone + desktop pass; indexes Done.
+**Done when:** `#activity` is the default Brain tab; Today / Decisions / Experiments / Revive / Acts are removed from the tab bar (old hashes redirect to `#activity`); a live feed shows proposal → Justin approve/deny → acted write as linked rows where that path exists; **actionable** proposed rows have **Approve / Deny** on the same line (reuse existing bell / safe-act confirm paths — no new writers); **hold / info** rows (e.g. bundle pack waiting on missing inputs) read as “on hold — fix X,” not as a fake approve choice; filters cover type, department, status, SKU, date, and noise; seller offers link to the listing/offer surface without requiring new eBay OAuth scopes for buyer identity; expand **Before / After** reads as plain English (what changed), not raw JSON; **image** acts show thumbnail before/after photos in expand when URLs exist; the **SKU** on a row is a hyperlink to the platform listing (eBay / KK site / Amazon / TikTok) when a URL can be resolved, otherwise plain text; **Find supplier alts** and **Policy notice** live on a **Tools** tab (`#tools`); **Activity** and **Crew** soft-refetch every **30s** while that tab is open (pause when the browser tab is hidden); no full-page reload; **no AI / Grok usage** for the poll (Supabase/admin reads only); Scores / Gate / Usage / Chat / Support / Site / Crew / Market / Tools stay; `EVIDENCE.md` records a phone + desktop pass; indexes Done.
 
 **Status:** Done (2026-12-14)
 
 **Auto-chain:** off
 
-**Gated phases:** 5, 12
+**Gated phases:** 5, 12, 14
 
 **Auto-run-gated:** on
 
-**Owner approval:** Justin, 2026-12-14 (t189u via parent): do plan 56 the same lean way as the batches, with the same blanket approval. It does not lift DO-NOT-LIST, the frozen coin listings, no customer email or push, or no spend. Same blanket covers phases 6–11 and phase 12 (push + close).
+**Owner approval:** Justin, 2026-12-14 (t189u via parent): do plan 56 the same lean way as the batches, with the same blanket approval. It does not lift DO-NOT-LIST, the frozen coin listings, no customer email or push, or no spend. Same blanket covers phases 6–11, 12, and soft-refresh phases 13–14.
 
-Phase 5 applies the activity view. Phase 6 relocates sourcing + policy into Tools. Phases 7–8 readability + SKU links. Phases 9–11: inline choices, hold-vs-choice clarity, photo thumbs. Phase 12 pushes Brain page files to main. Standing go does not cover push.
+Phase 5 applies the activity view. Phase 6 relocates sourcing + policy into Tools. Phases 7–8 readability + SKU links. Phases 9–11: inline choices, hold-vs-choice clarity, photo thumbs. Phase 12 pushed once. Phases 13–14: soft-refresh + re-push/close. Standing go does not cover push.
 
 **Links:** [`PHASES.md`](PHASES.md) · [`PROMPTS.md`](PROMPTS.md) · desk [`../10-brain-page/`](../10-brain-page/) · decisions [`../05-decision-log/`](../05-decision-log/) · acts [`../04-safe-acts/`](../04-safe-acts/) · experiments [`../07-learning-loop/`](../07-learning-loop/) · revive [`../08-revive-workflow/`](../08-revive-workflow/) · crew [`../38-crew-bots-and-mobile/`](../38-crew-bots-and-mobile/) · offers [`../42-seller-initiated-offers/`](../42-seller-initiated-offers/) · authoring [`../../../plan-authoring.md`](../../../plan-authoring.md)
 
@@ -36,6 +36,11 @@ Phase 5 applies the activity view. Phase 6 relocates sourcing + policy into Tool
 - Owner on Activity: expand Before/After looks like a JSON dump (e.g. Best Offer auto-accept/decline cents). Want **plain English**: what it was before vs what it became after (exact fields that changed).
 - Owner: want a path to **see the change on the marketplace** — prefer **minimal**: make the **SKU** itself the hyperlink (not a separate “open listing” button next to the title). Platform: eBay listing, KK site product, Amazon, TikTok Shop when that channel applies.
 - Inserted phases **7** (plain-English before/after) and **8** (SKU → listing link).
+
+## Amend 2026-12-14 (soft-refresh — owner after Done)
+
+- Owner: Activity (and Crew) should update without a manual full refresh; soft-refetch the feed every **30s** while that Brain tab is selected; pause when the browser tab is hidden; **no AI tokens** (client Supabase reads only). Performance soft-refresh is owned by plan **57** with the same 30s rule.
+- Reopened Status **Active**; inserted phases **13** (soft-refresh Activity + Crew) and **14** (push + close). Prior phase 12 stays Done.
 
 ## Amend 2026-12-14 (Activity choices + holds + photos — owner while Active)
 

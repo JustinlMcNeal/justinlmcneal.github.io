@@ -58,7 +58,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 52 | brain | [`52-listing-create-after-receive`](brain/52-listing-create-after-receive/) | Done (2026-12-13) | After receive, create a listing only when that channel has none, publish a complete draft, and leave an already listed SKU on quantity sync |
 | 53 | brain | [`53-bundle-listing-create`](brain/53-bundle-listing-create/) | Done (2026-12-14) | Create a pack listing when the team marks it or the profit check says it is worth selling, and leave a weak pack for revive |
 | 54 | brain | [`54-price-ads-offer-optimizer`](brain/54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
-| 56 | brain | [`56-brain-activity-log`](brain/56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; inline Approve/Deny; hold clarity; photo thumbs |
+| 56 | brain | [`56-brain-activity-log`](brain/56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; inline Approve/Deny; hold clarity; photo thumbs; soft-refresh 30s |
 | 58 | brain | [`58-autonomous-revive-qty-promos`](brain/58-autonomous-revive-qty-promos/) | Done | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
 | 59 | brain | [`59-site-marketing-campaigns`](brain/59-site-marketing-campaigns/) | Backlog (Not started) | KK site marketing campaigns: goal + window + tactics (fire sale, consented SMS, banner, coupon), lift vs baseline, consent gaps, owner go per send |
 

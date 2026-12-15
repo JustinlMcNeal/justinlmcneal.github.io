@@ -61,7 +61,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`52-listing-create-after-receive/`](52-listing-create-after-receive/) | Done (2026-12-13) | After receive, create a listing only when that channel has none, publish a complete draft, and leave an already listed SKU on quantity sync |
 | [`53-bundle-listing-create/`](53-bundle-listing-create/) | Done (2026-12-14) | Create a pack listing when the team marks it or the profit check says it is worth selling, and leave a weak pack for revive |
 | [`54-price-ads-offer-optimizer/`](54-price-ads-offer-optimizer/) | Done (2026-12-13) | Change one price, ad rate, or Best Offer setting from that channel's sales and profit, keep channel prices separate, and later try a new value against the winner |
-| [`56-brain-activity-log/`](56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; expand/SKU links; inline Approve/Deny; hold clarity; photo thumbs |
+| [`56-brain-activity-log/`](56-brain-activity-log/) | Done (2026-12-14) | Activity + Tools; expand/SKU links; inline Approve/Deny; hold clarity; photo thumbs; soft-refresh 30s |
 | [`58-autonomous-revive-qty-promos/`](58-autonomous-revive-qty-promos/) | Done | Autonomous revive via optimizers, one revive bell item per SKU, auto eBay qty lower, multi-buy when floor clears, one promo source + automatic fire sales |
 | [`59-site-marketing-campaigns/`](59-site-marketing-campaigns/) | Backlog (Not started) | KK site marketing campaigns: goal + window + tactics (fire sale, consented SMS, banner, coupon), lift vs baseline, consent gaps, owner go per send |
 

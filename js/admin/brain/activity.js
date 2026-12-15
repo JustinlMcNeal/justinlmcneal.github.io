@@ -6,11 +6,14 @@
  * Phase 8: SKU in the meta line links to the channel listing when resolvable.
  * Phase 9: confirmable proposals get Approve / Deny on the row, reusing the bell's brain-safe-act
  * preview/confirm modes and bell dismiss. No other writes. Copy comes from activityCopy.js (pure).
+ * Phase 13: soft-refetch page 1 every 30s while #activity is open and the browser tab is visible
+ * (brainSoftRefresh.js); keeps filters, open rows and scroll. Supabase reads only, no AI.
  */
 
 import { describe, beforeAfterLines, parseMaybeJson, skuListingUrl, holdInfo } from "./activityCopy.js";
 import { thumbsHtml } from "./activityThumbs.js";
 import { renderEmpty, renderWaits } from "./empty.js";
+import { startSoftRefresh } from "./brainSoftRefresh.js";
 
 export const PAGE = 50;
 export const VIEW = "v_brain_activity";
@@ -518,6 +521,37 @@ export async function mount(panel, opts = {}) {
     return true;
   }
 
+  function rowKey(r) {
+    return [r.kind, r.ts, r.decision_id, r.sku, r.action_type, r.status].join("|");
+  }
+
+  /** Phase 13: quiet re-read of page 1. Skips while loading, after "Load more", mid-choice, or while typing a filter. */
+  async function soft() {
+    if (state.loading || state.offset > PAGE) return;
+    for (const cs of state.choice.values()) if (cs && (cs.phase === "loading" || cs.phase === "preview")) return;
+    const ae = typeof document !== "undefined" ? document.activeElement : null;
+    if (ae && panel.contains && panel.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName || "")) return;
+    const seq = ++state.seq;
+    let res;
+    try { res = await loadPage(sb, state.f, 0); } catch { return; }
+    if (seq !== state.seq || !res || res.error) return;
+    const [prods, notifs] = await Promise.all([loadProducts(sb, res.rows), loadNotifs(sb, res.rows), getHasConfirm()]);
+    if (seq !== state.seq) return;
+    const open = new Set();
+    const rowsEls = () => (panel.querySelectorAll ? Array.from(panel.querySelectorAll("li.kk-activity-row")) : []);
+    rowsEls().forEach((li, i) => { const d = li.querySelector("details"); if (d && d.open && state.rows[i]) open.add(rowKey(state.rows[i])); });
+    const y = typeof window !== "undefined" ? window.scrollY : 0;
+    state.notifs = notifs;
+    state.products = prods;
+    state.notifsLoaded = notifs.failed !== true;
+    state.rows = res.rows;
+    state.offset = res.rows.length;
+    state.more = res.more;
+    paint(listHtml());
+    if (open.size) rowsEls().forEach((li, i) => { const r = state.rows[i]; const d = li.querySelector("details"); if (r && d && open.has(rowKey(r))) d.open = true; });
+    if (typeof window !== "undefined" && window.scrollTo) window.scrollTo(0, y);
+  }
+
   panel.addEventListener("change", (e) => {
     if (readInput(e.target)) load(false);
   });
@@ -540,4 +574,5 @@ export async function mount(panel, opts = {}) {
   });
 
   await load(false);
+  if (typeof document !== "undefined" && opts.softRefresh !== false) startSoftRefresh(panel, soft);
 }

@@ -87,3 +87,7 @@ Drop the view only if needed: `DROP VIEW IF EXISTS public.v_brain_activity;` via
 ## Holds are not choices (phase 10)
 
 Rows titled **Pack listing on hold**, **Health note** or **On hold: ... (info only)** never show Approve. A pack hold (plan 53 `bundle_listing_hold`) means the auto pack listing stopped on a missing input; fix the named piece (photos, stock, category, weight or price) and the 5:30 AM ET run retries. Dismiss it in the bell if you don't want it.
+
+## Soft refresh (phase 13)
+
+Activity (page 1) and Crew (needs-me + scoreboard) re-read Supabase every **30s** while that tab is open and the browser tab is visible (brainSoftRefresh.js); paused when hidden, after Load more, mid Approve, or while typing a filter. No AI / Grok, no page reload.
