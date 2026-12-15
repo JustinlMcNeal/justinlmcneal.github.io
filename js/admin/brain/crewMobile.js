@@ -7,10 +7,11 @@
  * the bell on that row and runs its read-only preview (adminNav deep link). Rows with no confirm step
  * (no safe-act lever) link to their admin page and are labelled "View".
  * Phase 9 wires this into pages/admin/brain.html (Crew tab); needs-me renders first.
+ * The automation catalog (crewAutomations.js) lists current and planned jobs by owner.
  */
 
 import { getSb, escHtml, easternDateKey, isMissingRelation } from "./client.js";
-import { startSoftRefresh } from "./brainSoftRefresh.js";
+import { automationsSectionHtml, wireAutomations } from "./crewAutomations.js";
 
 const VIEW = "v_brain_dept_scoreboard";
 const VIEW_COLUMNS = [
@@ -89,19 +90,19 @@ function num(v) {
 
 function emptyCard(title, detail) {
   return (
-    '<div class="rounded-xl border border-dashed border-gray-300 bg-gray-50 p-4 text-center">' +
+    '<div class="crew-empty rounded-xl border border-dashed border-gray-300 bg-gray-50 p-3 text-center">' +
       '<p class="text-sm font-bold text-gray-700">' + escHtml(title) + "</p>" +
       (detail ? '<p class="mt-1 text-xs text-gray-500">' + escHtml(detail) + "</p>" : "") +
     "</div>"
   );
 }
 
-function sectionHtml(id, title, sub) {
+function sectionHtml(id, title, sub, bodyClass) {
   return (
-    '<section id="' + id + '" class="w-full">' +
-      '<h2 class="text-base font-black text-gray-900">' + escHtml(title) + "</h2>" +
-      (sub ? '<p class="mb-2 text-xs text-gray-500">' + escHtml(sub) + "</p>" : "") +
-      '<div data-body class="flex flex-col gap-2">' +
+    '<section id="' + id + '" class="w-full min-w-0">' +
+      '<h2 class="text-sm font-black text-gray-900">' + escHtml(title) + "</h2>" +
+      (sub ? '<p class="crew-section-sub mb-1 text-xs text-gray-500">' + escHtml(sub) + "</p>" : "") +
+      '<div data-body class="' + (bodyClass || "flex flex-col gap-2") + '">' +
         '<p class="text-sm text-gray-400">Loading…</p>' +
       "</div>" +
     "</section>"
@@ -133,7 +134,7 @@ function needsMeRowHtml(r) {
   const canConfirm = hasConfirmStep(r);
   const href = canConfirm ? confirmHref(r.id) : needsMeHref(r);
   return (
-    '<li class="rounded-xl border border-red-200 bg-white p-3">' +
+    '<li class="rounded-xl border border-red-200 bg-white p-2">' +
       '<div class="flex flex-wrap items-center gap-2 text-xs">' +
         '<span class="inline-block h-2 w-2 rounded-full bg-red-600" aria-hidden="true"></span>' +
         '<span class="font-semibold uppercase tracking-wide text-gray-500">' + escHtml(r.theme || "item") + "</span>" +
@@ -142,7 +143,7 @@ function needsMeRowHtml(r) {
       '<p class="mt-1 text-sm font-bold text-gray-900 break-words">' + escHtml(r.title || "Needs a look") + "</p>" +
       (r.detail ? '<p class="mt-1 text-sm text-gray-600 break-words">' + escHtml(r.detail) + "</p>" : "") +
       '<a href="' + escHtml(href) + '" data-needs-me-open="' + escHtml(r.id) + '"' +
-        ' class="mt-3 flex min-h-[48px] w-full items-center justify-center rounded-xl bg-black px-4 text-base font-bold text-white active:opacity-80">' +
+        ' class="mt-2 flex min-h-[40px] w-full items-center justify-center rounded-xl bg-black px-3 text-sm font-bold text-white active:opacity-80">' +
         (canConfirm ? "Open" : "View") + "</a>" +
     "</li>"
   );
@@ -157,7 +158,7 @@ function renderNeedsMe(body, result) {
     body.innerHTML = emptyCard("Nothing needs you right now.", "Open action items from today's bell show here.");
     return;
   }
-  body.innerHTML = '<ul class="flex flex-col gap-2">' + result.rows.map(needsMeRowHtml).join("") + "</ul>";
+  body.innerHTML = '<ul class="grid grid-cols-1 gap-2 md:grid-cols-2">' + result.rows.map(needsMeRowHtml).join("") + "</ul>";
 }
 
 /* ── Department scoreboard ───────────────────────────────────────── */
@@ -185,14 +186,14 @@ function deptCardHtml(r) {
     .join("");
   const when = fmtWhen(r.last_decision_at);
   return (
-    '<li class="rounded-xl border border-gray-200 bg-white p-3">' +
+    '<li class="rounded-xl border border-gray-200 bg-white p-2">' +
       '<div class="flex items-baseline justify-between gap-2">' +
-        '<span class="text-sm font-bold text-gray-900">' + escHtml(r.department || "-") + "</span>" +
-        '<span class="text-lg font-black text-gray-900">' + escHtml(String(num(r.total))) + "</span>" +
+        '<span class="crew-score-name text-xs font-bold text-gray-900">' + escHtml(r.department || "-") + "</span>" +
+        '<span class="text-base font-black text-gray-900">' + escHtml(String(num(r.total))) + "</span>" +
       "</div>" +
-      (chips ? '<div class="mt-2 flex flex-wrap gap-1">' + chips + "</div>"
+      (chips ? '<div class="crew-score-chips mt-1 flex flex-wrap gap-1">' + chips + "</div>"
         : '<p class="mt-1 text-xs text-gray-400">No decisions yet.</p>') +
-      (when ? '<p class="mt-1 text-xs text-gray-400">Last: ' + escHtml(when) + "</p>" : "") +
+      (when ? '<p class="mt-1 text-[11px] text-gray-400">Last: ' + escHtml(when) + "</p>" : "") +
     "</li>"
   );
 }
@@ -206,8 +207,10 @@ function renderScoreboard(body, result) {
     body.innerHTML = emptyCard("No department rows yet.", "");
     return;
   }
-  body.innerHTML = '<ul class="flex flex-col gap-2">' + result.rows.map(deptCardHtml).join("") + "</ul>";
+  body.innerHTML = '<ul class="crew-score-list">' + result.rows.map(deptCardHtml).join("") + "</ul>";
 }
+
+import { startSoftRefresh } from "./brainSoftRefresh.js";
 
 /* ── Mount ───────────────────────────────────────────────────────── */
 
@@ -220,14 +223,18 @@ async function fill(body, loader, renderer, label) {
   }
 }
 
-/** Crew tab: needs-me first, then the department scoreboard. One column, thumb-sized controls. */
+/** Crew tab: needs-me first, then the department scoreboard, then the automation catalog. */
 export async function mount(panel) {
   if (!panel) return;
   panel.innerHTML =
-    '<div class="mx-auto flex w-full max-w-xl flex-col gap-6">' +
-      sectionHtml("crew-needs-me", "What needs me", "Today's open action items. Open opens the bell on that item and shows its preview; you tap Confirm there. View opens the item's admin page. Nothing acts from here.") +
-      sectionHtml("crew-scoreboard", "Crew scoreboard", "Brain decisions per department (test rows excluded).") +
+    '<div class="crew-board">' +
+      '<div class="crew-top">' +
+        sectionHtml("crew-needs-me", "What needs me", "Today's open action items. Open shows the preview; Confirm happens on the bell.") +
+        sectionHtml("crew-scoreboard", "Crew scoreboard", "Brain decisions per department (test rows excluded).", "crew-score-list") +
+      "</div>" +
+      automationsSectionHtml() +
     "</div>";
+  wireAutomations(panel);
   const needsBody = panel.querySelector("#crew-needs-me [data-body]");
   const boardBody = panel.querySelector("#crew-scoreboard [data-body]");
   await Promise.all([

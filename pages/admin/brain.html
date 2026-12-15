@@ -34,6 +34,88 @@
     .brain-tab:hover { background: #fafafa; }
     .brain-tab[aria-selected="true"] { background: #000; color: #fff; }
     .brain-panel { min-height: 8rem; }
+    .brain-shell { width: 100%; max-width: none; }
+    .crew-board { display: flex; flex-direction: column; gap: 1rem; width: 100%; }
+    .crew-top { display: grid; grid-template-columns: 1fr; gap: 0.75rem; }
+    #crew-scoreboard [data-body] { display: block; width: 100%; min-width: 0; }
+    ul.crew-score-list { display: grid; grid-template-columns: 1fr; gap: 0.5rem; width: 100%; }
+    ul.crew-score-list > li { min-width: 0; }
+    ul.crew-score-list .crew-score-name { overflow-wrap: break-word; word-break: normal; }
+    .crew-auto-grid { display: grid; grid-template-columns: 1fr; gap: 0.5rem; align-items: start; }
+    .crew-auto-item { border: 1px solid #e5e7eb; background: #fff; border-radius: 0.65rem; padding: 0.55rem 0.65rem; }
+    .crew-auto-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.4rem; }
+    .crew-auto-name { font-size: 0.8rem; font-weight: 800; color: #111827; line-height: 1.25; }
+    .crew-auto-when { margin-top: 0.15rem; font-size: 0.68rem; font-weight: 700; color: #6b7280; }
+    .crew-auto-does { margin-top: 0.2rem; font-size: 0.72rem; line-height: 1.3; color: #374151; }
+    .crew-auto-owner { margin-top: 0.2rem; font-size: 0.68rem; line-height: 1.3; color: #4b5563; }
+    .crew-auto-plan { margin-top: 0.1rem; font-size: 0.62rem; color: #9ca3af; }
+    .crew-auto-status { line-height: 1.1; }
+    @media (min-width: 900px) {
+      .crew-top { grid-template-columns: minmax(16rem, 0.9fr) minmax(0, 1.4fr); align-items: start; }
+      ul.crew-score-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .crew-auto-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .crew-auto-grid details { padding: 0.5rem; }
+      .crew-auto-grid ul { gap: 0.35rem; }
+    }
+    @media (min-width: 1280px) {
+      .crew-auto-grid { grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 0.35rem; }
+      .crew-board { gap: 0.45rem; }
+      .crew-auto-item { padding: 0.28rem 0.4rem; border-radius: 0.45rem; }
+      .crew-auto-name { font-size: 0.72rem; min-width: 0; white-space: normal; overflow-wrap: break-word; }
+      .crew-auto-when { margin-top: 0.05rem; font-size: 0.62rem; }
+      .crew-auto-does { display: none; }
+      .crew-auto-plan { display: none; }
+      .crew-auto-grid details { padding: 0.35rem; }
+      .crew-auto-grid ul { gap: 0.22rem; margin-top: 0.25rem; }
+      .crew-auto-grid details > p { display: none; }
+      .crew-auto-grid summary { white-space: normal; }
+      .crew-auto-head { flex-wrap: nowrap; align-items: center; }
+      .crew-auto-owner { display: none; }
+      ul.crew-score-list { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.35rem; }
+      ul.crew-score-list > li { padding: 0.3rem 0.4rem; }
+      .crew-empty { padding: 0.45rem 0.6rem; }
+    }
+    @media (min-width: 1280px) and (max-height: 980px) {
+      .crew-auto-when { display: none; }
+      .crew-auto-item { padding: 0.08rem 0.28rem; }
+      .crew-auto-status { display: none; }
+      .crew-auto-name { font-size: 0.68rem; line-height: 1.15; }
+      .crew-auto-item[data-auto-status="running"] { border-left: 3px solid #059669; }
+      .crew-auto-item[data-auto-status="confirm"] { border-left: 3px solid #d97706; }
+      .crew-auto-item[data-auto-status="planned"] { border-left: 3px solid #0284c7; }
+      .crew-auto-item[data-auto-status="off"] { border-left: 3px solid #6b7280; }
+      .crew-auto-item[data-auto-status="paused"] { border-left: 3px solid #ea580c; }
+      .crew-auto-item[data-auto-status="building"] { border-left: 3px solid #7c3aed; }
+      .crew-board { gap: 0.35rem; }
+      .crew-top { gap: 0.4rem; }
+      .brain-tab { padding: 0.35rem 0.6rem; }
+    }
+    @media (min-width: 1280px) and (max-height: 860px) {
+      .crew-section-sub,
+      .crew-auto-intro { display: none; }
+      .crew-empty p + p { display: none; }
+      ul.crew-score-list > li > p { display: none; }
+      .brain-tabs { margin-bottom: 0.4rem; }
+      .crew-board { gap: 0.3rem; }
+      .crew-auto-item { padding: 0.04rem 0.24rem; }
+      .crew-auto-name { font-size: 0.66rem; line-height: 1.08; }
+      .crew-auto-grid details { padding: 0.25rem; }
+      .crew-auto-grid ul { gap: 0.08rem; margin-top: 0.12rem; }
+      #crew-automations > div { margin-bottom: 0.3rem; }
+      #crew-automations [data-auto-filter] { min-height: 28px; padding-top: 0; padding-bottom: 0; }
+      main.brain-shell { padding-top: 0.2rem; padding-bottom: 0; }
+      .brain-shell > section { padding: 0.3rem 0.55rem; }
+      .brain-shell > section > div.mb-2 { margin-bottom: 0.25rem; }
+      .crew-score-chips { flex-wrap: nowrap; overflow: hidden; margin-top: 0.1rem; gap: 0.15rem; }
+      .crew-score-chips span { font-size: 0.58rem; padding: 0 0.25rem; white-space: nowrap; }
+    }
+    @media (min-width: 1500px) {
+      .crew-auto-grid { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+      .crew-auto-item { padding: 0.18rem 0.32rem; }
+      .crew-auto-owner { display: none; }
+      .crew-top { grid-template-columns: minmax(14rem, 0.7fr) minmax(0, 1.6fr); }
+      ul.crew-score-list { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+    }
     @media (max-width: 640px) {
       button, [role="button"] { min-height: 44px; }
       input, select, textarea { font-size: 16px !important; }
@@ -44,14 +126,14 @@
 <body class="kk-page kk-admin bg-gray-50 min-h-screen">
   <div id="kkAdminNavMount"></div>
 
-  <main class="max-w-7xl mx-auto px-2 sm:px-6 py-4 sm:py-8">
-    <section class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6">
-      <div class="mb-4">
-        <div class="inline-block bg-black text-white px-2 py-1 text-[10px] font-black uppercase tracking-[.25em] mb-2">Brain</div>
+  <main class="brain-shell mx-auto px-2 sm:px-4 py-2">
+    <section class="bg-white rounded-2xl shadow-sm border border-gray-200 p-3 sm:p-4">
+      <div class="mb-2 flex flex-wrap items-center gap-2">
+        <div class="inline-block bg-black text-white px-2 py-1 text-[10px] font-black uppercase tracking-[.25em]">Brain</div>
         <p id="brainStatus" class="text-xs text-gray-500">Checking admin access…</p>
       </div>
 
-      <nav class="brain-tabs mb-4" role="tablist" aria-label="Brain tabs">
+      <nav class="brain-tabs mb-3" role="tablist" aria-label="Brain tabs">
         <button type="button" role="tab" id="tab-activity" data-tab="activity" aria-controls="activity" aria-selected="true" class="brain-tab">Activity</button>
         <button type="button" role="tab" id="tab-crew" data-tab="crew" aria-controls="crew" aria-selected="false" class="brain-tab">Crew</button>
         <button type="button" role="tab" id="tab-scores" data-tab="scores" aria-controls="scores" aria-selected="false" class="brain-tab">Scores</button>
@@ -66,7 +148,7 @@
 
       <!-- Activity (brain/56-brain-activity-log phase 3): js/admin/brain/activity.js reads v_brain_activity. Default tab; #today #decisions #experiments #revive #acts redirect here. -->
       <section id="activity" role="tabpanel" aria-labelledby="tab-activity" data-panel="activity" class="brain-panel"></section>
-      <!-- Crew tab (brain/38-crew-bots-and-mobile phase 9): js/admin/brain/crewMobile.js. Needs-me renders first, then the scoreboard. -->
+      <!-- Crew tab (brain/38-crew-bots-and-mobile phase 9): js/admin/brain/crewMobile.js. Needs-me renders first, then the scoreboard, then the automation catalog. -->
       <section id="crew" role="tabpanel" aria-labelledby="tab-crew" data-panel="crew" class="brain-panel hidden"></section>
       <section id="scores" role="tabpanel" aria-labelledby="tab-scores" data-panel="scores" class="brain-panel hidden"></section>
       <section id="gate" role="tabpanel" aria-labelledby="tab-gate" data-panel="gate" class="brain-panel hidden"></section>
