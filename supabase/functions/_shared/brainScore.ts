@@ -1,5 +1,15 @@
 /**
- * KK Brain SKU score — first-party DB loader + writer (brain/06-sku-score phase 6).
+ * KK Brain SKU score — first-party DB loader + writer (brain/06-sku-score phase 6,
+ * extended by brain/43-sku-score-accuracy phase 4).
+ *
+ * Plan 43: also loads eBay line prices (multi-SKU share), plan 47 label status
+ * (finance_status 'partial' = label unknown), KK site orders + lines (site
+ * channel), products.unit_cost (catalog margin context) and
+ * products.seasonal_quiet. Writes are idempotent (one current row per
+ * sku+platform, one history row per sku+platform+Eastern date), platform gaps
+ * >= 20 write one proposed decision per SKU per Eastern day
+ * (sku-score-gap:<sku>:<date>), and a failed real run writes one health
+ * decision per Eastern day (sku-score-fail:<date>).
  *
  * Reads first-party tables/views only (no marketplace calls), feeds the pure
  * core in brainScoreCore.ts, and (unless dry_run) writes brain_sku_scores,
@@ -22,7 +32,11 @@ import {
   type ScoreOrderMeta,
   type ScoreProduct,
   type ScoreSalesLine,
+  type ScoreSiteOrder,
   type ScoreVariantStock,
+  gapDedupeKey,
+  platformGapCandidates,
+  type PlatformGapCandidate,
   scoreDistribution,
   scoreKey,
   type SkuScoreRow,
@@ -42,7 +56,13 @@ const MAX_PAGES = 200; // 200k rows: hard stop against a runaway loop
 export const SCORE_STALE_WARN_HOURS = 48;
 export const SCORE_STALE_FALLBACK_HOURS = 168;
 export const SKU_SCORE_ACTOR = "sku-score";
-const HISTORY_PLATFORMS = new Set(["overall", "ebay"]);
+const HISTORY_PLATFORMS = new Set(["overall", "ebay", "site"]);
+export const SKU_SCORE_FAIL_PREFIX = "sku-score-fail";
+export const SKU_SCORE_GAP_PREFIX = "sku-score-gap";
+/** Hard cap on gap proposals per run (runaway guard; the rest are counted, not written). */
+export const MAX_GAP_PROPOSALS = 100;
+/** finance_status written by plan 47 when the shipping label cost is unknown. */
+const LABEL_UNKNOWN_STATUS = "partial";
 const HISTORY_STATES = new Set(["scored", "excluded"]);
 
 // ---------------------------------------------------------------------------
@@ -142,6 +162,204 @@ async function readInChunks(
 }
 
 // ---------------------------------------------------------------------------
+// Plan 43: pure line / site helpers (exported for the offline selftest)
+// ---------------------------------------------------------------------------
+
+/** line_items_raw rows for sessions (chunked + paginated, deterministic order). */
+async function readLineItems(sb: SupabaseClient, label: string, sessionIds: string[]): Promise<Row[]> {
+  if (!sessionIds.length) return [];
+  return await readInChunks(label, sessionIds, (ids) =>
+    sb
+      .from("line_items_raw")
+      .select("stripe_checkout_session_id, stripe_line_item_id, product_id, quantity, unit_price_cents, post_discount_unit_price_cents")
+      .in("stripe_checkout_session_id", ids)
+      .order("stripe_checkout_session_id", { ascending: true })
+      .order("stripe_line_item_id", { ascending: true })
+  );
+}
+
+export type ScoreLineItem = {
+  product_code: string;
+  quantity: number;
+  unit_price_cents: number | null;
+  post_discount_unit_price_cents: number | null;
+};
+
+/** Group mapped line_items_raw rows by session; sessions with any unmapped line go into `unmapped`. */
+export function groupLineItems(rows: Row[], unmapped: Set<string>): Map<string, ScoreLineItem[]> {
+  const out = new Map<string, ScoreLineItem[]>();
+  for (const r of rows) {
+    const sid = str(r.stripe_checkout_session_id);
+    if (!sid) continue;
+    const code = str(r.product_id);
+    if (!code) {
+      unmapped.add(sid);
+      continue;
+    }
+    let a = out.get(sid);
+    if (!a) out.set(sid, (a = []));
+    a.push({
+      product_code: code,
+      quantity: Math.max(0, numOrNull(r.quantity) ?? 0),
+      unit_price_cents: numOrNull(r.unit_price_cents),
+      post_discount_unit_price_cents: numOrNull(r.post_discount_unit_price_cents),
+    });
+  }
+  return out;
+}
+
+function itemRevenue(li: ScoreLineItem): number {
+  const unit = li.post_discount_unit_price_cents ?? li.unit_price_cents ?? 0;
+  return Math.max(0, li.quantity * unit);
+}
+
+/**
+ * Stamp each eBay sales line with its paid unit price (line revenue / quantity of
+ * the same product in that order's sessions), so the core share rule
+ * quantity * COALESCE(post_discount, unit) sees real line revenue. Lines with no
+ * priced match keep null prices (core falls back to the quantity share when the
+ * whole order has no revenue). Mutates the lines; returns how many got a price.
+ */
+export function attachLinePrices(
+  salesLines: ScoreSalesLine[],
+  sessionsByOrder: Map<string, Set<string>>,
+  sessionLines: Map<string, ScoreLineItem[]>,
+): number {
+  const agg = new Map<string, { rev: number; qty: number }>();
+  for (const [oid, sids] of sessionsByOrder) {
+    for (const sid of [...sids].sort()) {
+      for (const li of sessionLines.get(sid) ?? []) {
+        const k = oid + "|" + li.product_code;
+        const a = agg.get(k) ?? { rev: 0, qty: 0 };
+        a.rev += itemRevenue(li);
+        a.qty += li.quantity;
+        agg.set(k, a);
+      }
+    }
+  }
+  let n = 0;
+  for (const l of salesLines) {
+    const a = agg.get(l.kk_order_id + "|" + l.product_code);
+    if (!a || a.qty <= 0) continue;
+    l.unit_price_cents = Math.round((a.rev / a.qty) * 100) / 100;
+    l.post_discount_unit_price_cents = l.unit_price_cents;
+    n += 1;
+  }
+  return n;
+}
+
+/** Site orders + lines for the core (session id = order id; sold_at = order_date). */
+export function buildSiteInputs(
+  summaryRows: Row[],
+  linesBySession: Map<string, ScoreLineItem[]>,
+  unmapped: Set<string>,
+): { orders: ScoreSiteOrder[]; lines: ScoreSalesLine[] } {
+  const orders: ScoreSiteOrder[] = [];
+  const lines: ScoreSalesLine[] = [];
+  const seen = new Set<string>();
+  for (const r of summaryRows) {
+    const sid = str(r.stripe_checkout_session_id);
+    const at = str(r.order_date);
+    if (!sid || !at || seen.has(sid)) continue;
+    seen.add(sid);
+    orders.push({
+      kk_order_id: sid,
+      net_profit_cents: numOrNull(r.profit_cents),
+      refund_status: str(r.refund_status),
+      refund_reason: str(r.refund_reason),
+      refund_amount_cents: numOrNull(r.refund_amount_cents),
+      has_unmapped_line: unmapped.has(sid),
+    });
+    for (const li of linesBySession.get(sid) ?? []) {
+      lines.push({
+        product_code: li.product_code,
+        kk_order_id: sid,
+        sold_at: at,
+        quantity: li.quantity,
+        variant_title: null,
+        unit_price_cents: li.unit_price_cents,
+        post_discount_unit_price_cents: li.post_discount_unit_price_cents,
+      });
+    }
+  }
+  return { orders, lines };
+}
+
+/** Catalog margin context only (never realized profit): eBay price - landed unit cost. */
+export function estimatedMarginCents(priceCents: number | null, unitCostDollars: number | null): number | null {
+  if (priceCents === null || unitCostDollars === null || unitCostDollars <= 0) return null;
+  return Math.round(priceCents - unitCostDollars * 100);
+}
+
+/**
+ * Plan 43 storage keys read by v_brain_sku_scores_heat and the Scores tab:
+ * why.profit_orders, why.units_90d, why.days_of_cover on every row; the overall
+ * row sums its channels (ebay + site) and carries the product's days_of_cover.
+ * why.platform_gap is already set on overall by the core. Mutates and returns rows.
+ */
+export function enrichStorageWhy(rows: SkuScoreRow[]): SkuScoreRow[] {
+  const bySku = new Map<string, SkuScoreRow[]>();
+  for (const r of rows) {
+    let a = bySku.get(r.sku);
+    if (!a) bySku.set(r.sku, (a = []));
+    a.push(r);
+  }
+  const n = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  for (const group of bySku.values()) {
+    let orders = 0;
+    let units = 0;
+    let cover: number | null = null;
+    let haveChannel = false;
+    for (const r of group) {
+      if (r.platform === "overall") continue;
+      const po = n(r.why.profit_orders_n);
+      const u = n(r.why.units_90d);
+      r.why.profit_orders = po;
+      if (!("units_90d" in r.why)) r.why.units_90d = null;
+      if (!("days_of_cover" in r.why)) r.why.days_of_cover = null;
+      if (po !== null) orders += po;
+      if (u !== null) units += u;
+      if (po !== null || u !== null) haveChannel = true;
+      if (cover === null) cover = n(r.why.days_of_cover);
+    }
+    const o = group.find((r) => r.platform === "overall");
+    if (o) {
+      o.why.profit_orders = haveChannel ? orders : null;
+      o.why.units_90d = haveChannel ? units : null;
+      o.why.days_of_cover = cover;
+      if (!("platform_gap" in o.why)) o.why.platform_gap = null;
+    }
+  }
+  return rows;
+}
+
+/** Dedupe key for the one health decision per Eastern day. */
+export function skuScoreFailDedupeKey(scoreDate: string): string {
+  return SKU_SCORE_FAIL_PREFIX + ":" + scoreDate;
+}
+
+/** Gap proposal row (pure; one per SKU per Eastern day via gapDedupeKey). */
+export function gapProposalRow(c: PlatformGapCandidate, scoreDate: string) {
+  const pts = Math.round(c.gap * 100) / 100;
+  return {
+    actor: SKU_SCORE_ACTOR,
+    lever: "score",
+    usage_class: "light" as const,
+    status: "proposed" as const,
+    platform: c.to === "site" ? "site" : "ebay",
+    sku: c.sku,
+    dedupe_key: gapDedupeKey(c.sku, scoreDate),
+    issue_key: SKU_SCORE_GAP_PREFIX + ":" + c.sku,
+    proposal: "Platform gap " + pts + " pts on " + c.sku + ": " + (c.from ?? "?") + " " + (c.from_score ?? "-") + " vs " +
+      (c.to ?? "?") + " " + (c.to_score ?? "-") + ". Review why " + (c.to ?? "the weaker channel") +
+      " lags (listing, price, stock) and copy what works. Propose only; nothing changes automatically.",
+    rationale: "Nightly SKU score " + scoreDate + " (" + COEFFICIENTS_VERSION + "): platform gap >= 20.",
+    metrics_before: { plan: "brain/43", score_date: scoreDate, ...c },
+    is_test: false,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Load
 // ---------------------------------------------------------------------------
 
@@ -149,6 +367,8 @@ export type SkuScoreSources = {
   products: ScoreProduct[];
   salesLines: ScoreSalesLine[];
   orders: ScoreOrderMeta[];
+  siteSalesLines: ScoreSalesLine[];
+  siteOrders: ScoreSiteOrder[];
   variants: ScoreVariantStock[];
   bundleRules: ScoreBundleRule[];
   prevScores: Record<string, number | null>;
@@ -164,14 +384,24 @@ export async function loadSkuScoreSources(
   scoreDate: string,
 ): Promise<SkuScoreSources> {
   // 1. products (all, active + inactive; core handles inactive).
-  const productRows = await readAllPages("products", () =>
-    sb
-      .from("products")
-      .select(
-        "id, code, name, is_active, created_at, ebay_status, ebay_sku, ebay_offer_id, ebay_listing_id, ebay_category_id, ebay_price_cents, ebay_volume_promo_id, ebay_do_not_list",
-      )
-      .order("id", { ascending: true })
-  );
+  //    Plan 43: + unit_cost (dollars, catalog margin context) + seasonal_quiet.
+  //    seasonal_quiet arrives with migration 20270228; until it is applied the
+  //    read retries without it (seasonal_quiet -> false), never fails the run.
+  const productCols =
+    "id, code, name, is_active, created_at, ebay_status, ebay_sku, ebay_offer_id, ebay_listing_id, ebay_category_id, ebay_price_cents, ebay_volume_promo_id, ebay_do_not_list, unit_cost";
+  let seasonalWired = true;
+  let productRows: Row[];
+  try {
+    productRows = await readAllPages("products", () =>
+      sb.from("products").select(productCols + ", seasonal_quiet").order("id", { ascending: true })
+    );
+  } catch (e) {
+    if (!/seasonal_quiet/i.test(errText(e))) throw e;
+    seasonalWired = false;
+    productRows = await readAllPages("products", () =>
+      sb.from("products").select(productCols).order("id", { ascending: true })
+    );
+  }
 
   // 2. product_variants (bundle side + component side mapping).
   const variantRows = await readAllPages("product_variants", () =>
@@ -277,18 +507,29 @@ export async function loadSkuScoreSources(
   for (const r of profitRows) addSession(str(r.kk_order_id), str(r.stripe_checkout_session_id));
   const sessionIds = [...new Set([...sessionsByOrder.values()].flatMap((s) => [...s]))].sort();
 
-  // 10. line_items_raw: hop 2 — any unmapped (product_id IS NULL) line per session.
-  const unmappedRows = sessionIds.length
-    ? await readInChunks("line_items_raw", sessionIds, (ids) =>
-      sb
-        .from("line_items_raw")
-        .select("stripe_checkout_session_id")
-        .in("stripe_checkout_session_id", ids)
-        .is("product_id", null)
-        .order("stripe_checkout_session_id", { ascending: true })
-    )
-    : [];
-  const unmappedSessions = new Set(unmappedRows.map((r) => str(r.stripe_checkout_session_id)).filter(Boolean) as string[]);
+  // 10. line_items_raw for those sessions: unmapped check (product_id IS NULL)
+  //     + plan 43 line revenue for the multi-SKU share rule.
+  const ebayItemRows = await readLineItems(sb, "line_items_raw", sessionIds);
+  const unmappedSessions = new Set<string>();
+  const sessionLines = groupLineItems(ebayItemRows, unmappedSessions);
+  const priced = attachLinePrices(salesLines, sessionsByOrder, sessionLines);
+
+  // 10b. Plan 43: KK site orders (cs_live_ sessions, 90d) from the Orders profit
+  //      SOT (v_order_summary_plus.profit_cents) + their lines. Separate channel.
+  const sinceDate = since.slice(0, 10);
+  const siteSummaryRows = await readAllPages("v_order_summary_plus", () =>
+    sb
+      .from("v_order_summary_plus")
+      .select("stripe_checkout_session_id, order_date, profit_cents, refund_status, refund_reason, refund_amount_cents")
+      .like("stripe_checkout_session_id", "cs_live_%")
+      .gte("order_date", sinceDate)
+      .order("stripe_checkout_session_id", { ascending: true })
+  );
+  const siteSessionIds = [...new Set(siteSummaryRows.map((r) => str(r.stripe_checkout_session_id)).filter(Boolean) as string[])].sort();
+  const siteItemRows = await readLineItems(sb, "line_items_raw(site)", siteSessionIds);
+  const siteUnmapped = new Set<string>();
+  const siteLinesBySession = groupLineItems(siteItemRows, siteUnmapped);
+  const site = buildSiteInputs(siteSummaryRows, siteLinesBySession, siteUnmapped);
 
   // 11. current scores (delta_prev) + history within 7 ET days (delta_7d).
   const currentRows = await readAllPages("brain_sku_scores", () =>
@@ -347,6 +588,8 @@ export async function loadSkuScoreSources(
       ebay_do_not_list: boolOrNull(p.ebay_do_not_list),
       gallery_count: galleryCount.get(id) ?? 0,
       ebay_cache_created_at: cacheMin.get(id) ?? null,
+      estimated_unit_margin_cents: estimatedMarginCents(numOrNull(p.ebay_price_cents), numOrNull(p.unit_cost)),
+      seasonal_quiet: seasonalWired ? p.seasonal_quiet === true : false,
     });
   }
 
@@ -440,6 +683,8 @@ export async function loadSkuScoreSources(
       refund_reason: rr ? str(rr.refund_reason) : null,
       refund_amount_cents: rr ? numOrNull(rr.refund_amount_cents) : null,
       has_unmapped_line: unmapped,
+      // Plan 47: 'partial' = label cost unknown -> not fully settled.
+      label_known: pr ? norm(pr.finance_status) !== LABEL_UNKNOWN_STATUS : null,
     };
   });
 
@@ -467,6 +712,8 @@ export async function loadSkuScoreSources(
     products,
     salesLines,
     orders,
+    siteSalesLines: site.lines,
+    siteOrders: site.orders,
     variants,
     bundleRules,
     prevScores,
@@ -484,6 +731,12 @@ export async function loadSkuScoreSources(
       profit_rows: profitByOrder.size,
       orders_raw_rows: refundByOrder.size,
       unmapped_sessions: unmappedSessions.size,
+      priced_sales_lines: priced,
+      site_orders_90d: site.orders.length,
+      site_sales_lines_90d: site.lines.length,
+      site_unmapped_sessions: siteUnmapped.size,
+      seasonal_quiet_wired: seasonalWired ? 1 : 0,
+      seasonal_quiet_true: products.filter((p) => p.seasonal_quiet === true).length,
       prev_score_rows: currentRows.length,
       history_rows_7d: historyRows.length,
     },
@@ -517,6 +770,10 @@ export type RunSkuScoreResult = {
   decision_created?: boolean;
   decision_status?: string;
   decision_error?: string;
+  /** Plan 43: platform gap proposals (dry run: candidates only). */
+  gaps?: { candidates: number; created: number; existing: number; skipped: number; errors: number; first_error?: string | null };
+  /** Plan 43: health decision written on a failed real run. */
+  health?: { decision_id: string | null; created: boolean; dedupe_key: string; error: string | null };
 };
 
 function brief(r: SkuScoreRow): SkuScoreBrief {
@@ -549,10 +806,84 @@ function summarize(rows: SkuScoreRow[]) {
 
 /**
  * Compute every SKU score. dry_run writes nothing. A real run upserts
- * brain_sku_scores + history (overall/ebay, scored/excluded only), prunes
- * orphans, and logs one light summary decision (fail-open).
+ * brain_sku_scores (one row per sku+platform) + history (overall/ebay/site,
+ * scored/excluded only, one row per sku+platform+Eastern date), prunes
+ * orphans, writes plan 43 gap proposals (one per SKU per Eastern day) and logs
+ * one light summary decision (fail-open). Same-day re-runs update, never
+ * duplicate. A failed real run writes one health decision per Eastern day.
  */
 export async function runSkuScore(sb: SupabaseClient, opts: RunSkuScoreOptions = {}): Promise<RunSkuScoreResult> {
+  const now = opts.now ?? new Date();
+  let res: RunSkuScoreResult;
+  try {
+    res = await runSkuScoreInner(sb, { ...opts, now });
+  } catch (e) {
+    res = {
+      ok: false,
+      mode: "score",
+      dry_run: opts.dryRun === true,
+      score_date: easternScoreDate(now),
+      coefficients_version: COEFFICIENTS_VERSION,
+      error: "unexpected: " + errText(e),
+    };
+  }
+  if (!res.ok && !res.dry_run) res.health = await writeSkuScoreHealth(sb, res.error ?? "unknown error", res.score_date ?? easternScoreDate(now));
+  return res;
+}
+
+/**
+ * Failed real run: ONE health decision per Eastern day (dedupe
+ * sku-score-fail:<date>); a second failure the same day reuses it. Never throws.
+ */
+export async function writeSkuScoreHealth(
+  sb: SupabaseClient,
+  error: string,
+  scoreDate: string,
+): Promise<{ decision_id: string | null; created: boolean; dedupe_key: string; error: string | null }> {
+  const dedupeKey = skuScoreFailDedupeKey(scoreDate);
+  const msg = String(error).slice(0, 300);
+  try {
+    const d = await insertDecision(sb, {
+      actor: SKU_SCORE_ACTOR,
+      lever: "health",
+      usage_class: "light",
+      status: "proposed",
+      platform: "ebay",
+      dedupe_key: dedupeKey,
+      issue_key: SKU_SCORE_FAIL_PREFIX,
+      proposal: "Check brain-ebay-pulse mode score logs, fix the cause, then re-run mode score with dry_run first.",
+      rationale: "Nightly SKU score " + scoreDate + " failed: " + msg + ". Previous scores were kept; nothing was listed or changed.",
+      metrics_before: { plan: "brain/43", score_date: scoreDate, error: msg, coefficients_version: COEFFICIENTS_VERSION },
+      is_test: false,
+    });
+    return { decision_id: d.id, created: d.created, dedupe_key: dedupeKey, error: null };
+  } catch (e) {
+    return { decision_id: null, created: false, dedupe_key: dedupeKey, error: "health: " + errText(e) };
+  }
+}
+
+/** Plan 43: one proposed decision per gap SKU per Eastern day. Fail-open per row. */
+async function writeGapProposals(sb: SupabaseClient, cands: PlatformGapCandidate[], scoreDate: string) {
+  const out = { candidates: cands.length, created: 0, existing: 0, skipped: 0, errors: 0, first_error: null as string | null };
+  const sorted = cands.slice().sort((a, b) => b.gap - a.gap || a.sku.localeCompare(b.sku));
+  for (const [i, c] of sorted.entries()) {
+    if (i >= MAX_GAP_PROPOSALS) {
+      out.skipped += 1;
+      continue;
+    }
+    try {
+      const r = await insertDecision(sb, gapProposalRow(c, scoreDate));
+      if (r.created) out.created += 1;
+      else out.existing += 1;
+    } catch (e) {
+      out.errors += 1;
+      out.first_error ??= errText(e);
+    }
+  }
+  return out;
+}
+
+async function runSkuScoreInner(sb: SupabaseClient, opts: RunSkuScoreOptions = {}): Promise<RunSkuScoreResult> {
   const now = opts.now ?? new Date();
   const dryRun = opts.dryRun === true;
   const scoreDate = easternScoreDate(now);
@@ -579,7 +910,10 @@ export async function runSkuScore(sb: SupabaseClient, opts: RunSkuScoreOptions =
       bundleRules: src.bundleRules,
       prevScores: src.prevScores,
       scores7d: src.scores7d,
+      siteSalesLines: src.siteSalesLines,
+      siteOrders: src.siteOrders,
     });
+    enrichStorageWhy(rows);
   } catch (e) {
     return { ...base, ok: false, error: "compute_failed: " + errText(e), source_counts: src.counts };
   }
@@ -590,8 +924,16 @@ export async function runSkuScore(sb: SupabaseClient, opts: RunSkuScoreOptions =
   }
 
   const summary = summarize(rows);
+  const gapCandidates = platformGapCandidates(rows);
   if (dryRun) {
-    return { ...base, ok: true, source_counts: src.counts, ...summary, written: { scores: 0, history: 0, pruned: 0 } };
+    return {
+      ...base,
+      ok: true,
+      source_counts: src.counts,
+      ...summary,
+      gaps: { candidates: gapCandidates.length, created: 0, existing: 0, skipped: 0, errors: 0 },
+      written: { scores: 0, history: 0, pruned: 0 },
+    };
   }
 
   // ---- Writes ----
@@ -666,6 +1008,7 @@ export async function runSkuScore(sb: SupabaseClient, opts: RunSkuScoreOptions =
     written: { scores: written, history: historyWritten, pruned },
     decision_id: null,
   };
+  out.gaps = await writeGapProposals(sb, gapCandidates, scoreDate);
   try {
     const metrics = {
       score_date: scoreDate,
@@ -674,6 +1017,7 @@ export async function runSkuScore(sb: SupabaseClient, opts: RunSkuScoreOptions =
       distribution: summary.distribution,
       excluded_count: summary.excluded.length,
       written: out.written,
+      gaps: out.gaps,
     };
     const ins = await insertDecision(sb, {
       actor: SKU_SCORE_ACTOR,
@@ -714,6 +1058,12 @@ export type PulseSkuScoreMeta = {
   top_drag: string | null;
   coefficients_version: string | null;
   computed_at: string | null;
+  /** Plan 43 ranking inputs (overall row). Ranking stays severity tier first. */
+  confidence: string;
+  units_90d: number | null;
+  days_of_cover: number | null;
+  profit_orders: number | null;
+  platform_gap: number | null;
 };
 
 export type PulseSkuScores = {
@@ -749,7 +1099,7 @@ export async function loadSkuScoresForPulse(sb: SupabaseClient, now: Date = new 
     const rows = await readAllPages("brain_sku_scores", () =>
       sb
         .from("brain_sku_scores")
-        .select("sku, score, state, why, coefficients_version, computed_at")
+        .select("sku, score, state, confidence, why, coefficients_version, computed_at")
         .eq("platform", "overall")
         .order("sku", { ascending: true })
     );
@@ -779,6 +1129,11 @@ export async function loadSkuScoresForPulse(sb: SupabaseClient, now: Date = new 
         top_drag: str(why.top_drag),
         coefficients_version: str(r.coefficients_version),
         computed_at: at,
+        confidence: str(r.confidence) ?? "none",
+        units_90d: numOrNull(why.units_90d),
+        days_of_cover: numOrNull(why.days_of_cover),
+        profit_orders: numOrNull(why.profit_orders ?? why.profit_orders_n),
+        platform_gap: numOrNull(why.platform_gap),
       });
     }
     const ageHours = newest === null ? null : Math.round(((now.getTime() - newest) / 3_600_000) * 100) / 100;

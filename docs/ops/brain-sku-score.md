@@ -1,6 +1,6 @@
 # Brain SKU score: ops runbook
 
-Plan: [`docs/plans/brain/06-sku-score`](../plans/brain/06-sku-score/README.md) · weights lock: [`SKU-SCORE.md`](../plans/brain/01-foundation/SKU-SCORE.md) · do-not-list: [`DO-NOT-LIST.md`](../plans/brain/01-foundation/DO-NOT-LIST.md) · usage: [`USAGE.md`](../plans/brain/01-foundation/USAGE.md) · decision log: [`brain-decision-log.md`](brain-decision-log.md)
+Plan: [`docs/plans/brain/06-sku-score`](../plans/brain/06-sku-score/README.md) · accuracy: [`43-sku-score-accuracy`](../plans/brain/43-sku-score-accuracy/README.md) · weights lock: [`SKU-SCORE.md`](../plans/brain/01-foundation/SKU-SCORE.md) · do-not-list: [`DO-NOT-LIST.md`](../plans/brain/01-foundation/DO-NOT-LIST.md) · usage: [`USAGE.md`](../plans/brain/01-foundation/USAGE.md) · decision log: [`brain-decision-log.md`](brain-decision-log.md)
 
 The nightly SKU score gives every product a `0-100` score per platform, plus subscores, a confidence level, 7-day deltas, and a structured `why` JSON. Pulse uses it to rank items. Scoring is read-only against marketplaces: it makes no eBay/Amazon/TikTok API calls, no repricing, and never ends listings.
 
@@ -11,14 +11,14 @@ The nightly SKU score gives every product a `0-100` score per platform, plus sub
 | Pure math + rank core | `supabase/functions/_shared/brainScoreCore.ts` | `computeSkuScores()`, `rankPulseItemsByScore()`, constants. No Deno, `node:*`, HTTP, or DB imports, so Node 24 runs it directly. |
 | DB loader / writer | `supabase/functions/_shared/brainScore.ts` | `loadSkuScoreSources`, `runSkuScore`, `loadSkuScoresForPulse`, ET `score_date`, decision-log summary. |
 | Entry point | `brain-ebay-pulse` with `{"mode":"score"}` (optional `"dry_run": true`) | Early exit **before** `runAllSensors`, so nightly scoring never runs sensors. Same auth as Pulse (cron secret or admin JWT). No new Edge Function. |
-| Schema | `supabase/migrations/20261219_brain_sku_scores.sql` | `brain_sku_scores`, `brain_sku_score_history`, `v_brain_sku_scores_heat`. |
+| Schema | `supabase/migrations/20261219_brain_sku_scores.sql`, `20270228_brain_sku_score_accuracy.sql` (plan 43) | `brain_sku_scores`, `brain_sku_score_history`, `v_brain_sku_scores_heat`; plan 43 adds `products.seasonal_quiet`, `brain_set_product_seasonal_quiet()` and heat-view why-columns. |
 | Cron template | `scripts/supabase/brain-sku-score-cron.sql` + `schedule-brain-sku-score-cron.mjs` | `brain-sku-score-nightly`. |
-| Tests / checks / rollback | `scripts/brain/brain-score-selftest.mjs`, `scripts/supabase/brain-sku-score-selftest.sql`, `brain-sku-score-check.sql`, `brain-sku-score-rollback.sql` | See below. |
+| Tests / checks / rollback | `scripts/brain/brain-score-selftest.mjs`, `scripts/brain/43-sku-score-accuracy-selftest.mjs`, `scripts/supabase/brain-sku-score-selftest.sql`, `brain-sku-score-check.sql`, `brain-sku-score-rollback.sql` | See below. |
 
 ## Weights and `COEFFICIENTS_VERSION` governance
 
 - Locked weights (from `SKU-SCORE.md`): **profit 40, velocity 25, listing 15, stock 15, cross 5**.
-- Current version: `COEFFICIENTS_VERSION = "2026-12-v1"` in `brainScoreCore.ts`. Every row stores `coefficients_version`.
+- Current version: `COEFFICIENTS_VERSION = "2026-12-v2"` in `brainScoreCore.ts` (plan 43: multi-SKU allocation, site channel, contribution-weighted overall; weights unchanged). Every row stores `coefficients_version`.
 - A missing subscore stays `null` in `subscores` (never `0`). The present weights renormalize, subject to the guardrails below.
 - **Any** change to a weight, curve, cap, or threshold must:
   1. update `brainScoreCore.ts` and bump `COEFFICIENTS_VERSION` (e.g. `2026-12-v2`),
@@ -32,7 +32,7 @@ The nightly SKU score gives every product a `0-100` score per platform, plus sub
 
 | Subscore | Source & rule |
 |---|---|
-| **Profit (40)** | Trailing 90d `v_ebay_order_profit.ebay_net_profit_cents` minus post-ship `orders_raw.refund_amount_cents`. Counts only **settled** orders, `finance_status IN ('complete', 'estimated_no_ad_fee')`. Organic 0%-ad sales never get a `NON_SALE_CHARGE` row and settle as `estimated_no_ad_fee` after 1h, so they **must** count (same rule as `v_order_summary_plus` and Plan 07). Excludes orders cancelled before ship (`refund_status = 'full' AND COALESCE(refund_reason,'cancelled_before_ship') = 'cancelled_before_ship'`), orders with more than one distinct `product_code` (multi-qty or multi-variant of one SKU is fine), and orders with any unmapped line (`line_items_raw.product_id IS NULL`). Curve: `0.8 × unit-profit sigmoid` (centered on half the `200¢` bar) `+ 0.2 × trailing contribution`, then **shrunk toward 50 by `n/(n+3)`** (`n` = qualifying orders). `why.estimated_unit_margin_cents` (catalog price vs landed CPI) is context only, never realized SOT. |
+| **Profit (40)** | Trailing 90d `v_ebay_order_profit.ebay_net_profit_cents` minus post-ship `orders_raw.refund_amount_cents`. Counts only **settled** orders, `finance_status IN ('complete', 'estimated_no_ad_fee')`. Organic 0%-ad sales never get a `NON_SALE_CHARGE` row and settle as `estimated_no_ad_fee` after 1h, so they **must** count (same rule as `v_order_summary_plus` and Plan 07). Excludes orders cancelled before ship (`refund_status = 'full' AND COALESCE(refund_reason,'cancelled_before_ship') = 'cancelled_before_ship'`), orders with more than one distinct `product_code` (Plan 06 only; plan 43 allocates them instead, see below), and orders with any unmapped line (`line_items_raw.product_id IS NULL`). Curve: `0.8 × unit-profit sigmoid` (centered on half the `200¢` bar) `+ 0.2 × trailing contribution`, then **shrunk toward 50 by `n/(n+3)`** (`n` = qualifying orders). `why.estimated_unit_margin_cents` (catalog price vs landed CPI) is context only, never realized SOT. |
 | **Velocity (25)** | `max(units_30d, units_90d / 3)` from `v_ebay_product_recent_sales` (cancelled-before-ship orders excluded) → `100 × (1 − e^(−monthly/3))`. |
 | **Listing (15)** | Active gallery images (`3+` = 30, `1-2` = 15), title length (`35+` = 20, `8-34` = 10), category + price + offer/listing link (10 + 10 + 15), `ebay_volume_promo_id` (15). `why.ctr` / `why.conv` = `"unwired"`. |
 | **Stock (15)** | Per `products.code` from `v_inventory_channel_sync_candidates.available_qty_nonneg` (honors reservations + live virtual bundles). 0 sellable = `0` (`stockout` when listed). Drain = direct units + virtual-bundle component pull (grouped per `(bundle_variant_id, component_product_id)`, so multi-variant bundles like `KK-0016B` never multiply the pull). Cover `< 7d` = 20-40 (`cover_risk`), 7-30d = 60-100, 30-180d = 100, `> 180d` = 80 (`overstock`). 0 drain in 90d with stock = **neutral 50** (`idle_stock`, never 100). `ebay_current_qty > sellable` on any variant = −40 (`oversell_drift`). Virtual parents set `why.is_virtual_bundle = true`. |
@@ -53,8 +53,30 @@ The nightly SKU score gives every product a `0-100` score per platform, plus sub
 - DB `CHECK`: numeric `score` (`0..100`) **if and only if** `state = 'scored'`. Every other state has `score IS NULL` and `confidence = 'none'`. The core mirrors this in `validateScoreRow`.
 - `platform` is one of `overall / ebay / site / amazon / tiktok`.
 - Unlisted or ended eBay products → `insufficient_data`. `site` / `amazon` / `tiktok` → `unscored` until their pods ship.
-- `brain_sku_scores` keeps one current row per `(sku, platform)`. `brain_sku_score_history` is `UNIQUE (sku, platform, score_date)` (`America/New_York` date) and stores only `overall` and `ebay` rows in `scored` or `excluded` state. Same-day re-runs upsert and never duplicate. Rows carry `delta_prev` and `delta_7d`.
+- `brain_sku_scores` keeps one current row per `(sku, platform)`. `brain_sku_score_history` is `UNIQUE (sku, platform, score_date)` (`America/New_York` date) and stores only `overall`, `ebay` and (plan 43) `site` rows in `scored` or `excluded` state. Same-day re-runs upsert and never duplicate. Rows carry `delta_prev` and `delta_7d`.
 - RLS: both tables are admin-only `SELECT` (`COALESCE(public.is_admin(), false)`), `service_role` ALL, `PUBLIC` and `anon` revoked. `v_brain_sku_scores_heat` is `security_invoker = true`.
+
+## Plan 43: accuracy (`2026-12-v2`)
+
+What changed on top of the Plan 06 rules above. Weights stay 40/25/15/15/5; impressions stay unwired (plan 44).
+
+| Topic | Rule |
+|---|---|
+| Multi-SKU profit | Mixed-cart orders are no longer dropped. A settled order's net profit is split across its mapped SKUs by line revenue `quantity * COALESCE(post_discount_unit_price_cents, unit_price_cents)` (from `line_items_raw`); if all line revenue is 0, by quantity (same as plan 45). The split sums back to the order profit, so Orders-page profit never changes. `why.allocated_multi_sku_orders` counts them. Orders with any unmapped line are still excluded. |
+| Settled (plan 47) | `finance_status IN ('complete','estimated_no_ad_fee')` only. `partial` (label cost unknown) is not fully settled: counted in `why.label_unknown_orders` / `unsettled_orders`, never as a profit order. |
+| Site | Scored from KK site orders: `v_order_summary_plus` sessions `cs_live_%` in 90d (`profit_cents` = Orders profit SOT) + their `line_items_raw`. `cs_test_%` is ignored. Confidence is `low` while the SKU has fewer than 5 site profit orders. No listing subscore on site. |
+| Amazon | Always `unscored` (`why.reason = 'amazon_unscored'`). |
+| Overall | With 2+ scored channels, platforms are weighted by trailing contribution (equal when none is positive); `why.platform_weights`. |
+| Seasonal | `products.seasonal_quiet` is loaded into `why.seasonal_quiet` (context for plan 50 season hold; no weight). Before migration `20270228` is applied the loader retries without the column (`source_counts.seasonal_quiet_wired = 0`). |
+| Catalog margin | `why.estimated_unit_margin_cents = ebay_price_cents - products.unit_cost * 100` (context only, never realized profit). |
+| Storage keys | Every row stores `why.profit_orders`, `why.units_90d`, `why.days_of_cover`; `overall` sums ebay + site and stores `why.platform_gap`. The heat view and Scores tab read these. |
+| Idempotency | One current row per `(sku, platform)`, one history row per `(sku, platform, Eastern date)`. A same-day re-run updates, never duplicates. |
+| Gap proposals | `overall.why.platform_gap >= 20` writes one `proposed` decision per SKU per Eastern day: actor `sku-score`, lever `score`, dedupe `sku-score-gap:<sku>:<date>`. Propose only, nothing changes automatically. Max 100 per run (rest counted as `gaps.skipped`). Dry runs only report `gaps.candidates`. |
+| Health | A failed real run (source read, compute, invalid row or write) writes one `proposed` health decision per Eastern day: lever `health`, dedupe `sku-score-fail:<date>`. Previous scores are kept. Dry runs write nothing. |
+| Ranking inputs | `loadSkuScoresForPulse` meta now carries `confidence`, `units_90d`, `days_of_cover`, `profit_orders`, `platform_gap` from the overall row. `rankPulseItemsByScore` still orders by severity tier first. |
+| Scores tab | `js/admin/brain/scores.js` shows per channel confidence, profit-order count, units 90d and subscores (P/V/L/S/X), plus the platform gap badge (`review` at >= 20), days of cover and seasonal quiet. Falls back to Plan 06 columns until the migration is applied. |
+
+Verify offline: `node scripts/brain/43-sku-score-accuracy-selftest.mjs` (pure math + loader/writer/gap/health against an in-memory fake client). Live proof after deploy: run `mode score` twice the same Eastern day and confirm history, `sku-score-gap:*` and `sku-score:<date>` counts do not grow.
 
 ## Do-not-list and future site coins
 
@@ -141,7 +163,7 @@ Function rollback: redeploy the previous `brain-ebay-pulse` version recorded in 
 |---|---|
 | **10 Brain page** | Reads `v_brain_sku_scores_heat` (name, `ebay_status`, score, deltas, `why`) for the Scores tab. Admin-only RLS already in place. |
 | **13 Restock parcel** | Uses score as a restock tie-break. Skips `why.is_virtual_bundle = true` parents (restock the components). Uses `flags.cover_risk` / `stockout`. |
-| **17 Site pod** | Passes `site` inputs into `computeSkuScores()` via `channelInputs`. Legal site-only coins get a `site`-backed `overall`. `ebay` stays `excluded`. |
+| **17 Site pod** | Plan 43 scores `site` from site orders itself (see below). A pod may still pass `site` inputs into `computeSkuScores()` via `channelInputs` (they win over site orders). Legal site-only coins get a `site`-backed `overall`. `ebay` stays `excluded`. |
 | **21 Amazon** | Scores `amazon` the same way. With 2+ channels scored, `cross` (5) activates and `why.cross_learn_candidate = true` when the channel gap is `>= 20` pts (never across `excluded`). |
 | **23 TikTok** | `tiktok` is already in the platform check. Same `channelInputs` path, no migration. |
 | **26 Analytics views** | Reads `brain_sku_score_history` for trends (`delta_7d`, distribution by `score_date`). Compare only within one `coefficients_version`. |

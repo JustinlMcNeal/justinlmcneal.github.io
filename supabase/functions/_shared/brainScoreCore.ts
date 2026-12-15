@@ -15,13 +15,28 @@
  *   dead-90d ceiling <= 40 outside 14d new_listing_grace, returns drag <= 15,
  *   channel states scored / excluded / unscored / insufficient_data with
  *   ebay_do_not_list fail-closed (anything !== false excludes eBay).
+ *
+ * brain/43-sku-score-accuracy phase 3 (COEFFICIENTS_VERSION 2026-12-v2,
+ * weights unchanged):
+ *   - multi-SKU settled orders split net profit across mapped SKUs by line
+ *     revenue (quantity * COALESCE(post_discount_unit_price_cents,
+ *     unit_price_cents)); all-zero revenue -> quantity share (plan 45 rule);
+ *     orders with an unmapped line stay excluded;
+ *   - plan 47: label_known === false orders are not treated as settled;
+ *   - site scored from site orders (siteSalesLines / siteOrders), low
+ *     confidence while thin (< SITE_MIN_CONFIDENT_ORDERS profit orders);
+ *   - Amazon always unscored;
+ *   - overall weights scored platforms by trailing contribution (equal
+ *     weights when no platform has positive contribution), cross stays 5;
+ *   - platform gap >= PLATFORM_GAP flags gap_flag on overall
+ *     (platformGapCandidates + gapDedupeKey feed phase 4 proposals).
  */
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-export const COEFFICIENTS_VERSION = "2026-12-v1";
+export const COEFFICIENTS_VERSION = "2026-12-v2";
 
 export const WEIGHTS = {
   profit: 40,
@@ -51,6 +66,10 @@ export const COVER_RISK_DAYS = 7;
 export const OVERSELL_PENALTY = 40;
 export const CROSS_LEARN_GAP = 20;
 export const CANCELLED_BEFORE_SHIP = "cancelled_before_ship";
+/** Plan 43: site rows stay low confidence below this many profit orders. */
+export const SITE_MIN_CONFIDENT_ORDERS = 5;
+/** Plan 43: platform score gap that writes one proposed decision per SKU per ET day. */
+export const PLATFORM_GAP = 20;
 
 /** Pulse themes that protect heroes (high score first within a tier). */
 export const HERO_THEMES = ["stock_sync", "velocity", "restock"] as const;
@@ -92,6 +111,8 @@ export type ScoreProduct = {
   ebay_cache_created_at?: string | null;
   /** Catalog margin context only (never realized SOT). */
   estimated_unit_margin_cents?: number | null;
+  /** Plan 43: products.seasonal_quiet (context for plan 50 season hold). */
+  seasonal_quiet?: boolean | null;
 };
 
 /** One row of v_ebay_product_recent_sales (90d). */
@@ -101,6 +122,9 @@ export type ScoreSalesLine = {
   sold_at: string;
   quantity: number;
   variant_title?: string | null;
+  /** Plan 43 mixed-cart share: line revenue = quantity * COALESCE(post_discount, unit). */
+  unit_price_cents?: number | null;
+  post_discount_unit_price_cents?: number | null;
 };
 
 /** v_ebay_order_profit + orders_raw refund fields + line_items_raw unmapped check, per kk_order_id. */
@@ -108,6 +132,18 @@ export type ScoreOrderMeta = {
   kk_order_id: string;
   finance_status?: string | null;
   ebay_net_profit_cents?: number | null;
+  refund_status?: string | null;
+  refund_reason?: string | null;
+  refund_amount_cents?: number | null;
+  has_unmapped_line?: boolean | null;
+  /** Plan 47: false = shipping label cost unknown, so not fully settled. */
+  label_known?: boolean | null;
+};
+
+/** Plan 43: one KK site order (net profit from site order profit SOT). */
+export type ScoreSiteOrder = {
+  kk_order_id: string;
+  net_profit_cents?: number | null;
   refund_status?: string | null;
   refund_reason?: string | null;
   refund_amount_cents?: number | null;
@@ -155,6 +191,10 @@ export type ScoreInput = {
   scores7d?: Record<string, number | null | undefined>;
   /** sku -> platform -> externally computed channel score. */
   channelInputs?: Record<string, Partial<Record<"site" | "amazon" | "tiktok", ExternalChannelScore>>>;
+  /** Plan 43: site order lines (90d). When undefined the site row stays unscored (unwired). */
+  siteSalesLines?: ScoreSalesLine[];
+  /** Plan 43: site order meta per kk_order_id. */
+  siteOrders?: ScoreSiteOrder[];
 };
 
 export type SkuScoreRow = {
@@ -267,6 +307,159 @@ export function velocityCurve(monthlyUnits: number): number {
 export function shrinkToward50(raw: number, n: number): number {
   const w = n / (n + PROFIT_PRIOR_N);
   return 50 + (raw - 50) * w;
+}
+
+// ---------------------------------------------------------------------------
+// Plan 43: mixed-cart share, profit facts, gaps
+// ---------------------------------------------------------------------------
+
+/** Line revenue in cents: quantity * COALESCE(post_discount_unit_price_cents, unit_price_cents). */
+export function lineRevenueCents(l: ScoreSalesLine): number {
+  const q = Math.max(0, num(l.quantity));
+  const pd = l.post_discount_unit_price_cents;
+  const unit = pd !== null && pd !== undefined && Number.isFinite(Number(pd)) ? num(pd) : num(l.unit_price_cents);
+  return Math.max(0, q * unit);
+}
+
+/**
+ * Share of one order credited to each product_code (sums to 1): line revenue
+ * share; if all line revenue is 0, quantity share; if all quantity is 0, equal.
+ */
+export function orderSkuShares(lines: ScoreSalesLine[]): Map<string, number> {
+  const rev = new Map<string, number>();
+  const qty = new Map<string, number>();
+  for (const l of lines ?? []) {
+    if (!l || !l.product_code) continue;
+    rev.set(l.product_code, (rev.get(l.product_code) ?? 0) + lineRevenueCents(l));
+    qty.set(l.product_code, (qty.get(l.product_code) ?? 0) + Math.max(0, num(l.quantity)));
+  }
+  const out = new Map<string, number>();
+  const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
+  const basis = sum(rev) > 0 ? rev : sum(qty) > 0 ? qty : null;
+  if (!basis) {
+    for (const k of rev.keys()) out.set(k, 1 / rev.size);
+    return out;
+  }
+  const total = sum(basis);
+  for (const [k, v] of basis) out.set(k, v / total);
+  return out;
+}
+
+/** Normalized per-order profit facts (eBay or site). */
+export type ProfitMeta = {
+  settled: boolean;
+  net_cents: number | null;
+  refund_cents: number;
+  unmapped: boolean;
+  post_ship_refund: boolean;
+  label_unknown?: boolean;
+};
+
+export type ProfitFacts = {
+  n: number;
+  netSum: number;
+  unitSum: number;
+  avgUnitProfit: number | null;
+  allocatedMultiSkuOrders: number;
+  unmappedOrders: number;
+  unsettledOrders: number;
+  labelUnknownOrders: number;
+  refundedOrders: number;
+  nonCancelOrders: number;
+};
+
+/**
+ * Profit facts for one SKU over its non-cancelled orders. Multi-SKU orders
+ * credit net profit by orderSkuShares; unmapped lines exclude the order;
+ * unsettled / unknown-label orders do not count as profit orders.
+ */
+export function skuProfitFacts(
+  sku: string,
+  orderIds: Iterable<string>,
+  linesByOrder: Map<string, ScoreSalesLine[]>,
+  metaFor: (oid: string) => ProfitMeta | null,
+): ProfitFacts {
+  const f: ProfitFacts = {
+    n: 0, netSum: 0, unitSum: 0, avgUnitProfit: null, allocatedMultiSkuOrders: 0,
+    unmappedOrders: 0, unsettledOrders: 0, labelUnknownOrders: 0, refundedOrders: 0, nonCancelOrders: 0,
+  };
+  for (const oid of orderIds) {
+    const m = metaFor(oid);
+    f.nonCancelOrders += 1;
+    if (m && m.post_ship_refund) f.refundedOrders += 1;
+    if (m && m.unmapped) {
+      f.unmappedOrders += 1;
+      continue;
+    }
+    if (m && m.label_unknown) {
+      f.labelUnknownOrders += 1;
+      f.unsettledOrders += 1;
+      continue;
+    }
+    if (!m || !m.settled || m.net_cents === null || m.net_cents === undefined) {
+      f.unsettledOrders += 1;
+      continue;
+    }
+    const lines = linesByOrder.get(oid) ?? [];
+    const shares = orderSkuShares(lines);
+    const share = shares.get(sku) ?? 0;
+    if (share <= 0) continue;
+    if (shares.size > 1) f.allocatedMultiSkuOrders += 1;
+    const units = lines.filter((l) => l.product_code === sku).reduce((a, l) => a + Math.max(0, num(l.quantity)), 0);
+    f.n += 1;
+    f.netSum += (num(m.net_cents) - m.refund_cents) * share;
+    f.unitSum += Math.max(1, units);
+  }
+  f.netSum = round2(f.netSum);
+  f.avgUnitProfit = f.n > 0 ? f.netSum / f.unitSum : null;
+  return f;
+}
+
+/** Profit subscore from facts (0.8 unit curve + 0.2 contribution, n/(n+3) shrink). */
+export function profitSubscore(f: ProfitFacts): number | null {
+  if (f.n <= 0 || f.avgUnitProfit === null) return null;
+  const raw = 0.8 * unitProfitCurve(f.avgUnitProfit) + 0.2 * contributionCurve(f.netSum);
+  return round2(clamp(shrinkToward50(raw, f.n)));
+}
+
+/** YYYY-MM-DD in America/New_York. */
+export function easternDate(iso: string): string {
+  const d = new Date(iso);
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  return parts;
+}
+
+/** Dedupe key for one platform-gap proposal per SKU per Eastern day. */
+export function gapDedupeKey(sku: string, etDate: string): string {
+  return `sku-score-gap:${sku}:${etDate}`;
+}
+
+export type PlatformGapCandidate = {
+  sku: string;
+  product_id: string;
+  gap: number;
+  from: string | null;
+  to: string | null;
+  from_score: number | null;
+  to_score: number | null;
+};
+
+/** One candidate per SKU whose overall row has gap_flag (deduped by SKU). */
+export function platformGapCandidates(rows: SkuScoreRow[]): PlatformGapCandidate[] {
+  const out = new Map<string, PlatformGapCandidate>();
+  for (const r of rows) {
+    if (r.platform !== "overall" || r.why.gap_flag !== true || out.has(r.sku)) continue;
+    out.set(r.sku, {
+      sku: r.sku,
+      product_id: r.product_id,
+      gap: num(r.why.platform_gap),
+      from: (r.why.gap_from as string | null) ?? null,
+      to: (r.why.gap_to as string | null) ?? null,
+      from_score: (r.why.gap_from_score as number | null) ?? null,
+      to_score: (r.why.gap_to_score as number | null) ?? null,
+    });
+  }
+  return [...out.values()];
 }
 
 // ---------------------------------------------------------------------------
@@ -511,6 +704,62 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
     s.orderIds.add(l.kk_order_id);
   }
 
+  // Plan 43: all non-cancelled eBay lines per order (mixed-cart share).
+  const linesByOrder = new Map<string, ScoreSalesLine[]>();
+  for (const l of sales) {
+    if (isCancelledBeforeShip(orders.get(l.kk_order_id))) continue;
+    let a = linesByOrder.get(l.kk_order_id);
+    if (!a) linesByOrder.set(l.kk_order_id, (a = []));
+    a.push(l);
+  }
+  const ebayMeta = (oid: string): ProfitMeta | null => {
+    const o = orders.get(oid);
+    if (!o) return null;
+    return {
+      settled: isSettled(o.finance_status),
+      net_cents: o.ebay_net_profit_cents ?? null,
+      refund_cents: isPostShipRefund(o) ? num(o.refund_amount_cents) : 0,
+      unmapped: !!o.has_unmapped_line,
+      post_ship_refund: isPostShipRefund(o),
+      label_unknown: o.label_known === false,
+    };
+  };
+
+  // Plan 43: site orders (separate channel).
+  const siteWired = input.siteSalesLines !== undefined;
+  const siteOrders = new Map<string, ScoreSiteOrder>();
+  for (const o of input.siteOrders ?? []) if (o && o.kk_order_id) siteOrders.set(o.kk_order_id, o);
+  const siteCancelled = (oid: string) => isCancelledBeforeShip(siteOrders.get(oid) as ScoreOrderMeta | undefined);
+  const siteLinesByOrder = new Map<string, ScoreSalesLine[]>();
+  const siteBySku = new Map<string, SkuSales>();
+  for (const l of input.siteSalesLines ?? []) {
+    const t = ms(l.sold_at);
+    if (t === null || t < t90 || t > now + DAY_MS) continue;
+    if (siteCancelled(l.kk_order_id)) continue;
+    let a = siteLinesByOrder.get(l.kk_order_id);
+    if (!a) siteLinesByOrder.set(l.kk_order_id, (a = []));
+    a.push(l);
+    let s = siteBySku.get(l.product_code);
+    if (!s) siteBySku.set(l.product_code, (s = { u30: 0, u90: 0, lines: [], orderIds: new Set() }));
+    const q = Math.max(0, num(l.quantity));
+    s.u90 += q;
+    if (t >= t30) s.u30 += q;
+    s.lines.push(l);
+    s.orderIds.add(l.kk_order_id);
+  }
+  const siteMeta = (oid: string): ProfitMeta | null => {
+    const o = siteOrders.get(oid);
+    if (!o) return null;
+    const om = o as ScoreOrderMeta;
+    return {
+      settled: o.net_profit_cents !== null && o.net_profit_cents !== undefined,
+      net_cents: o.net_profit_cents ?? null,
+      refund_cents: isPostShipRefund(om) ? num(o.refund_amount_cents) : 0,
+      unmapped: !!o.has_unmapped_line,
+      post_ship_refund: isPostShipRefund(om),
+    };
+  };
+
   // Virtual bundle pull-through onto components.
   const productById = new Map<string, ScoreProduct>();
   const productByCode = new Map<string, ScoreProduct>();
@@ -563,7 +812,8 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
     const ageDays = listedMs === null ? null : (now - listedMs) / DAY_MS;
     const inGrace = ageDays !== null && ageDays < NEW_LISTING_GRACE_DAYS;
 
-    const reserved = { review_sentiment: null, seasonal_tilt: null };
+    const reserved = { review_sentiment: null, seasonal_tilt: null, seasonal_quiet: p.seasonal_quiet === true };
+    const site = siteBySku.get(sku) ?? { u30: 0, u90: 0, lines: [], orderIds: new Set<string>() };
 
     // ---- eBay channel ----
     const ebayWhy: Record<string, unknown> = {
@@ -585,38 +835,14 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
     } else {
       const flags: Record<string, boolean> = {};
 
-      // Profit: single-SKU, settled, non-cancelled, fully mapped orders.
-      let n = 0;
-      let netSum = 0;
-      let unitSum = 0;
-      let multiSkuOrders = 0;
-      let unsettledOrders = 0;
-      let refundedOrders = 0;
-      let nonCancelOrders = 0;
-      for (const oid of s.orderIds) {
-        const o = orders.get(oid);
-        nonCancelOrders += 1;
-        if (isPostShipRefund(o)) refundedOrders += 1;
-        const codes = codesByOrder.get(oid);
-        if (!codes || codes.size !== 1 || (o && o.has_unmapped_line)) {
-          multiSkuOrders += 1;
-          continue;
-        }
-        if (!o || !isSettled(o.finance_status) || o.ebay_net_profit_cents === null || o.ebay_net_profit_cents === undefined) {
-          unsettledOrders += 1;
-          continue;
-        }
-        const units = s.lines.filter((l) => l.kk_order_id === oid).reduce((a, l) => a + Math.max(0, num(l.quantity)), 0);
-        const refund = isPostShipRefund(o) ? num(o.refund_amount_cents) : 0;
-        n += 1;
-        netSum += num(o.ebay_net_profit_cents) - refund;
-        unitSum += Math.max(1, units);
-      }
-      const avgUnitProfit = n > 0 ? netSum / unitSum : null;
-      if (n > 0) {
-        const raw = 0.8 * unitProfitCurve(avgUnitProfit as number) + 0.2 * contributionCurve(netSum);
-        subs.profit = round2(clamp(shrinkToward50(raw, n)));
-      }
+      // Profit (plan 43): settled orders, multi-SKU carts allocated by share rule.
+      const pf = skuProfitFacts(sku, s.orderIds, linesByOrder, ebayMeta);
+      const n = pf.n;
+      const netSum = pf.netSum;
+      const avgUnitProfit = pf.avgUnitProfit;
+      const refundedOrders = pf.refundedOrders;
+      const nonCancelOrders = pf.nonCancelOrders;
+      subs.profit = profitSubscore(pf);
 
       // Velocity: max(units_30d, units_90d / 3); null only while in grace with no sales.
       const monthly = Math.max(s.u30, s.u90 / 3);
@@ -637,8 +863,8 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
           sellable: st.sellable,
           variantCount: st.count,
           oversell: st.oversell,
-          physicalDrain90d: round2(s.u90 + (pull90.get(p.id) ?? 0)),
-          physicalDrain30d: round2(s.u30 + (pull30.get(p.id) ?? 0)),
+          physicalDrain90d: round2(s.u90 + site.u90 + (pull90.get(p.id) ?? 0)),
+          physicalDrain30d: round2(s.u30 + site.u30 + (pull30.get(p.id) ?? 0)),
           bundlePull30d: round2(pull30.get(p.id) ?? 0),
           bundlePull90d: round2(pull90.get(p.id) ?? 0),
           isVirtualBundle,
@@ -710,8 +936,12 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
         profit_shrink: round2(n / (n + PROFIT_PRIOR_N)),
         avg_unit_profit_cents: avgUnitProfit === null ? null : round2(avgUnitProfit),
         trailing_contribution_cents: round2(netSum),
-        excluded_multi_sku_orders: multiSkuOrders,
-        unsettled_orders: unsettledOrders,
+        excluded_multi_sku_orders: pf.unmappedOrders,
+        excluded_unmapped_orders: pf.unmappedOrders,
+        allocated_multi_sku_orders: pf.allocatedMultiSkuOrders,
+        unsettled_orders: pf.unsettledOrders,
+        label_unknown_orders: pf.labelUnknownOrders,
+        site_units_90d: site.u90,
         returns_90d: { refunded_orders: refundedOrders, orders: nonCancelOrders, rate: round2(returnRate), drag: round2(returnDrag) },
         listing_age_days: ageDays === null ? null : round2(ageDays),
         estimated_unit_margin_cents: p.estimated_unit_margin_cents ?? null,
@@ -720,12 +950,15 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
       ebayRow = mkRow(p, "ebay", "scored", score, confidenceFor(n, s.u90, ageDays), subs, ebayWhy);
     }
 
-    // ---- Other channels (unscored until their pods ship) ----
+    // ---- Other channels ----
     const ext = (input.channelInputs ?? {})[sku] ?? {};
     const channelRows: SkuScoreRow[] = [ebayRow];
     for (const plat of ["site", "amazon", "tiktok"] as const) {
       const e = ext[plat];
-      if (e && e.state) {
+      if (plat === "amazon") {
+        // Plan 43: Amazon stays unscored.
+        channelRows.push(mkRow(p, "amazon", "unscored", null, "none", emptySubscores(), { ...reserved, reason: "amazon_unscored" }));
+      } else if (e && e.state) {
         const ok = e.state === "scored" && typeof e.score === "number" && Number.isFinite(e.score);
         const sub: Subscores = { ...emptySubscores(), ...(e.subscores ?? {}) };
         channelRows.push(
@@ -733,6 +966,8 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
             ok ? round2(clamp(e.score as number)) : null,
             ok ? (e.confidence ?? "low") : "none", sub, { ...reserved, ...(e.why ?? {}) }),
         );
+      } else if (plat === "site" && siteWired) {
+        channelRows.push(siteRow(p, site, siteLinesByOrder, siteMeta, stockByProduct, pull30, pull90, s, now, reserved));
       } else if (plat !== "tiktok") {
         channelRows.push(mkRow(p, plat, "unscored", null, "none", emptySubscores(), { ...reserved, reason: `${plat}_unwired` }));
       }
@@ -754,13 +989,21 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
     } else if (scored.length === 1) {
       const only = scored[0];
       overallWhy.overall_equals_ebay = only.platform === "ebay";
+      overallWhy.platform_gap = null;
+      overallWhy.gap_flag = false;
       overallWhy.flags = only.why.flags ?? {};
       overallWhy.top_drag = only.why.top_drag ?? null;
       overallWhy.top_positive = only.why.top_positive ?? null;
       overall = mkRow(p, "overall", "scored", only.score, only.confidence, { ...only.subscores, cross: null }, overallWhy);
     } else {
       const vals = scored.map((r) => r.score as number);
-      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+      // Plan 43: weight scored platforms by trailing contribution (equal if none positive).
+      const contrib = scored.map((r) => Math.max(0, num(r.why.trailing_contribution_cents)));
+      const cSum = contrib.reduce((a, b) => a + b, 0);
+      const wts = cSum > 0 ? contrib.map((c) => c / cSum) : scored.map(() => 1 / scored.length);
+      const mean = vals.reduce((a, v, k) => a + v * wts[k], 0);
+      overallWhy.weighting = cSum > 0 ? "trailing_contribution" : "equal";
+      overallWhy.platform_weights = Object.fromEntries(scored.map((r, k) => [r.platform, round2(wts[k])]));
       const hi = Math.max(...vals);
       const lo = Math.min(...vals);
       const cross = hi; // upside: the pattern already works on the best channel
@@ -768,6 +1011,16 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
       overallWhy.overall_equals_ebay = false;
       overallWhy.cross_gap = round2(hi - lo);
       overallWhy.cross_learn_candidate = hi - lo >= CROSS_LEARN_GAP;
+      overallWhy.platform_gap = round2(hi - lo);
+      overallWhy.gap_flag = hi - lo >= PLATFORM_GAP;
+      if (overallWhy.gap_flag) {
+        const top = scored.find((r) => r.score === hi);
+        const bot = scored.find((r) => r.score === lo);
+        overallWhy.gap_from = top?.platform ?? null;
+        overallWhy.gap_to = bot?.platform ?? null;
+        overallWhy.gap_from_score = hi;
+        overallWhy.gap_to_score = lo;
+      }
       if (overallWhy.cross_learn_candidate) {
         overallWhy.cross_learn_from = scored.find((r) => r.score === hi)?.platform ?? null;
         overallWhy.cross_learn_to = scored.find((r) => r.score === lo)?.platform ?? null;
@@ -786,6 +1039,101 @@ export function computeSkuScores(input: ScoreInput): SkuScoreRow[] {
     }
   }
   return rows;
+}
+
+/** Plan 43: site channel row from site orders; low confidence while thin. */
+function siteRow(
+  p: ScoreProduct,
+  site: SkuSales,
+  siteLinesByOrder: Map<string, ScoreSalesLine[]>,
+  siteMeta: (oid: string) => ProfitMeta | null,
+  stockByProduct: Map<string, { sellable: number; count: number; oversell: boolean }>,
+  pull30: Map<string, number>,
+  pull90: Map<string, number>,
+  ebaySales: SkuSales,
+  now: number,
+  reserved: Record<string, unknown>,
+): SkuScoreRow {
+  const why: Record<string, unknown> = { ...reserved, channel_source: "site_orders" };
+  if (p.is_active === false) {
+    why.reason = "product_inactive";
+    return mkRow(p, "site", "insufficient_data", null, "none", emptySubscores(), why);
+  }
+  if (site.u90 <= 0) {
+    why.reason = "no_site_orders_90d";
+    why.units_90d = 0;
+    return mkRow(p, "site", "insufficient_data", null, "none", emptySubscores(), why);
+  }
+  const subs = emptySubscores();
+  const pf = skuProfitFacts(p.code, site.orderIds, siteLinesByOrder, siteMeta);
+  subs.profit = profitSubscore(pf);
+  const monthly = Math.max(site.u30, site.u90 / 3);
+  subs.velocity = round2(clamp(velocityCurve(monthly)));
+  const st = stockByProduct.get(p.id) ?? { sellable: 0, count: 0, oversell: false };
+  const sh = stockSubscore(
+    {
+      sellable: st.sellable,
+      variantCount: st.count,
+      oversell: false, // eBay qty drift is an eBay-row concern
+      physicalDrain90d: round2(site.u90 + ebaySales.u90 + (pull90.get(p.id) ?? 0)),
+      physicalDrain30d: round2(site.u30 + ebaySales.u30 + (pull30.get(p.id) ?? 0)),
+      bundlePull30d: round2(pull30.get(p.id) ?? 0),
+      bundlePull90d: round2(pull90.get(p.id) ?? 0),
+      isVirtualBundle: false,
+    },
+    p.is_active !== false,
+  );
+  subs.stock = sh.score === null ? null : round2(sh.score);
+  const flags: Record<string, boolean> = { ...sh.flags };
+  const w: Record<string, number> = { profit: WEIGHTS.profit, velocity: WEIGHTS.velocity, stock: WEIGHTS.stock };
+  let a = 0;
+  let d = 0;
+  for (const k of Object.keys(w) as SubscoreKey[]) {
+    const v = subs[k];
+    if (v === null) continue;
+    a += v * w[k];
+    d += w[k];
+  }
+  let score = d > 0 ? a / d : 50;
+  const returnRate = pf.nonCancelOrders > 0 ? pf.refundedOrders / pf.nonCancelOrders : 0;
+  let returnDrag = 0;
+  if (pf.refundedOrders >= RETURN_DRAG_MIN_REFUNDS) {
+    returnDrag = Math.min(RETURN_DRAG_MAX, Math.max(5, returnRate * 30));
+    score -= returnDrag;
+    flags.returns_drag = true;
+  }
+  let guardrail: string | null = null;
+  if (pf.n >= NEGATIVE_PROFIT_MIN_ORDERS && (pf.avgUnitProfit as number) < 0) {
+    flags.negative_profit_bleed = true;
+    if (score > NEGATIVE_PROFIT_BLEED_CAP) {
+      score = NEGATIVE_PROFIT_BLEED_CAP;
+      guardrail = "negative_profit_bleed";
+    }
+  }
+  if (!guardrail && returnDrag >= 10) guardrail = "returns";
+  if (!guardrail && flags.stockout) guardrail = "stockout";
+  const thin = pf.n < SITE_MIN_CONFIDENT_ORDERS;
+  if (thin) flags.thin_volume = true;
+  const td = topDragPositive(subs, w, guardrail);
+  Object.assign(why, sh.why, {
+    flags,
+    top_drag: td.top_drag,
+    top_positive: td.top_positive,
+    units_30d: site.u30,
+    units_90d: site.u90,
+    velocity_monthly: round2(monthly),
+    profit_orders_n: pf.n,
+    profit_shrink: round2(pf.n / (pf.n + PROFIT_PRIOR_N)),
+    avg_unit_profit_cents: pf.avgUnitProfit === null ? null : round2(pf.avgUnitProfit),
+    trailing_contribution_cents: round2(pf.netSum),
+    allocated_multi_sku_orders: pf.allocatedMultiSkuOrders,
+    excluded_unmapped_orders: pf.unmappedOrders,
+    unsettled_orders: pf.unsettledOrders,
+    returns_90d: { refunded_orders: pf.refundedOrders, orders: pf.nonCancelOrders, rate: round2(returnRate), drag: round2(returnDrag) },
+  });
+  void now;
+  const conf: Confidence = thin ? "low" : confidenceFor(pf.n, site.u90, null);
+  return mkRow(p, "site", "scored", round2(clamp(score)), conf, subs, why);
 }
 
 function mkRow(

@@ -1,7 +1,10 @@
 /**
- * Brain Scores tab (brain/10-brain-page phase 6).
- * Reads v_brain_sku_scores_heat (Plan 06). Read-only: shows scores, never computes them,
+ * Brain Scores tab (brain/10-brain-page phase 6, extended by brain/43-sku-score-accuracy phase 4).
+ * Reads v_brain_sku_scores_heat (Plan 06 + Plan 43 columns). Read-only: shows scores, never computes them,
  * and renders zero marketplace act buttons. Excluded channels are labeled, not actionable.
+ * Plan 43: each channel shows confidence, profit-order count, units (90d) and subscores; the row
+ * shows the platform gap (flagged at >= 20), days of cover and seasonal quiet. Before migration
+ * 20270228 is applied the view lacks those columns, so the tab falls back to the Plan 06 columns.
  */
 
 import { getSb, escHtml, isMissingRelation } from "./client.js";
@@ -20,6 +23,18 @@ const COLUMNS = [
   ...CHANNELS.flatMap((c) => FIELDS.map((f) => c.key + "_" + f)),
   "is_virtual_bundle", "coefficients_version", "computed_at",
 ].join(",");
+// Plan 43 columns (v_brain_sku_scores_heat after migration 20270228). Amazon stays unscored, so no extras.
+const DETAIL_CHANNELS = ["overall", "ebay", "site"];
+const DETAIL_FIELDS = ["subscores", "profit_orders", "units_90d"];
+const COLUMNS_V43 = [
+  COLUMNS,
+  ...DETAIL_CHANNELS.flatMap((c) => DETAIL_FIELDS.map((f) => c + "_" + f)),
+  "platform_gap", "platform_gap_flag", "days_of_cover", "seasonal_quiet",
+].join(",");
+const PLATFORM_GAP = 20;
+const SUBSCORE_LABELS = [
+  ["profit", "P"], ["velocity", "V"], ["listing", "L"], ["stock", "S"], ["cross", "X"],
+];
 
 function fmtDate(v) {
   if (!v) return "-";
@@ -59,6 +74,35 @@ function badge(text, cls) {
     escHtml(text) + "</span>";
 }
 
+function subscoreLine(subs) {
+  if (!subs || typeof subs !== "object") return "";
+  const parts = SUBSCORE_LABELS
+    .filter(([k]) => subs[k] != null && Number.isFinite(Number(subs[k])))
+    .map(([k, l]) => l + " " + Number(subs[k]).toFixed(0));
+  return parts.length
+    ? '<div class="mt-0.5 font-mono opacity-80" title="P profit, V velocity, L listing, S stock, X cross">' +
+      escHtml(parts.join(" \u00b7 ")) + "</div>"
+    : "";
+}
+
+function volumeLine(r, key) {
+  const orders = r[key + "_profit_orders"];
+  const units = r[key + "_units_90d"];
+  if (orders == null && units == null) return "";
+  return '<div class="opacity-80">' + escHtml(fmtNum(orders)) + " profit orders &middot; " +
+    escHtml(fmtNum(units)) + " units 90d</div>";
+}
+
+function gapLine(r) {
+  const gap = r.platform_gap;
+  if (gap == null || gap === "") return "";
+  const n = Number(gap);
+  if (!Number.isFinite(n)) return "";
+  const flagged = r.platform_gap_flag === true || n >= PLATFORM_GAP;
+  return badge("gap " + n.toFixed(0) + (flagged ? " (review)" : ""),
+    flagged ? "bg-orange-100 text-orange-800" : "bg-gray-100 text-gray-600");
+}
+
 function channelCell(r, c) {
   const score = r[c.key + "_score"];
   const state = r[c.key + "_state"];
@@ -83,6 +127,8 @@ function channelCell(r, c) {
         : '<div class="mt-0.5 text-lg font-bold leading-tight">' + escHtml(fmtNum(score)) + "</div>" +
           (state ? "<div>" + escHtml(state) + "</div>" : "") +
           (conf != null ? '<div class="opacity-80">conf ' + escHtml(fmtNum(conf, 2)) + "</div>" : "") +
+          volumeLine(r, c.key) +
+          subscoreLine(r[c.key + "_subscores"]) +
           (drag ? '<div class="mt-0.5 break-words opacity-90">drag: ' + escHtml(drag) + "</div>" : "")) +
     "</div>"
   );
@@ -97,6 +143,11 @@ function rowHtml(r) {
         (r.ebay_status ? badge("eBay: " + r.ebay_status, "bg-blue-100 text-blue-800") : "") +
         (r.is_virtual_bundle ? badge("bundle", "bg-purple-100 text-purple-800") : "") +
         (overallExcluded ? badge("excluded", "bg-gray-200 text-gray-700") : "") +
+        gapLine(r) +
+        (r.seasonal_quiet === true ? badge("seasonal quiet", "bg-sky-100 text-sky-800") : "") +
+        (r.days_of_cover != null && r.days_of_cover !== ""
+          ? '<span class="text-xs text-gray-500">' + escHtml(fmtNum(r.days_of_cover)) + "d cover</span>"
+          : "") +
       "</div>" +
       (r.product_name ? '<p class="mt-1 text-sm text-gray-700 break-words">' + escHtml(r.product_name) + "</p>" : "") +
       (overallExcluded && r.overall_excluded_reason
@@ -116,11 +167,16 @@ export async function mount(panel) {
   if (!panel) return;
   panel.innerHTML = '<p class="text-sm text-gray-500">Loading scores...</p>';
   const sb = getSb();
-  const { data, error } = await sb
+  const load = (cols) => sb
     .from(VIEW)
-    .select(COLUMNS)
+    .select(cols)
     .order("overall_score", { ascending: true, nullsFirst: false })
     .limit(500);
+  let { data, error } = await load(COLUMNS_V43);
+  // Plan 43 columns missing (migration not applied yet): fall back to the Plan 06 columns.
+  if (error && !isMissingRelation(error) && /column/i.test(String(error.message || ""))) {
+    ({ data, error } = await load(COLUMNS));
+  }
 
   if (error) {
     // Runtime degrade: view missing -> Waits on plan 06, even if phase 1 saw it live.
@@ -140,10 +196,12 @@ export async function mount(panel) {
   }
 
   const excludedCount = rows.filter((r) => r.overall_state === "excluded").length;
+  const gapCount = rows.filter((r) => r.platform_gap_flag === true).length;
   panel.innerHTML =
     '<p class="mb-2 text-xs text-gray-500">' + escHtml(String(rows.length)) +
       " SKU" + (rows.length === 1 ? "" : "s") + ", weakest first" +
       (excludedCount ? " &middot; " + escHtml(String(excludedCount)) + " excluded" : "") +
+      (gapCount ? " &middot; " + escHtml(String(gapCount)) + " with a platform gap" : "") +
       ". Read-only here.</p>" +
     '<ul class="space-y-2">' + rows.map(rowHtml).join("") + "</ul>";
 }
