@@ -16,7 +16,7 @@
 
 **Trim:** Trimmed 2026-12-15 (t208u) from 15 to 6 phases (see PHASES.md). Older phase numbers below refer to the 15-phase draft. Propose and read-only; "can we afford X" answers only; never spends.
 
-**Batch order (t208u):** Waiting (after 34 Done). Plan 34 phase 6 is the release point; it was already dispatched before this trim, so if it closes without releasing 37, set plan 37 phase 1 to `Not started` and run `next.ps1 -Send -Plan brain/37-cashflow-forecast`. UI mounts as a section in the existing Tools tab.
+**Batch order (t208u):** Plan 34 closed (4e729a1 + 447b38f) before its close phase could release this plan, so phase 1 was set to Not started and dispatched directly. UI mounts as a section in the existing Tools tab.
 
 Gated phases apply the two `20270224` files, deploy `brain-ebay-pulse`, and invoke `mode cashflow` with `dry_run: true`. They do not write a marketplace, spend, email or push a customer, push to main, flip `cash_alerts_enabled`, or insert a bell. Smojo runs 11-13 under the standing go (2026-12-07) with the CLI in each PROMPTS block. Turning alerts on or inserting a cashflow bell is a write. It is not a phase. Standing go does not cover it.
 
