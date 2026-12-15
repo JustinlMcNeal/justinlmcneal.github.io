@@ -161,4 +161,6 @@ export function chartHtml(data, focus, win, now = new Date()) {
   if (model.empty) return box('<p class="mt-2 text-xs text-gray-500">No score history, sales or changes in this window yet.</p>');
   const note = !model.score.length ? '<p class="mt-1 text-[11px] text-gray-500">No score history for this platform in this window.</p>' : "";
   const changes = changesHtml(model, data.sku);
+  return box('<div class="mt-1">' + svgHtml(model, data.sku) + "</div>" + note + legendHtml(model)) +
+    (changes ? section("Changes", changes) : "");
 }
