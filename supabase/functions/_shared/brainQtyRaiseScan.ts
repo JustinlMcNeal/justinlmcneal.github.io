@@ -257,6 +257,10 @@ export function buildParcelGapScanRows(gap: ParcelReceiveGap, etDate: string): {
         lever: p.lever,
         ...p.data,
         source: QTY_RAISE_SCAN_MODE,
+        // brain/63 phase 3: Activity shows Receive (deep link to Parcel Import) + Deny (14-day snooze). No Approve, no order.
+        choice_kind: "parcel_receive",
+        snooze_key: "parcel|" + String(gap.parcel_import_id).toLowerCase(),
+        url: "/pages/admin/parcel-import.html?parcel_import_id=" + encodeURIComponent(String(gap.parcel_import_id)),
       },
     },
   };

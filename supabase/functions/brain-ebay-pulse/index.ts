@@ -57,6 +57,9 @@ import { insertDecision, transitionDecision } from "../_shared/brainLog.ts";
 import { loadSkuScoresForPulse, runSkuScore, type PulseSkuScores } from "../_shared/brainScore.ts";
 import { rankPulseItemsByScore } from "../_shared/brainScoreCore.ts";
 import { buildProposalRow, type DecisionInsert } from "../_shared/brainLogCore.ts";
+// brain/63-activity-choices phase 3: quiet auto-lever notes, 14-day Deny snoozes, one live row per issue_key.
+import { applyQuiet, filterSnoozed, isSnoozed, issueKeyForRow, planLiveIssueWrites, snoozeKeyForBell } from "../_shared/brainChoiceCore.ts";
+import { applyLiveUpdates, loadActiveSnoozes, loadLiveIssues, refreshOpenBell, splitAdvisorDigest } from "../_shared/brainChoice.ts";
 import {
   autoRevertAllowed,
   baselineFromOrders,
@@ -601,6 +604,29 @@ async function runProfitDriftForStore(service: SupabaseClient, dryRun: boolean):
     console.error(LOG_PREFIX, "profit_drift_failed_open", msg);
     return { ok: false, error: msg };
   }
+}
+
+/**
+ * brain/63 phase 3: store rows -> quiet split (drop / status-only), snooze filter and one-live-row plan.
+ * Reads only (snoozes + open proposed decisions); fails open to the old insert-everything behaviour.
+ */
+async function planStoreChoices(service: SupabaseClient, rows: BrainNotificationRow[]) {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const quiet = applyQuiet(rows);
+  const snz = await loadActiveSnoozes(service, nowMs);
+  const fs = filterSnoozed(quiet.proposals, snz.rows, nowMs);
+  const keys = fs.kept.map((r) => issueKeyForRow(r)).filter((k): k is string => !!k);
+  const lv = await loadLiveIssues(service, keys);
+  const plan = planLiveIssueWrites(fs.kept, lv.live, nowIso);
+  const errors = [snz.error ? "snoozes: " + snz.error : "", lv.error ? "live_issues: " + lv.error : ""].filter(Boolean);
+  return {
+    quiet,
+    plan,
+    snoozed: fs.snoozed,
+    errors,
+    summary: { dropped: quiet.dropped.length, status_only: quiet.status.length, snoozed: fs.snoozed.length, live_updates: plan.updates.length, new_proposals: plan.inserts.length, errors },
+  };
 }
 
 type DecisionStep = {
@@ -1152,7 +1178,7 @@ type QtyRaiseScanPart = {
   detail?: string;
   candidates: number;
   already_today: number;
-  proposed: Array<{ key: string; dedupe_key: string; decision_id: string | null; bell_written: boolean }>;
+  proposed: Array<{ key: string; dedupe_key: string; decision_id: string | null; bell_written: boolean; live_updated?: boolean }>;
   written: number;
   skipped: QtyRaiseScanSkip[];
 };
@@ -1283,9 +1309,26 @@ async function runQtyRaiseScan(service: SupabaseClient, opts: { dryRun: boolean 
     const have = new Set(((todayRead.data || []) as { dedupe_key: string }[]).map((r) => r.dedupe_key));
     parcel.already_today = have.size;
 
+    // brain/63 phase 3: Deny snoozes parcel|<import_id> 14 days; an open row for the same parcel is updated, not re-minted.
+    const parcelSnoozes = await loadActiveSnoozes(service);
     for (const g of sel.gaps) {
       const rows = buildParcelGapScanRows(g, etDate);
       if (have.has(rows.bell.dedupe_key)) continue;
+      if (isSnoozed(snoozeKeyForBell(rows.bell), parcelSnoozes.rows, Date.now())) {
+        parcel.skipped.push({ key: g.parcel_id, reason: "snoozed" });
+        continue;
+      }
+      if (!opts.dryRun) {
+        const refreshed = await refreshOpenBell(service, {
+          theme: PARCEL_NOT_RECEIVED_THEME, matchKey: "item_id", matchValue: String(rows.bell.payload.item_id ?? ""),
+          title: rows.bell.title, detail: rows.bell.detail, propose: rows.bell.propose, payload: rows.bell.payload,
+          nowIso: new Date().toISOString(), createdForDate: etDate,
+        });
+        if (refreshed) {
+          parcel.proposed.push({ key: g.parcel_id, dedupe_key: rows.bell.dedupe_key, decision_id: refreshed.decision_id, bell_written: false, live_updated: true });
+          continue;
+        }
+      }
       if (opts.dryRun) {
         parcel.proposed.push({ key: g.parcel_id, dedupe_key: rows.bell.dedupe_key, decision_id: null, bell_written: false });
         continue;
@@ -3891,8 +3934,12 @@ Deno.serve(async (req) => {
     const createdForDate = easternDateKey(new Date(pkg.generatedAtIso));
     // brain/27-policy-guard phase 7: guard every SKU row before any insert (dry run reports, writes nothing).
     const policyStep = await runPulsePolicyFilter(service, buildNotificationRows(pkg, createdForDate, skuScores), createdForDate);
-    const rows = policyStep.kept;
     const policy = pulsePolicySummary(policyStep);
+    // brain/63 phase 3: drop / status-only for already-auto levers, skip snoozed keys, update the live row per issue.
+    const choice = await planStoreChoices(service, policyStep.kept);
+    const rows = [...choice.plan.inserts, ...choice.quiet.status];
+    const proposalRows = choice.plan.inserts;
+    const liveRows = [...choice.plan.inserts, ...choice.plan.updates.map((u) => u.row)];
 
     if (dryRun) {
       // Read-only check of which keys already exist (re-run safety). Table may not exist yet.
@@ -3911,7 +3958,7 @@ Deno.serve(async (req) => {
       }
       const stored = new Set(alreadyStored);
       // Decision log: report only, insert nothing.
-      const { would_log, decision_check } = await countWouldLog(service, rows);
+      const { would_log, decision_check } = await countWouldLog(service, proposalRows);
       const profitDrift = await runProfitDriftForStore(service, true);
       return json({
         ok: true,
@@ -3929,6 +3976,7 @@ Deno.serve(async (req) => {
         profit_drift: profitDrift,
         policy,
         policy_warning_rows: policyStep.warnRows,
+        choice: choice.summary,
         rows,
       });
     }
@@ -3938,8 +3986,8 @@ Deno.serve(async (req) => {
     if (policyWarning.error) console.warn(LOG_PREFIX, "policy_warning_write_failed", policyWarning.error);
 
     // Empty or non-actionable day writes nothing to the bell, but the 14-day age rule still runs (phase 8).
-    if (rows.length === 0) {
-      const expiry = await runExpiry(service, createdForDate, rows);
+    if (rows.length === 0 && choice.plan.updates.length === 0) {
+      const expiry = await runExpiry(service, createdForDate, liveRows);
       const profitDrift = await runProfitDriftForStore(service, false);
       return json({
         ok: true,
@@ -3948,6 +3996,7 @@ Deno.serve(async (req) => {
         created_for_date: createdForDate,
         written: 0,
         skipped: "not_actionable",
+        choice: choice.summary,
         policy,
         policy_warning: policyWarning,
         expired_count: expiry.expired_count,
@@ -3959,7 +4008,8 @@ Deno.serve(async (req) => {
 
     // Decision log (phase 7): proposals first so new bell rows carry decision_id on insert.
     // Fails open: on any error the bell is still stored with decision_id null; the next run links it.
-    const decisions = await logStoreProposals(service, rows);
+    // Status-only rows (quiet auto levers) get no proposed decision; live issues update in place below.
+    const decisions = await logStoreProposals(service, proposalRows);
     const bellRows = rows.map((r) => {
       const decisionId = decisions.ids.get(r.dedupe_key);
       return decisionId ? { ...r, decision_id: decisionId } : r;
@@ -3967,10 +4017,17 @@ Deno.serve(async (req) => {
 
     // ignoreDuplicates => ON CONFLICT (dedupe_key) DO NOTHING: re-runs add no duplicates
     // and never reset dismissed_at / acted_at on rows Justin already handled.
-    const { data, error } = await service
-      .from("brain_notifications")
-      .upsert(bellRows, { onConflict: "dedupe_key", ignoreDuplicates: true })
-      .select("dedupe_key");
+    const { data, error } = bellRows.length
+      ? await service
+        .from("brain_notifications")
+        .upsert(bellRows, { onConflict: "dedupe_key", ignoreDuplicates: true })
+        .select("dedupe_key")
+      : { data: [], error: null };
+    // brain/63 phase 3: a later day updates the open row (same decision + bell) instead of a second live proposal.
+    const liveApplied = await applyLiveUpdates(service, choice.plan.updates);
+    if (liveApplied.errors.length) console.error(LOG_PREFIX, "live_issue_update_failed_open", liveApplied.errors.join(" | "));
+    // brain/63 phase 3: advisor digest -> one Needs-me row per suggestion (fails open).
+    const advisorSplit = await splitAdvisorDigest(service, { dryRun: false, actor: PULSE_ACTOR });
     if (error) {
       console.error(LOG_PREFIX, "store_failed", error.message);
       return json({ ok: false, error: "store_failed", detail: error.message }, 500);
@@ -3988,8 +4045,8 @@ Deno.serve(async (req) => {
       console.error(LOG_PREFIX, "decision_log_failed_open", decisions.errors.join(" | "));
     }
 
-    // Expiry (phase 8): after the store step; fails open (store still succeeds).
-    const expiry = await runExpiry(service, createdForDate, rows);
+    // Expiry (phase 8): after the store step; fails open (store still succeeds). Live = proposals + updated issues.
+    const expiry = await runExpiry(service, createdForDate, liveRows);
 
     // brain/11 phase 6: one admin digest push (light). Awaited so JSON carries push_error; never fails the store.
     const push = await sendActionDigest(service, supabaseUrl, cronSecret, freshAction, createdForDate);
@@ -4010,6 +4067,8 @@ Deno.serve(async (req) => {
       decisions_created: decisions.created,
       decisions_linked_existing: decisionsLinked,
       decision_errors: decisions.errors,
+      choice: { ...choice.summary, live_updated: liveApplied.updated, live_errors: liveApplied.errors },
+      advisor_split: advisorSplit,
       policy,
       policy_warning: policyWarning,
       expired_count: expiry.expired_count,

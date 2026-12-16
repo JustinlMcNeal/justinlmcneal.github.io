@@ -39,6 +39,7 @@
  * same as brainLog.ts / brainExperiment.ts).
  */
 
+import { snoozeKey } from "./brainChoiceCore.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   buildProposeEndPackage,
@@ -1155,6 +1156,11 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
       result.items.push(item);
       if (dryRun) continue;
 
+      // brain/63 phase 3: a Deny on Activity snoozes sku|propose_end for 14 days; skip while it is live (fails open).
+      if (!isTest) {
+        const sz = await service.from("brain_choice_snoozes").select("snooze_key, until").eq("snooze_key", snoozeKey(p.code, "propose_end")).gt("until", nowIso).limit(1);
+        if (!sz.error && Array.isArray(sz.data) && sz.data.length) { item.note = "snoozed (denied on Activity)"; continue; }
+      }
       const proposal = "Revive " + p.code + ": all levers done for cycle " + w.cycleKey + ". Consider ending the eBay listing (human decision only).";
       const fire = pkg.package.site_fire_sale_option;
       const rationale =
@@ -1199,6 +1205,12 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
         decisionId: decision.id,
         payload: {
           kind: "revive_propose_end",
+          // brain/63 phase 3: Approve/Deny on Activity. Approve = accepted + eBay link (never auto-end); Deny = 14-day snooze.
+          choice_kind: "propose_end",
+          propose_only: false,
+          auto_end: false,
+          snooze_key: snoozeKey(p.code, "propose_end"),
+          listing_id: str((p as Record<string, unknown>).ebay_listing_id) || null,
           cycle_key: w.cycleKey,
           experiment_id: str(latest.id),
           restock_recommendation: pkg.package.restock_recommendation,

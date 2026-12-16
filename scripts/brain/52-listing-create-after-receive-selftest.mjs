@@ -103,7 +103,7 @@ check("gate missing specifics", () => reason({ aspectsCheck: { ok: false, missin
 check("gate floor refused", () => reason({ floorOk: false }) === "floor_refused/price_floor");
 check("gate no stock", () => reason({ shape: { shape: "hold", reason: "no_stock", detail: "product_qty_0" } }) === "no_stock/product_qty_0");
 check("gate variation manual", () => reason({ shape: { shape: "hold", reason: "variation_manual", detail: "sku_collision" } }) === "variation_manual/sku_collision");
-check("gate first reason wins (cost before DNL)", () => reason({ landedCost: null, ebay_do_not_list: true }) === "missing_landed_cost/landed_cost_unknown");
+check("gate refuses DNL before a missing cost (brain/63 p3: refuse before guessing)", () => reason({ landedCost: null, ebay_do_not_list: true }) === "do_not_list/ebay_do_not_list");
 check("gate DNL before IP", () => reason({ ebay_do_not_list: true, name: "Labubu" }) === "do_not_list/ebay_do_not_list");
 check("gate group ok", () => C.evaluateGate({ ...base, shape: { shape: "group", variantIds: ["a", "b"], qty: 3 } }).ok === true);
 
@@ -203,7 +203,7 @@ check("auto runs the gate first and needs 2 before confirm + publish", () => { c
 check("LISTING_CREATE_AUTO_ACT is listing_create_auto", () => C.LISTING_CREATE_AUTO_ACT === "listing_create_auto");
 check("plan 28 confirm/publish gate on listing_create_auto only when auto opts are set", () => [CONFIRM, PUB].every((t) => /const gate = auto \? await loadListingCreateAutoGate\(service, 1\) : await loadActGate\(service, LISTING_CREATE_ACT_TYPE\);/.test(t)));
 check("manual confirm/publish routes pass no auto opts (manual Confirm unchanged)", () => /handleListingCreateConfirm\(createClient\(supabaseUrl, supabaseServiceKey\), body, admin\.userId, \{\s*supabaseUrl,\s*supabaseAnonKey,\s*authHeader,\s*\}\);/.test(HANDLE) && /handleListingCreatePublish\(createClient\(supabaseUrl, supabaseServiceKey\), body, admin\.userId, \{\s*supabaseUrl,\s*supabaseAnonKey,\s*authHeader,\s*\}\);/.test(HANDLE));
-check("package weight only on the auto path", () => /function autoPackageWeight\(auto\?: ListingCreateAutoOpts\)/.test(SA) && (CONFIRM.match(/\.\.\.autoPackageWeight\(auto\)/g) || []).length === 2 && /packageWeightFromGrams\(product\.weight_g\)/.test(AUTO));
+check("package weight only on the auto path", () => /function autoPackageWeight\(auto\?: ListingCreateAutoOpts\)/.test(SA) && (CONFIRM.match(/\.\.\.autoPackageWeight\(auto\)/g) || []).length === 2 && /packageWeightFromGrams\((product\.weight_g|weightG)\)/.test(AUTO) /* brain/63 p3: weightG = product grams, else logged guess */);
 
 // Order: ladder -> go-live -> gate -> taxonomy -> preview -> confirm -> publish
 const at = (re) => { const m = re.exec(AUTO); return m ? m.index : -1; };
@@ -215,7 +215,7 @@ check("go-live read from brain_listing_create_config.go_live_at", () => /const L
 check("proof_resume only bypasses go-live for a draft resume", () => /const proofBypass = proofResume && ladder\.action === "resume_publish";/.test(AUTO));
 check("pure core gate in README order (evaluateGate) before taxonomy", () => { const g = at(/evaluateGate\(\{/); const t = at(/callListingCreateTaxonomy\(/); return g > 0 && t > g; });
 check("order: ladder < go-live < gate < category < aspects < preview < confirm < publish", () => {
-  const xs = [at(/existingListingAction\(/), at(/isGoLiveEligible\(/), at(/evaluateGate\(/), at(/chooseCategory\(/), at(/action: "get_aspects"/), at(/handleListingCreatePreview\(service, previewBody\)/), at(/handleListingCreateConfirm\(service, \{ notification_id: notificationId, category_id: category\.categoryId \}/), at(/handleListingCreatePublish\(service, \{ act_log_id: actLogId \}/)];
+  const xs = [at(/existingListingAction\(/), at(/isGoLiveEligible\(/), at(/evaluateGate\(/), at(/chooseCategory\(/), at(/action: "get_aspects"/), at(/handleListingCreatePreview\(service, previewBody(, autofill)?\)/), at(/handleListingCreateConfirm\(service, \{ notification_id: notificationId, category_id: category\.categoryId \}/), at(/handleListingCreatePublish\(service, \{ act_log_id: actLogId \}/)];
   return xs.every((x, i) => x > 0 && (i === 0 || x > xs[i - 1]));
 });
 check("category order: product, peers, taxonomy suggest_category", () => /chooseCategory\(\{ productCategoryId: ownCategory \|\| null, peers, suggestions \}\)/.test(AUTO) && /action: "suggest_category"/.test(AUTO) && /\.eq\("ebay_status", "active"\)/.test(AUTO));

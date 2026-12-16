@@ -12,6 +12,7 @@
 
 import { getSb, escHtml, easternDateKey, isMissingRelation } from "./client.js";
 import { automationsSectionHtml, wireAutomations } from "./crewAutomations.js";
+import { isRecordChoice } from "./activityChoiceKind.js";
 
 const VIEW = "v_brain_dept_scoreboard";
 const VIEW_COLUMNS = [
@@ -61,7 +62,7 @@ export function hasConfirmStep(row) {
   if (row?.theme === "listing_draft") return p.kind === "text" && p.propose_only !== true && p.apply !== false;
   if (row?.theme === "price_draft") return PRICE_LEVERS.includes(p.lever);
   if (row?.theme === "bundle_draft") return p.kind === "buy2_discount" || p.kind === "new_pack";
-  return false;
+  return isRecordChoice(row); // plan 63: season tilt / propose-end / fillable parcel / advisor item (choice_preview first)
 }
 
 export function confirmHref(id) {

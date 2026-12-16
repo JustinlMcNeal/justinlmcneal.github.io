@@ -238,6 +238,12 @@ export type GateResult =
 export function evaluateGate(g: GateInput): GateResult {
   const photos = filterRealPhotos(g.photoUrls);
   const w = num(g.weight_g);
+  // brain/63-activity-choices phase 3: refusals come first, so a do-not-list SKU with a missing cost (KK-0005)
+  // refuses do_not_list instead of holding on cost. Listing create callers treat these as refusals, not holds.
+  if (g.ebay_do_not_list === true) return { ok: false, reason: "do_not_list", detail: "ebay_do_not_list" };
+  if (g.is_backorder === true) return { ok: false, reason: "backorder", detail: "site_only_backorder" };
+  const ipFirst = matchIpRisk(g.name);
+  if (ipFirst.risk) return { ok: false, reason: "ip_risk", detail: String(ipFirst.term) };
   if (!str(g.name)) return { ok: false, reason: "product_not_ready", detail: "missing_name" };
   if (w === null || w <= 0) return { ok: false, reason: "product_not_ready", detail: "missing_weight" };
   if (!photos.length) return { ok: false, reason: "product_not_ready", detail: "no_real_photo" };

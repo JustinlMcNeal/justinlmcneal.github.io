@@ -8,6 +8,7 @@
  * preview/confirm modes and bell dismiss. No other writes. Copy comes from activityCopy.js (pure).
  * Phase 13: soft-refetch page 1 every 30s while #activity is open and the browser tab is visible
  * (brainSoftRefresh.js); keeps filters, open rows and scroll. Supabase reads only, no AI.
+ * Plan 63 phase 2: bucket pills, Needs-me facts, Fix / Leave off, same-lever batch (activityChoices.js); bell helpers in activityBell.js.
  */
 
 import { describe, beforeAfterLines, parseMaybeJson, skuListingUrl, holdInfo } from "./activityCopy.js";
@@ -15,6 +16,11 @@ import { thumbsHtml } from "./activityThumbs.js";
 import { renderEmpty, renderWaits } from "./empty.js";
 import { startSoftRefresh } from "./brainSoftRefresh.js";
 import { ACTIVITY_FOCUS_EVENT, focusFilters, takeActivityFocus } from "./brainJump.js";
+import { activityBucket, filterByBucket, BUCKET_LABELS } from "./activityBucket.js";
+import { bucketCounts, bucketPillsHtml, choiceFactsHtml, batchLever, batchBarHtml, batchState, holdChoice, holdChoiceHtml, selectHtml, checkHtml } from "./activityChoices.js";
+import { notifFor, choiceFor, noChoiceReason, noChoiceHtml, previewBody, previewOk, confirmBody, loadNotifs, choiceHtml } from "./activityBell.js";
+export { notifFor, choiceFor, noChoiceReason, noChoiceHtml, previewBody, previewOk, confirmBody, loadNotifs, choiceHtml };
+import { afterConfirmBody, denyBody, denyMsgFor, doneMsgFor } from "./activityChoiceKind.js";
 
 export const PAGE = 50;
 export const VIEW = "v_brain_activity";
@@ -150,7 +156,7 @@ function safeUrl(u) {
 }
 
 /** One feed line + expand. Every string escaped. */
-export function rowHtml(row, product, choice, cs, noChoice) {
+export function rowHtml(row, product, choice, cs, noChoice, extra = "") {
   const d = describe(row);
   const kind = String(row.kind || "");
   const skuUrl = row.sku ? skuListingUrl(row, product) : "";
@@ -175,7 +181,7 @@ export function rowHtml(row, product, choice, cs, noChoice) {
     '<p class="text-sm font-semibold text-gray-900 break-words">' + esc(d.title) + "</p>" +
     (d.summary ? '<p class="text-xs text-gray-700 break-words">' + esc(d.summary) + "</p>" : "") +
     '<p class="mt-0.5 text-[11px] text-gray-500 break-words">' + meta + "</p>" +
-    choiceHtml(choice, cs) +
+    (extra || "") + choiceHtml(choice, cs) +
     (choice ? "" : noChoiceHtml(noChoice)) +
     "</div>" +
     '<span class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ' + (CHIP_CLASS[d.chip] || CHIP_CLASS.info) + '">' + esc(d.chip) + "</span>" +
@@ -191,161 +197,6 @@ export function rowHtml(row, product, choice, cs, noChoice) {
     (raw ? '<p class="text-[10px] text-gray-400 break-words">' + esc(raw) + "</p>" : "") +
     "</div></details></li>"
   );
-}
-
-/* ── Phase 9: inline Approve / Deny ───────────────────────────────────
- * Reuses the bell: same brain_notifications row, same brain-safe-act preview/confirm modes
- * (adminNav run*Preview / run*Confirm), same dismiss (dismissed_at). No second approval system.
- * Which rows: open bell item with a confirm step (crewMobile hasConfirmStep). Never propose_only holds. */
-
-/** Linked bell row: notice rows carry the notification id as ref_id; proposals link by decision_id. */
-export function notifFor(row, notifs) {
-  if (!row || !notifs) return null;
-  if (row.kind === "notice" && row.ref_id != null) return notifs.byId[String(row.ref_id)] || null;
-  if (row.kind === "proposal" && row.decision_id != null) return notifs.byDecision[String(row.decision_id)] || null;
-  return null;
-}
-
-/** { nid, theme } when the row gets Approve/Deny, else null. hasConfirm = crewMobile hasConfirmStep. */
-export function choiceFor(row, notif, hasConfirm) {
-  if (!row || !notif || typeof hasConfirm !== "function") return null;
-  if (holdInfo(row)) return null; // phase 10: holds / info rows are never a choice
-  if (notif.dismissed_at || notif.acted_at) return null;
-  if (row.kind === "proposal" && String(row.status || "").toLowerCase() !== "proposed") return null;
-  const p = notif.payload && typeof notif.payload === "object" ? notif.payload : {};
-  if (p.propose_only === true || p.apply === false || notif.theme === "bundle_listing_hold") return null;
-  if (!hasConfirm(notif)) return null;
-  return { nid: String(notif.id), theme: String(notif.theme || "") };
-}
-
-/**
- * Plain-English reason an open proposal row has no Approve/Deny, else "".
- * notifsLoaded = the bell read finished (false while unknown, so no wrong chip).
- */
-export function noChoiceReason(row, notif, hasConfirm, notifsLoaded = true) {
-  if (!row || row.kind !== "proposal" || String(row.status || "").toLowerCase() !== "proposed") return "";
-  if (choiceFor(row, notif, hasConfirm)) return "";
-  if (row.is_test === true) return "Test row, nothing to approve";
-  if (!notifsLoaded) return "Couldn't check the bell for an approval, reload the page";
-  if (/^Experiment /.test(String(row.title_raw || ""))) return "Experiment record, nothing to approve";
-  const hold = holdInfo(row);
-  if (hold && !notif) return hold.type === "bundle_hold" ? "On hold until fixed, nothing to approve" : "Info only, nothing to approve";
-  if (!notif) return row.decision_id == null ? "Info only, nothing to approve" : "No open approval item in the bell, nothing to approve";
-  const p = notif.payload && typeof notif.payload === "object" ? notif.payload : {};
-  if (p.kind === "bundle_listing_hold" || p.kind === "listing_create_hold" || notif.theme === "bundle_listing_hold") return "On hold until fixed, nothing to approve";
-  if (p.propose_only === true || p.apply === false) return "Info only, nothing to approve";
-  if (typeof hasConfirm === "function" && !hasConfirm(notif)) return "Info only, nothing to approve";
-  return "Info only, nothing to approve";
-}
-
-export function noChoiceHtml(reason) {
-  if (!reason) return "";
-  return '<p class="mt-1.5"><span class="inline-block rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-600" data-activity-no-choice>' + esc(reason) + "</span></p>";
-}
-/** Bell preview body (mirrors adminNav). null = theme has no preview (bundle); {error} = incomplete draft. */
-export function previewBody(n) {
-  const p = n?.payload && typeof n.payload === "object" ? n.payload : {};
-  if (n?.theme === "stock_sync") return { mode: "preview", notification_id: n.id };
-  if (n?.theme === "listing_draft") {
-    if (!p.product_id || !p.lever || typeof p.after_text !== "string" || !p.after_text) return { error: "listing_draft_incomplete" };
-    const b = { mode: "listing_preview", product_id: p.product_id, lever: p.lever, after_text: p.after_text };
-    if (p.is_test === true) b.is_test = true;
-    return b;
-  }
-  if (n?.theme === "price_draft") {
-    const t = p.target && typeof p.target === "object" ? p.target : {};
-    const b = { mode: "price_preview", product_id: p.product_id, lever: p.lever };
-    if (p.lever === "ebay_price") b.price_cents = t.price_cents;
-    else if (p.lever === "ebay_ads") b.ad_pct = t.ad_pct;
-    else if (p.lever === "best_offer") b.best_offer = t.best_offer;
-    const v = p.lever === "ebay_price" ? b.price_cents : p.lever === "ebay_ads" ? b.ad_pct : b.best_offer;
-    if (!p.product_id || v === null || v === undefined || v === "") return { error: "price_draft_incomplete" };
-    if (p.current_best_offer && typeof p.current_best_offer === "object") b.current_best_offer = p.current_best_offer;
-    if (p.bundle_profit !== null && p.bundle_profit !== undefined && Number.isFinite(Number(p.bundle_profit))) b.bundle_profit = Number(p.bundle_profit);
-    if (p.is_test === true) b.is_test = true;
-    return b;
-  }
-  return null;
-}
-
-/** True when a preview response is the one the bell accepts for that theme. */
-export function previewOk(n, res) {
-  if (!res || !res.ok) return false;
-  if (n?.theme === "stock_sync") return res.mode === "preview";
-  if (n?.theme === "listing_draft") return res.mode === "listing_preview" && res.kind === "text" && Boolean(res.notification_id);
-  if (n?.theme === "price_draft") return res.mode === "price_preview" && Boolean(res.notification_id);
-  return false;
-}
-
-/** Bell confirm body. Listing/price confirm the notification id the preview returned. */
-export function confirmBody(n, preview) {
-  const id = (preview && preview.notification_id) || n?.id;
-  if (n?.theme === "stock_sync") return { mode: "confirm", notification_id: n.id };
-  if (n?.theme === "listing_draft") return { mode: "listing_confirm", notification_id: id };
-  if (n?.theme === "price_draft") return { mode: "price_confirm", notification_id: id };
-  if (n?.theme === "bundle_draft") {
-    const k = n.payload && n.payload.kind;
-    if (k === "new_pack") return { mode: "bundle_confirm_create", notification_id: n.id };
-    if (k === "buy2_discount") return { mode: "bundle_confirm_discount", notification_id: n.id };
-  }
-  return null;
-}
-
-/** One cheap read: bell rows linked to this page (notice ref_id or open proposal decision_id). */
-export async function loadNotifs(sb, rows) {
-  const out = { byId: {}, byDecision: {} };
-  const ids = [...new Set((rows || []).filter((r) => r?.kind === "notice" && r.ref_id != null).map((r) => String(r.ref_id)))];
-  const dids = [...new Set((rows || []).filter((r) => r?.kind === "proposal" && r.decision_id != null &&
-    String(r.status || "").toLowerCase() === "proposed").map((r) => String(r.decision_id)))];
-  const clean = (a) => a.filter((v) => /^[A-Za-z0-9-]+$/.test(v));
-  const parts = [];
-  if (clean(ids).length) parts.push("id.in.(" + clean(ids).join(",") + ")");
-  if (clean(dids).length) parts.push("decision_id.in.(" + clean(dids).join(",") + ")");
-  if (!parts.length) return out;
-  try {
-    const { data, error } = await sb.from("brain_notifications")
-      .select("id, theme, sku, payload, decision_id, dismissed_at, acted_at").or(parts.join(","));
-    if (error || !Array.isArray(data)) { out.failed = true; return out; }
-    for (const n of data) {
-      if (!n || n.id == null) continue;
-      out.byId[String(n.id)] = n;
-      if (n.decision_id != null && !n.dismissed_at && !n.acted_at) out.byDecision[String(n.decision_id)] = n;
-    }
-  } catch { out.failed = true; /* buttons just do not show */ }
-  return out;
-}
-
-const BTN = "inline-flex min-h-[44px] min-w-[88px] items-center justify-center rounded-lg px-3 text-sm font-bold active:opacity-80 disabled:opacity-50";
-
-/** Approve/Deny strip for the summary line. cs = { phase, msg }. */
-export function choiceHtml(choice, cs) {
-  if (!choice) return "";
-  const st = cs || { phase: "idle" };
-  const busy = st.phase === "loading";
-  const done = st.phase === "done";
-  const msgCls = st.phase === "error" ? "text-red-700" : done ? "text-emerald-700" : "text-gray-700";
-  return '<div class="mt-2 flex flex-wrap items-center gap-2" data-activity-choice="' + esc(choice.nid) + '">' +
-    (done ? "" :
-      '<button type="button" data-act-approve="' + esc(choice.nid) + '" class="' + BTN + ' bg-black text-white"' + (busy ? " disabled" : "") + ">" +
-        (st.phase === "preview" ? "Confirm change" : "Approve") + "</button>" +
-      '<button type="button" data-act-deny="' + esc(choice.nid) + '" class="' + BTN + ' border border-gray-300 bg-white text-gray-800"' + (busy ? " disabled" : "") + ">Deny</button>") +
-    (st.msg ? '<p class="w-full text-xs ' + msgCls + ' break-words">' + esc(st.msg) + "</p>" : "") +
-    "</div>";
-}
-
-function opt(value, label, cur) {
-  return '<option value="' + esc(value) + '"' + (String(cur) === String(value) ? " selected" : "") + ">" + esc(label) + "</option>";
-}
-
-function selectHtml(name, label, values, cur, labels = {}) {
-  return '<label class="flex min-w-0 flex-col text-[11px] font-bold uppercase text-gray-500">' + esc(label) +
-    '<select data-filter="' + name + '" class="mt-0.5 w-full rounded border border-gray-300 bg-white px-1.5 py-1 text-xs font-normal normal-case text-gray-900">' +
-    opt("", "All", cur) + values.map((v) => opt(v, labels[v] || v, cur)).join("") + "</select></label>";
-}
-
-function checkHtml(name, label, on) {
-  return '<label class="inline-flex items-center gap-1.5 text-xs text-gray-700">' +
-    '<input type="checkbox" data-filter="' + name + '"' + (on ? " checked" : "") + "> " + esc(label) + "</label>";
 }
 
 export function filtersHtml(f) {
@@ -385,25 +236,49 @@ export async function mount(panel, opts = {}) {
     sb = client.getSb();
   }
   const state = { f: defaultFilters(opts.now), rows: [], more: false, offset: 0, loading: false, seq: 0, products: {},
-    notifs: { byId: {}, byDecision: {} }, choice: new Map(), hasConfirm: undefined };
+    notifs: { byId: {}, byDecision: {} }, choice: new Map(), hasConfirm: undefined,
+    bucket: "", batch: new Map(), batching: false, batchMsg: "", holds: new Set(), autoFill: 0 };
 
   function paint(body) {
-    panel.innerHTML = filtersHtml(state.f) + '<div data-activity-body>' + body + "</div>";
+    panel.innerHTML = filtersHtml(state.f) + bucketPillsHtml(state.bucket, bucketCounts(state.rows)) + barHtml() +
+      '<div data-activity-body>' + body + "</div>";
+  }
+
+  function barHtml() {
+    return batchBarHtml([...state.batch].map(([nid, lever]) => ({ nid, lever })), state.batching, state.batchMsg);
+  }
+
+  function paintBar() {
+    const el = panel.querySelector ? panel.querySelector("[data-activity-batchbar]") : null;
+    if (el && el.outerHTML !== undefined) el.outerHTML = barHtml(); else paint(listHtml());
+  }
+
+  /** Bucket filter is client-side: pull up to 5 more pages while the filtered list is short. */
+  function fill() {
+    if (state.bucket && state.more && !state.loading && state.autoFill < 5 && filterByBucket(state.rows, state.bucket).length < 15) { state.autoFill++; load(true); }
   }
 
   function listHtml() {
-    if (!state.rows.length) {
+    const vis = filterByBucket(state.rows, state.bucket);
+    const more = state.more ? '<div class="mt-3 text-center"><button type="button" data-activity-more class="min-h-[44px] rounded border-2 border-black bg-white px-4 py-1.5 text-xs font-black uppercase">Load 50 more</button></div>' : "";
+    if (!vis.length) {
+      const lbl = state.bucket ? BUCKET_LABELS[state.bucket] || state.bucket : "";
       return '<div class="rounded-xl border border-dashed border-gray-300 bg-gray-50 p-6 text-center">' +
-        '<p class="text-sm font-bold text-gray-700">Nothing matches these filters.</p>' +
-        '<p class="mt-1 text-xs text-gray-500">Widen the dates, or turn on noise / test rows.</p></div>';
+        '<p class="text-sm font-bold text-gray-700">' + (state.rows.length && lbl ? "Nothing under " + lbl + " in the rows loaded so far." : "Nothing matches these filters.") + "</p>" +
+        '<p class="mt-1 text-xs text-gray-500">Widen the dates, or turn on noise / test rows.</p></div>' + more;
     }
-    return '<ul class="space-y-1.5">' + state.rows.map((r) => {
+    state.holds = new Set();
+    return '<ul class="space-y-1.5">' + vis.map((r) => {
       const nt = notifFor(r, state.notifs);
       const ch = state.hasConfirm ? choiceFor(r, nt, state.hasConfirm) : null;
-      const why = ch ? "" : noChoiceReason(r, nt, state.hasConfirm, state.notifsLoaded !== false);
-      return rowHtml(r, state.products[r.sku], ch, ch ? state.choice.get(ch.nid) : null, why);
-    }).join("") + "</ul>" +
-      (state.more ? '<div class="mt-3 text-center"><button type="button" data-activity-more class="rounded border-2 border-black bg-white px-4 py-1.5 text-xs font-black uppercase">Load 50 more</button></div>' : "");
+      const hc = ch ? null : holdChoice(r, nt);
+      if (hc && hc.nid) state.holds.add(hc.nid);
+      if (ch) { ch.lever = batchLever(r, nt); ch.checked = state.batch.has(ch.nid); }
+      const why = ch || hc ? "" : noChoiceReason(r, nt, state.hasConfirm, state.notifsLoaded !== false);
+      const extra = (ch || activityBucket(r) === "needs_me" ? choiceFactsHtml(r, nt) : "") +
+        (hc ? holdChoiceHtml(hc, hc.nid ? state.choice.get(hc.nid) : null) : "");
+      return rowHtml(r, state.products[r.sku], ch, ch ? state.choice.get(ch.nid) : null, why, extra);
+    }).join("") + "</ul>" + more;
   }
 
   async function load(append) {
@@ -444,7 +319,9 @@ export async function mount(panel, opts = {}) {
     state.rows = append ? state.rows.concat(res.rows) : res.rows;
     state.offset = offset + res.rows.length;
     state.more = res.more;
+    if (!append) state.autoFill = 0;
     paint(listHtml());
+    fill();
   }
 
   async function getHasConfirm() {
@@ -467,7 +344,7 @@ export async function mount(panel, opts = {}) {
   function setChoice(nid, cs) {
     state.choice.set(nid, cs);
     const box = panel.querySelector ? panel.querySelector('[data-activity-choice="' + String(nid).replace(/["\\]/g, "") + '"]') : null;
-    if (box && box.outerHTML !== undefined) box.outerHTML = choiceHtml({ nid }, cs);
+    if (box && box.outerHTML !== undefined) box.outerHTML = state.holds.has(nid) ? holdChoiceHtml({ nid }, cs) : choiceHtml({ nid }, cs);
     else paint(listHtml());
   }
 
@@ -495,24 +372,46 @@ export async function mount(panel, opts = {}) {
     setChoice(nid, { phase: "loading", preview: cs.preview, msg: "Applying…" });
     const r = await safeAct(body);
     if (r && r.ok && r.data && r.data.mode === body.mode) {
-      setChoice(nid, { phase: "done", msg: "Approved and applied." });
-      setTimeout(() => load(false), 1200);
+      const ac = afterConfirmBody(n, body.mode); if (ac) await safeAct(ac); // plan 63: close the under-$2 row
+      setChoice(nid, { phase: "done", msg: doneMsgFor(r.data) });
+      if (!state.batching) setTimeout(() => load(false), 1200);
     } else {
       setChoice(nid, { phase: "error", preview: cs.preview, msg: (r && r.message) || "Confirm failed." });
     }
   }
 
-  async function deny(nid) {
+  async function deny(nid, doneMsg) {
     const cs = state.choice.get(nid) || { phase: "idle" };
     if (cs.phase === "loading" || cs.phase === "done") return;
     setChoice(nid, { phase: "loading", msg: "Denying…" });
-    let ok = false;
-    try {
-      const { error } = await sb.from("brain_notifications").update({ dismissed_at: new Date().toISOString() }).eq("id", nid);
-      ok = !error;
-    } catch { ok = false; }
-    if (ok) { setChoice(nid, { phase: "done", msg: "Denied (dismissed in the bell)." }); setTimeout(() => load(false), 1200); }
+    // plan 63: choice_deny = dismiss + 14-day snooze; older deploys fall back to the plain bell dismiss.
+    const r = await safeAct(denyBody({ id: nid })).catch(() => null);
+    let ok = !!(r && r.ok && r.data && r.data.ok);
+    if (!ok) try { ok = !(await sb.from("brain_notifications").update({ dismissed_at: new Date().toISOString() }).eq("id", nid)).error; } catch { ok = false; }
+    if (ok) { setChoice(nid, { phase: "done", msg: doneMsg || (r && r.data ? denyMsgFor(r.data) : "Denied (dismissed in the bell).") }); if (!state.batching) setTimeout(() => load(false), 1200); }
     else setChoice(nid, { phase: "error", msg: "Deny failed. Try Dismiss in the bell." });
+  }
+
+  /** Same-lever batch: runs each row through the normal approve (preview, then confirm) or deny. */
+  async function runBatch(kind) {
+    const sel = [...state.batch].map(([nid, lever]) => ({ nid, lever }));
+    if (state.batching || !batchState(sel).ok) return;
+    if (kind === "approve" && typeof window !== "undefined" && window.confirm &&
+      !window.confirm("Approve " + sel.length + " " + sel[0].lever + " changes? Each one still runs its own preview first.")) return;
+    state.batching = true;
+    state.batchMsg = (kind === "approve" ? "Approving " : "Denying ") + sel.length + "…";
+    paintBar();
+    let ok = 0;
+    for (const s of sel) {
+      if (kind === "deny") await deny(s.nid);
+      else { await approve(s.nid); if (state.choice.get(s.nid)?.phase === "preview") await approve(s.nid); }
+      if (state.choice.get(s.nid)?.phase === "done") ok++;
+    }
+    state.batching = false;
+    state.batch = new Map();
+    state.batchMsg = ok + " of " + sel.length + (kind === "approve" ? " approved." : " denied.");
+    paintBar();
+    setTimeout(() => load(false), 1200);
   }
 
   function readInput(el) {
@@ -528,7 +427,7 @@ export async function mount(panel, opts = {}) {
 
   /** Phase 13: quiet re-read of page 1. Skips while loading, after "Load more", mid-choice, or while typing a filter. */
   async function soft() {
-    if (state.loading || state.offset > PAGE) return;
+    if (state.loading || state.batching || state.offset > PAGE) return;
     for (const cs of state.choice.values()) if (cs && (cs.phase === "loading" || cs.phase === "preview")) return;
     const ae = typeof document !== "undefined" ? document.activeElement : null;
     if (ae && panel.contains && panel.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName || "")) return;
@@ -559,6 +458,21 @@ export async function mount(panel, opts = {}) {
   panel.addEventListener("click", (e) => {
     const t = e.target;
     const pick = (attr) => (t?.closest ? t.closest("[" + attr + "]") : null);
+    const bk = pick("data-activity-bucket");
+    if (bk) { const v = bk.getAttribute("data-activity-bucket"); state.bucket = v === "all" ? "" : v; state.autoFill = 0; paint(listHtml()); fill(); return; }
+    const lab = t?.closest ? t.closest("label") : null;
+    const bx = pick("data-act-batch") || (lab && lab.querySelector ? lab.querySelector("[data-act-batch]") : null);
+    if (bx) { // summary would toggle the row; set the box ourselves
+      e.preventDefault(); e.stopPropagation();
+      const nid = bx.getAttribute("data-act-batch"), on = !state.batch.has(nid);
+      if (on) state.batch.set(nid, bx.getAttribute("data-lever") || ""); else state.batch.delete(nid);
+      state.batchMsg = ""; setTimeout(() => { bx.checked = on; }, 0); paintBar(); return;
+    }
+    if (pick("data-act-batch-approve")) { runBatch("approve"); return; }
+    if (pick("data-act-batch-deny")) { runBatch("deny"); return; }
+    if (pick("data-act-batch-clear")) { state.batch = new Map(); state.batchMsg = ""; paint(listHtml()); return; }
+    const lv = pick("data-act-leave");
+    if (lv) { e.preventDefault(); e.stopPropagation(); deny(lv.getAttribute("data-act-leave"), "Left off (dismissed in the bell)."); return; }
     const ap = pick("data-act-approve");
     const dn = pick("data-act-deny");
     if (ap || dn) {
@@ -571,7 +485,7 @@ export async function mount(panel, opts = {}) {
     const more = t?.closest ? t.closest("[data-activity-more]") : (t?.dataset && "activityMore" in t.dataset ? t : null);
     if (more && !state.loading) { load(true); return; }
     const reset = t?.closest ? t.closest("[data-activity-reset]") : (t?.dataset && "activityReset" in t.dataset ? t : null);
-    if (reset) { state.f = defaultFilters(opts.now); load(false); }
+    if (reset) { state.f = defaultFilters(opts.now); state.bucket = ""; load(false); }
   });
 
   // Plan 57 phase 4: Performance chart markers deep-link here (SKU + day).

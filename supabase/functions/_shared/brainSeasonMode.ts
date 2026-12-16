@@ -5,6 +5,8 @@
 // brain_seasons row is not touched. Never calls a marketplace. Never inserts brain_experiments.
 import { clampShare, seasonState, SHARE_MAX, SHARE_MIN, type SeasonRow } from "./brainSeason.ts";
 import { buildSeasonProposals, SEASON_LEVER, type SeasonProposal, type SeasonSku } from "./brainSeasonProposals.ts";
+// brain/63-activity-choices phase 3: season tilt = one Approve/Deny per open season; Deny snoozes 14 days; one live row.
+import { isSnoozed, seasonIssueKey, seasonSnoozeKey, type SnoozeRow } from "./brainChoiceCore.ts";
 
 export const SEASON_SCAN_MODE = "season_scan";
 export const SEASON_UPSERT_MODE = "season_upsert";
@@ -47,6 +49,8 @@ export function seasonBellRows(proposals: SeasonProposal[], etDate: string) {
     const payload = {
       season_slug: slug, state: head.state, lever: SEASON_LEVER, apply: false,
       url: "/pages/admin/seasons.html",
+      // Tilt is a real choice (Approve previews the hand-off, nothing auto-applies); post-season stop stays a note.
+      ...(theme === "season_tilt" ? { choice_kind: "season_tilt", propose_only: false, snooze_key: seasonSnoozeKey(slug), auto_apply: false } : {}),
       proposals: list.map((p) => ({ theme: p.theme, kind: p.kind, title: p.title, body: p.body, target_plans: p.target_plans, payload: p.decision.payload })),
     };
     out.push({
@@ -54,13 +58,15 @@ export function seasonBellRows(proposals: SeasonProposal[], etDate: string) {
       bell: {
         dedupe_key: key, theme, severity: "info", sku: null,
         title: head.title, detail: list.map((p) => p.body).join(" | "),
-        propose: "Proposal only. Plans 13-17 confirm; nothing is applied.",
+        propose: theme === "season_tilt"
+          ? "Approve previews, then hands this tilt to the existing plan 49 / 15 / 53 paths. Nothing is written to eBay by Approve. Deny snoozes it 14 days."
+          : "Proposal only. Plans 13-17 confirm; nothing is applied.",
         payload, created_for_date: etDate,
       },
       decision: {
         actor: SEASON_ACTOR, lever: SEASON_LEVER, usage_class: "light", status: "proposed",
         proposal: head.title, rationale: "season " + slug + " " + head.state + " on " + etDate,
-        metrics_before: payload, dedupe_key: key,
+        metrics_before: payload, dedupe_key: key, issue_key: seasonIssueKey(slug),
       },
     });
   }
@@ -91,7 +97,33 @@ export async function runSeasonScan(sb: Sb, opts: { dryRun: boolean; today?: str
   const proposed: Record<string, unknown>[] = [];
   const skipped: Record<string, unknown>[] = [];
   let written = 0;
+  // Deny snoozes (fail open: table missing -> none) and the open live row per season (update, not a second copy).
+  let snoozes: SnoozeRow[] = [];
+  try {
+    const sz = await sb.from("brain_choice_snoozes").select("snooze_key, until").gt("until", new Date().toISOString()).limit(500);
+    if (!sz.error) snoozes = (sz.data || []) as SnoozeRow[];
+  } catch { snoozes = []; }
   for (const b of bells) {
+    if (isSnoozed(seasonSnoozeKey(b.slug), snoozes, Date.now())) { skipped.push({ slug: b.slug, reason: "snoozed" }); continue; }
+    if (!opts.dryRun) {
+      const nowIso = new Date().toISOString();
+      let cur: any = null; // fail open: lookup error -> the normal insert path (dedupe_key still blocks same-day copies)
+      try {
+        const ob = await sb.from("brain_notifications").select("id, dedupe_key, decision_id, title, detail, payload, created_at")
+          .eq("theme", b.bell.theme).eq("payload->>season_slug", b.slug).is("dismissed_at", null).is("acted_at", null)
+          .order("created_at", { ascending: false }).limit(1);
+        cur = !ob.error && Array.isArray(ob.data) && ob.data.length ? ob.data[0] : null;
+      } catch { cur = null; }
+      if (cur && cur.dedupe_key !== b.bell.dedupe_key) {
+        const prev = cur.payload && typeof cur.payload === "object" ? cur.payload : {};
+        const hist = Array.isArray(prev.history) ? prev.history : [];
+        const changed = cur.title !== b.bell.title || cur.detail !== b.bell.detail;
+        const payload = { ...(b.bell.payload as Record<string, unknown>), history: changed ? [{ at: cur.created_at ?? null, title: cur.title ?? null, detail: cur.detail ?? null }, ...hist].slice(0, 10) : hist, live_since: prev.live_since ?? cur.created_at ?? null, last_seen: nowIso };
+        const up = await sb.from("brain_notifications").update({ title: b.bell.title, detail: b.bell.detail, propose: b.bell.propose, payload, created_at: nowIso, created_for_date: etDate }).eq("id", cur.id);
+        if (!up.error && cur.decision_id) await sb.from("brain_decisions").update({ ts: nowIso, proposal: b.decision.proposal, rationale: b.decision.rationale }).eq("id", cur.decision_id).eq("status", "proposed");
+        if (!up.error) { proposed.push({ slug: b.slug, dedupe_key: b.bell.dedupe_key, theme: b.bell.theme, decision_id: cur.decision_id ?? null, bell_written: false, live_updated: true }); continue; }
+      }
+    }
     if (opts.dryRun) { proposed.push({ slug: b.slug, dedupe_key: b.bell.dedupe_key, theme: b.bell.theme, decision_id: null, bell_written: false }); continue; }
     let decisionId: string;
     try { decisionId = (await deps.insertDecision(sb, b.decision)).id; } catch (e) { skipped.push({ slug: b.slug, reason: "decision_failed", detail: errMsg(e) }); continue; }

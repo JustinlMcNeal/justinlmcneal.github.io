@@ -35,7 +35,7 @@ export const REFUSE_REASON_ORDER = [
 export type RefuseReason = (typeof REFUSE_REASON_ORDER)[number];
 
 /** Holds: the pack waits with one bell per Eastern day. */
-export const HOLD_REASON_ORDER = ["no_real_photos", "no_stock", "missing_required_field"] as const;
+export const HOLD_REASON_ORDER = ["no_real_photos", "no_stock", "missing_required_field", "variation_pack_needed", "pack_qty_unsynced"] as const;
 export type HoldReason = (typeof HOLD_REASON_ORDER)[number];
 
 /** Skips: not a candidate yet (or already done). No bell. */
@@ -387,4 +387,31 @@ export function estimatePackQtyFromMembers(members: ReadonlyArray<{ available: u
     packs = packs === null ? n : Math.min(packs, n);
   }
   return packs;
+}
+
+// ---------------------------------------------------------------------------
+// brain/63-activity-choices phase 3: true hold reasons (no fake "missing field").
+// ---------------------------------------------------------------------------
+
+/**
+ * A member with several active variants cannot be a single-variant pack: hold as variation_pack_needed (the pack must
+ * be a variation pack, one per color) instead of missing_required_field. 0 active variants = no_stock (nothing to sell).
+ */
+export function variantPackReason(code: unknown, activeVariants: number): { reason: HoldReason; detail: string } | null {
+  const n = isNum(activeVariants) ? Math.max(0, Math.floor(activeVariants)) : 0;
+  if (n === 1) return null;
+  if (n === 0) return { reason: "no_stock", detail: normCode(code) + " has no active variant" };
+  return { reason: "variation_pack_needed", detail: normCode(code) + " has " + n + " active variants; needs a variation pack (one per color), not a single 2-pack" };
+}
+
+/**
+ * Pack stock hold with the true reason. Plan 48 pack qty > 0 -> null (no hold). Pack qty 0 while the members could
+ * fill packs -> pack_qty_unsynced (virtual bundle not live yet); members really empty -> no_stock. Never lists at 0.
+ */
+export function packStockHold(packQty: number | null, memberEstimate: number | null): { reason: HoldReason; detail: string } | null {
+  if (packQty !== null && packQty > 0) return null;
+  if (memberEstimate !== null && memberEstimate > 0) {
+    return { reason: "pack_qty_unsynced", detail: "members cover " + memberEstimate + " pack(s) but plan 48 pack qty is 0 (virtual bundle not counted yet)" };
+  }
+  return { reason: "no_stock", detail: "members have no sellable stock for a pack" };
 }

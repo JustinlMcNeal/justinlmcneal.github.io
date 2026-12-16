@@ -13,6 +13,10 @@ import type { PulseItem } from "./brainPulseUtils.ts";
 import { buildRestockParcelProposal } from "./parcelProposal.ts";
 import { runSiteSensors } from "./brainSiteSensors.ts";
 import { readAnalyticsViewsFlag, type SensorPair } from "./brainAnalyticsCompare.ts";
+// brain/63-activity-choices phase 3: per-SKU under-$2 proposals (replaces the shop-wide soft-profit note).
+import { buildUnderTwoItems, type UnderTwoSku } from "./brainChoiceCore.ts";
+import { minPriceForProfit } from "./brainPriceFloor.ts";
+import { isFrozenCoin } from "./holdAutofillCore.ts";
 
 // deno-lint-ignore no-explicit-any
 type Sb = any;
@@ -397,23 +401,63 @@ export async function sensorSoftProfit(client: Sb): Promise<PulseItem[]> {
   }
 
   // Skip rows still waiting on eBay finance sync — profit is estimated/null there.
-  const low = (data || []).filter((r: { ebay_net_profit_cents?: number | null; finance_status?: string | null }) => {
-    if (String(r.finance_status || "").toLowerCase() !== "complete") return false;
-    const p = r.ebay_net_profit_cents;
-    return p != null && Number(p) < SOFT_PROFIT_CENTS && Number(p) > -50000;
+  const done = (data || []).filter((r: { finance_status?: string | null; ebay_net_profit_cents?: number | null }) =>
+    String(r.finance_status || "").toLowerCase() === "complete" && r.ebay_net_profit_cents != null && Number(r.ebay_net_profit_cents) > -50000);
+  if (!done.length) return [];
+
+  // brain/63 phase 3: one proposed row per weak SKU (single-product orders only, so profit is not misattributed).
+  const { data: lines, error: lineErr } = await client
+    .from("v_ebay_product_recent_sales")
+    .select("kk_order_id, product_code")
+    .in("kk_order_id", done.map((r: { kk_order_id: string }) => r.kk_order_id))
+    .limit(2000);
+  if (lineErr) return [];
+  const codesByOrder = new Map<string, Set<string>>();
+  for (const l of (lines || []) as { kk_order_id?: string; product_code?: string }[]) {
+    const id = String(l.kk_order_id || ""), code = String(l.product_code || "").toUpperCase();
+    if (!id || !code) continue;
+    (codesByOrder.get(id) || codesByOrder.set(id, new Set()).get(id)!).add(code);
+  }
+  const bySku = new Map<string, { orders: number; profit: number }>();
+  for (const r of done as { kk_order_id: string; ebay_net_profit_cents: number }[]) {
+    const codes = codesByOrder.get(String(r.kk_order_id));
+    if (!codes || codes.size !== 1) continue;
+    const code = [...codes][0];
+    const cur = bySku.get(code) || { orders: 0, profit: 0 };
+    cur.orders += 1;
+    cur.profit += Number(r.ebay_net_profit_cents);
+    bySku.set(code, cur);
+  }
+  const weak = [...bySku.entries()].filter(([, v]) => v.orders > 0 && v.profit / v.orders < SOFT_PROFIT_CENTS);
+  if (!weak.length) return [];
+  const { data: prods, error: pErr } = await client
+    .from("products")
+    .select("id, code, name, ebay_price_cents, ebay_ad_rate_pct, ebay_do_not_list, unit_cost, weight_g")
+    .in("code", weak.map(([c]) => c));
+  if (pErr) return [];
+  const byCode = new Map(((prods || []) as Record<string, unknown>[]).map((p) => [String(p.code || "").toUpperCase(), p]));
+  const skus: UnderTwoSku[] = weak.map(([code, v]) => {
+    const p = byCode.get(code) || {};
+    const landed = p.unit_cost == null ? null : Number(p.unit_cost);
+    const adPct = p.ebay_ad_rate_pct == null ? 0 : Number(p.ebay_ad_rate_pct);
+    const weightG = p.weight_g == null ? null : Number(p.weight_g);
+    const floor = landed == null ? null : minPriceForProfit({ adPct, landed, weightG, targetProfit: 0 });
+    const bar = landed == null ? null : minPriceForProfit({ adPct, landed, weightG, targetProfit: SOFT_PROFIT_CENTS / 100 });
+    return {
+      sku: code,
+      product_id: p.id ? String(p.id) : null,
+      orders: v.orders,
+      avg_profit_cents: Math.round(v.profit / v.orders),
+      price_cents: p.ebay_price_cents == null ? null : Number(p.ebay_price_cents),
+      ad_pct: Number.isFinite(adPct) ? adPct : null,
+      floor_cents: floor == null ? null : Math.round(floor * 100),
+      bar_price_cents: bar == null ? null : Math.round(bar * 100),
+      do_not_list: p.ebay_do_not_list === false ? false : true,
+      frozen: isFrozenCoin(code, p.name),
+    };
   });
-
-  if (!low.length) return [];
-
-  return [{
-    id: "soft-profit-batch",
-    theme: "soft_profit",
-    severity: "warn",
-    title: `${low.length} eBay order(s) under ~$2 net profit (14d, finance complete)`,
-    detail: "Soft bar is contextual — check whether a multi-buy/2-pack path would clear healthy profit before killing price.",
-    propose: "Review lowest-profit SKUs; propose one lever at a time (price/ads/bundle), propose-only.",
-    proposeOnly: true,
-  }];
+  // Snoozes are applied again in the store step (filterSnoozed); the sensor stays read-only on products/views.
+  return buildUnderTwoItems(skus, [], Date.now()) as unknown as PulseItem[];
 }
 
 const REVIVE_EMAIL_CAP = 5;

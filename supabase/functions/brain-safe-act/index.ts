@@ -353,9 +353,14 @@ import {
   isGoLiveEligible,
   latestReceivedAt,
   LISTING_CREATE_AUTO_ACT,
+  filterRealPhotos,
+  matchIpRisk,
   packageWeightFromGrams,
   planListingShape,
 } from "../_shared/listingCreateAfterReceiveCore.ts";
+// brain/63-activity-choices phase 3: refusals first, conservative hold autofill (guesses logged), choice modes.
+import { fillLandedCost, fillSpecifics, fillWeight, type Guess, guessSummary, refusalFor } from "../_shared/holdAutofillCore.ts";
+import { CHOICE_MODES, refreshOpenBell, runChoiceMode } from "../_shared/brainChoice.ts";
 import { LISTING_AUTO_MODE, runListingAuto } from "../_shared/listingTextOptimize.ts";
 import { IMAGE_AUTO_MODE, runImageAuto } from "../_shared/listingPhotoOptimize.ts";
 import { loadConservativeFloor, PRICE_AUTO_APPLY_MODE, runPriceAutoApply } from "../_shared/priceOfferOptimize.ts";
@@ -2516,6 +2521,8 @@ async function handleListingCreatePreview(
   service: any,
   // deno-lint-ignore no-explicit-any
   body: any,
+  /** brain/63 phase 3: only the auto run passes conservative guesses (never from the request body). */
+  autofill?: ListingCreateAutofill | null,
 ): Promise<Response> {
   const base: Record<string, unknown> = { mode: LISTING_CREATE_PREVIEW_MODE, ebay_call: false, ebay_create_call: false };
   const b = body && typeof body === "object" ? body as Record<string, unknown> : {};
@@ -2624,7 +2631,7 @@ async function handleListingCreatePreview(
   const adPct = adPctRaw === null || adPctRaw === undefined || adPctRaw === "" ? null : Number(adPctRaw);
   const floorLoad = await loadConservativeFloor(service, product);
   const built = buildListingDraft({
-    product: { ...product, ebay_do_not_list: product.ebay_do_not_list },
+    product: { ...withAutofill(product, autofill), ebay_do_not_list: product.ebay_do_not_list },
     variant,
     gallery,
     bundleRules,
@@ -2715,6 +2722,8 @@ async function handleListingCreatePreview(
     description_chars: d.description.length,
     // deno-lint-ignore no-explicit-any
     variations: wantGroup ? groupVariants.map((v: any) => ({ variant_id: v.id, value: v.option_value })) : null,
+    // brain/63 phase 3: every conservative guess is logged on the decision (Activity shows it).
+    autofill_guesses: autofill && autofill.guesses.length ? autofill.guesses : null,
   };
   const dedupeKey = `${etDate}${smoke}:listing-create-${target}`;
   const title = `List ${label} on eBay at ${d.price.toFixed(2)}`;
@@ -3324,7 +3333,7 @@ async function handleListingCreateConfirm(
   const adPct = adPctRaw === null || adPctRaw === undefined || adPctRaw === "" ? null : Number(adPctRaw);
   const floorLoad = await loadConservativeFloor(service, product);
   const built = buildListingDraft({
-    product,
+    product: withAutofill(product, auto?.autofill),
     variant,
     gallery,
     bundleRules,
@@ -3438,7 +3447,7 @@ async function handleListingCreateConfirm(
           imageUrls: vImages,
           condition: "NEW",
           quantity: row.qty,
-          aspects: { ...buildListingAspects(product, listingSections, null), [gp.aspect]: [row.value] },
+          aspects: { ...buildListingAspects(product, listingSections, null), ...autofillAspects(auto?.autofill), [gp.aspect]: [row.value] },
         },
         ...autoPackageWeight(auto),
       }, LISTING_CREATE_CONFIRM_ACTIONS);
@@ -3491,7 +3500,7 @@ async function handleListingCreateConfirm(
       imageUrls: [...d.images],
       condition: "NEW",
       quantity: qty,
-      aspects: buildListingAspects(product, listingSections, variantColor),
+      aspects: { ...buildListingAspects(product, listingSections, variantColor), ...autofillAspects(auto?.autofill) },
     };
     if (d.description) product_.description = d.description;
     const itemCall = await callListingCreateEbay(ctx, { action: "create_item", sku: d.code, product: product_, ...autoPackageWeight(auto) }, LISTING_CREATE_CONFIRM_ACTIONS);
@@ -3986,7 +3995,7 @@ async function handleListingCreatePublish(
   const adPct = adPctRaw === null || adPctRaw === undefined || adPctRaw === "" ? null : Number(adPctRaw);
   const floorLoad = await loadConservativeFloor(service, product);
   const built = buildListingDraft({
-    product,
+    product: withAutofill(product, auto?.autofill),
     variant,
     gallery,
     bundleRules,
@@ -4071,7 +4080,7 @@ async function handleListingCreatePublish(
     const descCall = await callListingCreateEbay(ctx, {
       action: "update_item",
       sku,
-      product: { description: built.draft.description, aspects: buildListingAspects(product, listingSections, pubColor) },
+      product: { description: built.draft.description, aspects: { ...buildListingAspects(product, listingSections, pubColor), ...autofillAspects(auto?.autofill) } },
     }, LISTING_CREATE_PUBLISH_ACTIONS);
     const dr = readEbayStep("update_item", descCall);
     if (!dr.ok) pubError = dr.error;
@@ -4205,7 +4214,62 @@ const LISTING_CREATE_CONFIG_TABLE = "brain_listing_create_config";
 const LISTING_CREATE_TAXONOMY_FN = "ebay-taxonomy";
 const LISTING_CREATE_AUTO_OPEN_STATUSES: readonly string[] = Object.freeze(["pending", "processing", "held"]);
 
-type ListingCreateAutoOpts = { packageWeightAndSize: { weight: { value: string; unit: "OUNCE" } } | null };
+type ListingCreateAutoOpts = {
+  packageWeightAndSize: { weight: { value: string; unit: "OUNCE" } } | null;
+  /** brain/63 phase 3: conservative guesses (heavier weight, higher cost, peer/product specifics); null = none. */
+  autofill?: ListingCreateAutofill | null;
+};
+type ListingCreateAutofill = { weight_g: number | null; landed_usd: number | null; aspects: Record<string, unknown> | null; guesses: Guess[] };
+
+/** Product row with the autofill guesses applied only where the real value is missing (never overrides a real fact). */
+// deno-lint-ignore no-explicit-any
+function withAutofill(product: any, fill?: ListingCreateAutofill | null): any {
+  if (!product || !fill) return product;
+  const out = { ...product };
+  const w = Number(product.weight_g);
+  if (fill.weight_g != null && !(Number.isFinite(w) && w > 0)) out.weight_g = fill.weight_g;
+  const c = product.unit_cost === null || product.unit_cost === undefined || product.unit_cost === "" ? NaN : Number(product.unit_cost);
+  if (fill.landed_usd != null && !(Number.isFinite(c) && c >= 0)) out.unit_cost = fill.landed_usd;
+  return out;
+}
+function autofillAspects(fill?: ListingCreateAutofill | null): Record<string, unknown> {
+  return fill && fill.aspects ? fill.aspects : {};
+}
+
+/**
+ * Similar live SKUs for guesses: same internal category_id, ebay_status active, ebay_do_not_list false (README default:
+ * at least 2 peers or no guess). Peer aspects come from our own applied ebay_aspects listing acts. Fails open (empty).
+ */
+// deno-lint-ignore no-explicit-any
+async function loadAutofillPeers(service: any, product: any): Promise<{ weights: number[]; costs: number[]; aspects: Record<string, unknown>[]; variantWeights: number[]; count: number }> {
+  const out = { weights: [] as number[], costs: [] as number[], aspects: [] as Record<string, unknown>[], variantWeights: [] as number[], count: 0 };
+  try {
+    const vw = await service.from("product_variants").select("weight_g").eq("product_id", product.id);
+    // deno-lint-ignore no-explicit-any
+    if (!vw.error) out.variantWeights = (vw.data || []).map((r: any) => Number(r.weight_g)).filter((n: number) => Number.isFinite(n) && n > 0);
+  } catch { /* column may not exist */ }
+  if (product.category_id === null || product.category_id === undefined || String(product.category_id).trim() === "") return out;
+  try {
+    const pe = await service.from("products").select("id, code, weight_g, unit_cost")
+      .eq("category_id", product.category_id).eq("ebay_status", "active").eq("ebay_do_not_list", false).neq("id", product.id).limit(200);
+    if (pe.error) return out;
+    // deno-lint-ignore no-explicit-any
+    const peers: any[] = pe.data || [];
+    out.count = peers.length;
+    out.weights = peers.map((p) => Number(p.weight_g)).filter((n) => Number.isFinite(n) && n > 0);
+    out.costs = peers.map((p) => resolveLandedCost(p, null)).filter((n): n is number => n !== null && n > 0);
+    const codes = peers.map((p) => String(p.code || "")).filter(Boolean);
+    if (codes.length) {
+      const al = await service.from("brain_act_log").select("sku, after_text").eq("lever", "ebay_aspects").eq("status", "applied").in("sku", codes).limit(400);
+      if (!al.error) {
+        for (const r of al.data || []) {
+          try { const a = JSON.parse(String(r.after_text || "")); if (a && typeof a === "object" && !Array.isArray(a)) out.aspects.push(a); } catch { /* skip */ }
+        }
+      }
+    }
+  } catch { /* fail open */ }
+  return out;
+}
 
 type ListingCreateAutoOutcome = {
   status: "published" | "held" | "skipped" | "error";
@@ -4412,6 +4476,18 @@ async function writeListingCreateHoldBell(
     const title = `${label} was not listed on eBay: ${reason}`;
     const text = `Listing create after receive held ${label}: ${why}. Nothing was created on eBay. It retries after the product changes.`;
     const propose = "Fix the product (cost, weight, photo, specifics or name), or leave it off eBay.";
+    // brain/63 phase 3: Leave off / Deny snoozes <sku>|listing_create 14 days: no new hold bell while it is live.
+    if (code) {
+      const sz = await service.from("brain_choice_snoozes").select("snooze_key").eq("snooze_key", code.toUpperCase() + "|" + LISTING_CREATE_THEME).gt("until", now.toISOString()).limit(1);
+      if (!sz.error && Array.isArray(sz.data) && sz.data.length) return { created: false, dedupe_key: dedupeKey, notification_id: null, error: null };
+    }
+    // brain/63 phase 3: one live hold row per product. A later day updates the open hold (history kept), no new copy.
+    const refreshed = await refreshOpenBell(service, {
+      theme: LISTING_CREATE_THEME, matchKey: "product_id", matchValue: productId, title, detail: text, propose,
+      payload: { kind: "listing_create_hold", product_id: productId, product_code: code || null, reason, detail, can_confirm: false },
+      nowIso: now.toISOString(), createdForDate: easternDateKey(now),
+    });
+    if (refreshed) return { created: false, dedupe_key: dedupeKey, notification_id: refreshed.notification_id, error: null };
     const decisionId = (await insertDecision(service, {
       actor: "safe-act",
       lever: LISTING_CREATE_LEVER,
@@ -4701,10 +4777,29 @@ async function handleListingCreateAuto(
   }
   const doNotList = product.ebay_do_not_list !== false; // fail closed: only exactly false is clear
   const isBackorder = backorderBlocked || product.site_only_backorder === true;
+  // brain/63 phase 3: refusals first (do-not-list, frozen coin, backorder, IP, no real photo, 0 stock). A refusal is a
+  // skip with no Fix / Leave-off bell (KK-0005 refuses do_not_list even if its cost could be guessed).
+  // deno-lint-ignore no-explicit-any
+  const stockSum = stocked.reduce((n: number, v: any) => n + (Number(v.qty) || 0), 0);
+  const refusal = refusalFor({
+    code, name: product.name, doNotList: doNotList ? true : false, ipRisk: matchIpRisk(product.name).risk, backorder: isBackorder,
+    realPhotos: filterRealPhotos(photoUrls).length, stock: ladder.action === "resume_publish" ? 1 : stockSum,
+  });
+  facts.refusal = refusal;
+  if (refusal) return await skip("refused_" + refusal, null);
+  // Conservative autofill: product/variant weight, else the heavier peer weight; real cost, else the higher peer cost.
+  const fillPeers = await loadAutofillPeers(service, product);
+  const wFill = fillWeight({ productWeightG: product.weight_g, variantWeightsG: fillPeers.variantWeights, peerWeightsG: fillPeers.weights });
+  const cFill = fillLandedCost({ knownUsd: landed, peerCostsUsd: fillPeers.costs });
+  const guesses: Guess[] = [wFill?.guess, cFill?.guess].filter((g): g is Guess => !!g);
+  const weightG = wFill ? wFill.value : product.weight_g;
+  const landedUse = cFill ? cFill.value : landed;
+  const autofill: ListingCreateAutofill = { weight_g: wFill?.guess ? wFill.value : null, landed_usd: cFill?.guess ? cFill.value : null, aspects: null, guesses };
+  facts.autofill = { peers: fillPeers.count, guesses };
   const pre = evaluateGate({
     name: product.name,
-    weight_g: product.weight_g,
-    landedCost: landed,
+    weight_g: weightG,
+    landedCost: landedUse,
     photoUrls,
     ebay_do_not_list: doNotList,
     is_backorder: isBackorder,
@@ -4714,9 +4809,9 @@ async function handleListingCreateAuto(
     floorOk: true,
     shape: ladder.action === "resume_publish" ? { shape: "single", variantId: null, qty: 1 } : shape,
   });
-  if (!pre.ok) return await hold(pre.reason, pre.detail);
+  if (!pre.ok) return await hold(pre.reason, pre.detail + (guesses.length ? " | guessed: " + guessSummary(guesses) : ""));
   facts.real_photos = pre.photos.length;
-  const autoOpts: ListingCreateAutoOpts = { packageWeightAndSize: packageWeightFromGrams(product.weight_g) };
+  const autoOpts: ListingCreateAutoOpts = { packageWeightAndSize: packageWeightFromGrams(weightG), autofill };
 
   // 6) Draft resume: publish the applied plan 28 confirm act (publish re-checks every guard). Never withdraw.
   if (ladder.action === "resume_publish" && resumeActId) {
@@ -4769,8 +4864,24 @@ async function handleListingCreateAuto(
   if (shape.shape === "group") aspects.Color = stocked.map((v: any) => String(v.option_value ?? "")).filter((x: string) => !!x);
   const ga = await callListingCreateTaxonomy(ctx, { action: "get_aspects", categoryId: category.categoryId });
   if (!ga.ok) return await fail("taxonomy_unavailable", ga.error);
-  const aspectsCheck = checkRequiredAspects(aspects, Array.isArray(ga.data?.aspects) ? ga.data.aspects : []);
+  const requiredAspects = Array.isArray(ga.data?.aspects) ? ga.data.aspects : [];
+  let aspectsCheck = checkRequiredAspects(aspects, requiredAspects);
+  if (!aspectsCheck.ok) {
+    // brain/63 phase 3: fill missing specifics from product fields / variant option, then the peer most-common value.
+    const variantOptions: Record<string, unknown> = {};
+    if (floorVariant && floorVariant.option_name) variantOptions[String(floorVariant.option_name)] = floorVariant.option_value;
+    const sf = fillSpecifics({ aspects, missing: aspectsCheck.missing, productFacts: product, variantOptions, peerAspects: fillPeers.aspects });
+    const added: Record<string, unknown> = {};
+    for (const g of sf.guesses) { const k = g.field.replace(/^aspect:/, ""); added[k] = sf.aspects[k]; }
+    if (Object.keys(added).length) {
+      Object.assign(aspects, added);
+      autofill.aspects = added;
+      guesses.push(...sf.guesses);
+      aspectsCheck = checkRequiredAspects(aspects, requiredAspects);
+    }
+  }
   facts.missing_specifics = aspectsCheck.missing;
+  facts.autofill = { peers: fillPeers.count, guesses };
 
   // 9) Price floor (plan 28 builder; price = site price unless the floor lifts it). Policy is checked for real
   //    by plan 28's preview and confirm; this pass only reads the floor.
@@ -4779,7 +4890,7 @@ async function handleListingCreateAuto(
     : Math.round(Number(product.price) * 100);
   const floorPassLoad = await loadConservativeFloor(service, product);
   const floorPass = buildListingDraft({
-    product,
+    product: withAutofill(product, autofill),
     variant: floorVariant,
     gallery: galleryRows,
     sections: sectionRows,
@@ -4798,8 +4909,8 @@ async function handleListingCreateAuto(
   // 10) Full gate in README order.
   const gate = evaluateGate({
     name: product.name,
-    weight_g: product.weight_g,
-    landedCost: landed,
+    weight_g: weightG,
+    landedCost: landedUse,
     photoUrls,
     ebay_do_not_list: doNotList,
     is_backorder: isBackorder,
@@ -4808,8 +4919,8 @@ async function handleListingCreateAuto(
     floorOk,
     shape,
   });
-  if (!gate.ok) return await hold(gate.reason, gate.detail);
-  if (dryRun) return await skip("dry_run_would_create", `${shape.shape} in category ${category.categoryId}`);
+  if (!gate.ok) return await hold(gate.reason, gate.detail + (guesses.length ? " | guessed: " + guessSummary(guesses) : ""));
+  if (dryRun) return await skip("dry_run_would_create", `${shape.shape} in category ${category.categoryId}` + (guesses.length ? " | guessed: " + guessSummary(guesses) : ""));
 
   // 11) Confirm and publish each count against daily_caps.listing_create_auto: need room for both.
   const gate2 = await loadListingCreateAutoGate(service, 2);
@@ -4819,7 +4930,7 @@ async function handleListingCreateAuto(
   const previewBody: Record<string, unknown> = { product_id: productId, group: shape.shape === "group" };
   if (shape.shape === "single" && floorVariant?.id) previewBody.variant_id = String(floorVariant.id);
   if (sitePriceCents != null) previewBody.price_cents = sitePriceCents;
-  const prev = await readAutoStep(await handleListingCreatePreview(service, previewBody));
+  const prev = await readAutoStep(await handleListingCreatePreview(service, previewBody, autofill));
   steps.preview = { ok: prev.ok === true, error: prev.error ?? null, notification_id: prev.notification_id ?? null, decision_id: prev.decision_id ?? null };
   if (prev.ok !== true) {
     const h = holdReasonFromStep(prev);
@@ -8221,6 +8332,13 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     body = await req.json();
   } catch {
     return refuse("invalid_json", "Body must be JSON: { mode, notification_id } or { mode: \"undo\", act_log_id }.", {}, 400);
+  }
+  if (typeof body?.mode === "string" && CHOICE_MODES.includes(body.mode)) {
+    // brain/63-activity-choices phase 3: Activity Approve/Deny for record-only choices (season tilt hand-off, propose-end,
+    // fillable parcel, advisor item) and Deny + 14-day snooze for any bell. DB only: no marketplace call, no spend.
+    const r = await runChoiceMode(createClient(supabaseUrl, supabaseServiceKey), body, admin.userId);
+    console.log(LOG_PREFIX, body.mode, r.body?.ok === true ? "ok" : String(r.body?.error ?? "refused"));
+    return json(r.body, r.status);
   }
   if (body?.mode === "bundle_create_auto") {
     // brain/53 phase 4: the automatic bundle pack run is cron secret or exact service key only (handled before admin auth).

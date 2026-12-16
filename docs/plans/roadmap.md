@@ -67,7 +67,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 60 | brain | [`60-ebay-label-cost-cut`](brain/60-ebay-label-cost-cut/) | Done (2026-12-15) | Cut eBay label cost: Shippo rate quotes per weight tier, cheaper-service picker, capped shipping-service changes with undo. Label spend is 3.7x net profit on 88 orders |
 | 61 | brain | [`61-ebay-visibility-triage`](brain/61-ebay-visibility-triage/) | Done (2026-12-15) | Triage why 24 of 46 eBay listings get under 50 impressions (13,924 impressions, 54 views in 30 days): lost-click queue, cause and owner, official-API rank probe, capped category/specifics fixes |
 | 62 | brain | [`62-photo-impact-hero-first`](brain/62-photo-impact-hero-first/) | Done (2026-12-15) | Hero-first photo impact on plan 51: CTR/thin pick, reorder→crop→brighten, unused-real coverage, no 14d rest after brighten-only |
-| 63 | brain | [`63-activity-choices`](brain/63-activity-choices/) | Active | Activity stays fully visible; leftover auto-job notes become happened events; remaining suggestions get Approve/Deny, conservative hold fill, 14-day Deny snooze |
+| 63 | brain | [`63-activity-choices`](brain/63-activity-choices/) | Done (2026-12-16) | Activity stays fully visible; leftover auto-job notes become happened events; remaining suggestions get Approve/Deny, conservative hold fill, 14-day Deny snooze |
 | 65 | brain | [`65-true-profit-floor`](brain/65-true-profit-floor/) | Done (2026-12-16) | Hard $2 floor on conservative landed cost, fees, ads, and label; auto-raise under-floor listings inside caps; never cut price because profit is thin |
 
 ## Active now
@@ -83,7 +83,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 - brain: plan 50 [`50-revive-relist`](brain/50-revive-relist/) is Done (2026-12-14), 6 phases.
 - brain: plan 51 [`51-listing-photo-optimizer`](brain/51-listing-photo-optimizer/) is Done (2026-12-14), 6 phases.
 - brain: plan 62 [`62-photo-impact-hero-first`](brain/62-photo-impact-hero-first/) is Done (2026-12-15) (follow-on to 51; CTR/thin pick, hero-first edits).
-- brain: plan 63 [`63-activity-choices`](brain/63-activity-choices/) is Active (Activity transparency + Approve/Deny; trimmed to 6 phases, auto-chain on).
+- brain: plan 63 [`63-activity-choices`](brain/63-activity-choices/) is Done (2026-12-16) (Activity transparency + Approve/Deny, 14-day Deny snooze, hold autofill; auto-chain off).
 - brain: plan 65 [`65-true-profit-floor`](brain/65-true-profit-floor/) is Done (2026-12-16) (hard $2 floor, conservative costs, auto-raise under-floor listings, label-known scoring).
 - brain: plan 52 [`52-listing-create-after-receive`](brain/52-listing-create-after-receive/) is Done (2026-12-13; Auto-chain off).
 - brain: plan 53 [`53-bundle-listing-create`](brain/53-bundle-listing-create/) is Done (2026-12-14).

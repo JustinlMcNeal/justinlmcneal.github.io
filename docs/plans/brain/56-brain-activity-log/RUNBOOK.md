@@ -91,3 +91,7 @@ Rows titled **Pack listing on hold**, **Health note** or **On hold: ... (info on
 ## Soft refresh (phase 13)
 
 Activity (page 1) and Crew (needs-me + scoreboard) re-read Supabase every **30s** while that tab is open and the browser tab is visible (brainSoftRefresh.js); paused when hidden, after Load more, mid Approve, or while typing a filter. No AI / Grok, no page reload.
+
+## Choices, buckets and snooze (plan 63)
+
+Needs me / Happened / Blocked / Notes filters, auto vs Approve, hold autofill, Deny snooze, batch, and rollback live in [plan 63 RUNBOOK](../63-activity-choices/RUNBOOK.md).

@@ -25,6 +25,8 @@ import {
   normCode,
   estimatePackQtyFromMembers,
   packQty,
+  packStockHold,
+  variantPackReason,
   packAspectsFromSingle,
   packAspectSectionRows,
   PACK_ASPECT_SECTION,
@@ -100,7 +102,7 @@ export function singlePriceCents(p: Record<string, unknown> | null | undefined):
   return usd !== null && usd > 0 ? Math.round(usd * 100) : null;
 }
 
-/** Landed CPI USD: max of product default CPI and the variant override CPI. Unknown -> null (refuse). */
+/** Landed cost per unit (USD): variant unit_cost_override_cents, else product unit_cost. Unknown -> null (refuse). */
 export function landedUsd(p: Record<string, unknown> | null | undefined, v?: Record<string, unknown> | null): number | null {
   const productCpi = orderLineCpiUsd(p?.unit_cost, null, p?.weight_g);
   const variantCpi = v ? orderLineCpiUsd(p?.unit_cost, v.unit_cost_override_cents, v.weight_g_override ?? p?.weight_g) : null;
@@ -346,11 +348,31 @@ async function writeBell(service: Svc, deps: BundleAutoDeps, i: {
   const detail = clip(`The automatic bundle listing for ${i.packKey} is waiting: ${i.reason}${i.detail ? " (" + i.detail + ")" : ""}.`, 900);
   const propose = "Fix the missing piece (real photos, stock, category, weight or price inputs); the 5:30 AM ET run retries.";
   try {
+    // brain/63 phase 3: one live hold row per pack. A later day updates the open hold (history kept), not a new copy.
+    const nowIso = new Date(i.nowMs).toISOString();
+    // Leave off / Deny snoozes <sku>|bundle_draft 14 days (fails open when the snooze table is not applied).
+    if (i.sku && !i.isTest) {
+      const sz = await service.from("brain_choice_snoozes").select("snooze_key").eq("snooze_key", String(i.sku).toUpperCase() + "|" + BUNDLE_LISTING_THEME).gt("until", nowIso).limit(1);
+      if (!sz.error && Array.isArray(sz.data) && sz.data.length) return false;
+    }
+    const ob = await service.from("brain_notifications").select("id, decision_id, title, detail, payload, created_at")
+      .eq("theme", BUNDLE_LISTING_THEME).eq("payload->>item_id", i.packKey).eq("payload->>kind", "bundle_listing_hold")
+      .is("dismissed_at", null).is("acted_at", null).order("created_at", { ascending: false }).limit(1);
+    const cur = !ob.error && Array.isArray(ob.data) && ob.data.length ? ob.data[0] : null;
+    if (cur && !i.isTest) {
+      const prev = cur.payload && typeof cur.payload === "object" ? cur.payload : {};
+      const hist = Array.isArray(prev.history) ? prev.history : [];
+      const changed = cur.title !== title || cur.detail !== detail;
+      const payload = { ...prev, reason: i.reason, detail: i.detail, history: changed ? [{ at: cur.created_at ?? null, title: cur.title ?? null, detail: cur.detail ?? null }, ...hist].slice(0, 10) : hist, last_seen: nowIso };
+      const up = await service.from("brain_notifications").update({ title, detail, propose, payload, created_at: nowIso, created_for_date: easternDate(i.nowMs) }).eq("id", cur.id);
+      if (!up.error && cur.decision_id) await service.from("brain_decisions").update({ ts: nowIso, proposal: propose, rationale: detail }).eq("id", cur.decision_id).eq("status", "proposed");
+      if (!up.error) return false;
+    }
     let decisionId: string | null = null;
     if (deps.insertDecision) {
       const res = await deps.insertDecision(service, {
         actor: ACTOR, lever: "new_bundle", usage_class: "light", status: "proposed", platform: "ebay",
-        dedupe_key: dedupeKey, issue_key: "bundle-listing-create-hold", proposal: propose, rationale: detail,
+        dedupe_key: dedupeKey, issue_key: "bundle-listing-create-hold:" + i.packKey, proposal: propose, rationale: detail,
         metrics_before: { plan: "brain/53", reason: i.reason, detail: i.detail, is_test: i.isTest },
       });
       decisionId = (res && typeof res.id === "string") ? res.id : null;
@@ -524,9 +546,12 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
   const activeVariants: any[] = (vr.data || []).filter((v: any) => v.is_active !== false);
   const variantOf = new Map<string, Record<string, unknown>>();
   let variantProblem: string | null = null;
+  let variantReason: { reason: string; detail: string } | null = null;
   for (const p of memberProducts) {
     const vs = activeVariants.filter((v) => v.product_id === p.id);
-    if (vs.length !== 1) variantProblem = `${str(p.code)} has ${vs.length} active variants`;
+    // brain/63 phase 3: true reason (variation pack needed / no active variant), not a fake missing field.
+    const vr2 = variantPackReason(p.code, vs.length);
+    if (vr2) { variantProblem = vr2.detail; variantReason = vr2; }
     else variantOf.set(String(p.id), vs[0]);
   }
 
@@ -581,7 +606,7 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
   // Pre-check with a placeholder qty: a failing guard, floor or photo never creates a shell.
   const pre = decideWith({ data: 1 });
   if (pre.action === "publish" && variantProblem) {
-    return await recordHold(service, deps, c, item, ctx, "missing_required_field", variantProblem, packCode, single.code);
+    return await recordHold(service, deps, c, item, ctx, variantReason?.reason ?? "missing_required_field", variantProblem, packCode, single.code);
   }
   if (pre.action !== "publish") return await recordDecision(service, deps, c, item, ctx, pre, packCode, single.code);
   item.floor_cents = pre.floorCents;
@@ -616,6 +641,8 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
     item.qty = dryQty;
     if (!specifics.ok) return { ...item, outcome: "would_hold", reason: "missing_specifics", detail: specifics.reason, shell: shell ? "reuse" : "create" };
     if (dryQty === null) return { ...item, outcome: "would_hold", reason: "no_stock", detail: "plan 48 available packs under 1 or unreadable", shell: shell ? "reuse" : "create" };
+    // brain/63 phase 3: variant problems report their true reason in the dry run too.
+    if (variantReason) return { ...item, outcome: "would_hold", reason: variantReason.reason, detail: variantReason.detail, shell: shell ? "reuse" : "create" };
     return { ...item, outcome: "would_publish", shell: shell ? "reuse" : "create" };
   }
   if (!specifics.ok) return await recordHold(service, deps, c, item, ctx, "missing_required_field", "missing_specifics: " + specifics.reason, packCode, single.code);
@@ -679,6 +706,21 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
     qtyRes = { error: errMsg(e) };
   }
   const final = decideWith(qtyRes);
+  if (final.action === "hold" && final.reason === "no_stock") {
+    // brain/63 phase 3: say why. Members with stock but pack qty 0 = pack_qty_unsynced (never lists at 0 either way).
+    let est: number | null = null;
+    try {
+      const ms: Array<{ available: unknown; qty: number }> = [];
+      for (const m of kind.members) {
+        const vid = String(variantOf.get(String((byCode.get(normCode(m.code)) ?? {}).id))?.id ?? "");
+        const r = vid ? await service.rpc(QTY_RPC, { p_variant_id: vid }) : { error: "no_variant" };
+        ms.push({ available: r.error ? null : (Array.isArray(r.data) ? r.data[0] : r.data), qty: m.qty });
+      }
+      est = estimatePackQtyFromMembers(ms);
+    } catch { est = null; }
+    const sh2 = packStockHold(packQty(qtyRes), est);
+    if (sh2) return await recordHold(service, deps, c, item, ctx, sh2.reason, sh2.detail, packCode, single.code);
+  }
   if (final.action !== "publish") return await recordDecision(service, deps, c, item, ctx, final, packCode, single.code);
   item.qty = final.qty;
 

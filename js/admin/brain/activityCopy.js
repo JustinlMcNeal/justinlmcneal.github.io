@@ -6,6 +6,9 @@
  * (plan 38 ROUTING.md); the view computes the same map server-side.
  */
 
+import { activityBucket, experimentTitle, experimentSummary } from "./activityBucket.js"; // plan 63 phase 1
+export { activityBucket };
+
 const DEPT_BY_LEVER = {
   qty: "Inventory/Parcel", restock_parcel: "Inventory/Parcel", supplier: "Inventory/Parcel",
   listing: "Listings", title: "Listings", relist: "Listings", propose_end: "Listings",
@@ -178,6 +181,8 @@ export function autoReason(row) {
 export function titleFor(row) {
   const hold = holdInfo(row);
   if (hold) return hold.title;
+  const exp = experimentTitle(row); // plan 63: experiment occupancy = happened event
+  if (exp) return exp;
   const kind = lc(row?.kind);
   const st = lc(row?.status);
   const lever = lc(row?.lever);
@@ -216,6 +221,8 @@ export function titleFor(row) {
 export function summaryFor(row) {
   const hold = holdInfo(row);
   if (hold) return hold.summary;
+  const expS = experimentSummary(row);
+  if (expS) return expS;
   const kind = lc(row?.kind);
   const b = row?.before_data || {};
   const a = row?.after_data || {};
@@ -258,6 +265,7 @@ export function describe(row) {
     specialist: row?.specialist || null,
     color: kindColor(row?.kind),
     chip: hold ? "info" : statusChip(row?.status),
+    bucket: activityBucket(r),
   };
 }
 
