@@ -20,6 +20,42 @@ import {
   parseInventorySyncRunContext,
 } from "../_shared/inventoryAmazonSyncUtils.ts";
 
+type CacheRowLike = { product_id: string; variant_id?: string | null; ebay_item_id?: string | null; ebay_sku: string };
+
+/**
+ * 2026-12-16: a single-SKU listing on a multi-variant product (listing sku = product code, variant sku null)
+ * came back with variant_id null, and the drift scan then let 0-stock sibling variants push qty 0 to it.
+ * Resolve the listed variant via ebay_cache_listed_variant_id (variant sku match, else the variant recorded by
+ * the listing-create queue), and never overwrite an existing non-null cache variant_id with null.
+ */
+async function resolveSingleSkuListedVariants(
+  // deno-lint-ignore no-explicit-any
+  client: any,
+  product: ProductRefreshTarget,
+  variants: VariantRow[],
+  rows: CacheRowLike[],
+): Promise<void> {
+  if (product.ebay_item_group_key || variants.length <= 1) return;
+  for (const row of rows) {
+    if (row.variant_id) continue;
+    const { data: resolved } = await client.rpc('ebay_cache_listed_variant_id', {
+      p_product_id: product.id,
+      p_ebay_sku: row.ebay_sku,
+      p_ebay_item_id: row.ebay_item_id ?? null,
+    });
+    if (typeof resolved === 'string' && resolved) {
+      row.variant_id = resolved;
+      continue;
+    }
+    const { data: existing } = await client
+      .from('ebay_listing_inventory_cache')
+      .select('variant_id')
+      .eq('product_id', product.id)
+      .eq('ebay_sku', row.ebay_sku)
+      .maybeSingle();
+    if (existing?.variant_id) row.variant_id = existing.variant_id;
+  }
+}
 const LOG_PREFIX = "[sync-ebay-listing-inventory-cache]";
 
 type Payload = {
@@ -157,6 +193,7 @@ Deno.serve(async (req) => {
             });
           }
         } else {
+          await resolveSingleSkuListedVariants(serviceClient, product, (variants || []) as VariantRow[], rows);
           await upsertEbayCacheRows(serviceClient, rows, now);
           await reconcileProductEbayMappingFromCache(serviceClient, product, rows, now);
           succeeded += 1;
