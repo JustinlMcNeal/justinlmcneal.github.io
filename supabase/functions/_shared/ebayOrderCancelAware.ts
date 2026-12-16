@@ -42,6 +42,35 @@ export type EbayRefundPatch = {
   stripe_refund_id: string | null;
 };
 
+/** Buyer-facing order total from the Fulfillment API pricing summary. */
+export function ebayOrderPaidCents(order: Record<string, unknown>): number {
+  const pricingSummary = (order.pricingSummary || {}) as Record<string, unknown>;
+  const total = pricingSummary.total as Record<string, unknown> | undefined;
+  return toCents(total?.value);
+}
+
+/**
+ * True when eBay reports a full refund (FULLY_REFUNDED, or refund amount covers what the buyer paid).
+ * Partial / goodwill refunds stay false so sale holds remain.
+ */
+export function isEbayOrderFullyRefunded(
+  order: Record<string, unknown>,
+  totalPaidCents?: number,
+): boolean {
+  const paid = Number(totalPaidCents) > 0 ? Number(totalPaidCents) : ebayOrderPaidCents(order);
+  return extractEbayRefundPatch(order, paid)?.refund_status === "full";
+}
+
+/** Local shipment already left: do not release a sale hold after a later refund. */
+export function localShipmentLooksShipped(row: {
+  label_status?: unknown;
+  tracking_number?: unknown;
+} | null | undefined): boolean {
+  if (!row) return false;
+  if (String(row.label_status || "").toLowerCase() === "shipped") return true;
+  return String(row.tracking_number || "").trim() !== "";
+}
+
 /**
  * Map eBay Fulfillment payment/refund fields onto orders_raw.refund_*.
  * Prefer line-item refund totals (buyer-facing) over paymentSummary.refunds (often net-to-seller).
@@ -337,6 +366,9 @@ export async function updateExistingEbayOrderFromApi(
   }
 
   const refundUpdated = await applyEbayRefundToOrdersRaw(supabase, sessionId, order);
+  const fullyRefunded = isEbayOrderFullyRefunded(order);
+  // Cancel or full refund before ship: release the hold even when the refund was already stored.
+  const shouldReleaseHold = isCanceled || fullyRefunded;
 
   if (isCanceled) {
     const lineItems = (order.lineItems as Record<string, unknown>[]) || [];
@@ -347,7 +379,21 @@ export async function updateExistingEbayOrderFromApi(
       lineItemIds: lineItems.map((item) => String(item.lineItemId || "")).filter(Boolean),
       syncSource: opts?.syncSource ?? "order_sync",
     });
-    await applyEbaySaleReleasesAfterCancel(supabase, order, sessionId, isCanceled);
+  }
+
+  if (shouldReleaseHold) {
+    const { data: shipNow } = await supabase
+      .from("fulfillment_shipments")
+      .select("label_status, tracking_number")
+      .eq("stripe_checkout_session_id", sessionId)
+      .maybeSingle();
+    await applyEbaySaleReleasesAfterCancel(supabase, order, sessionId, shouldReleaseHold, {
+      reason: isCanceled
+        ? "eBay order canceled before ship (061C.1)"
+        : "eBay full refund before ship",
+      source: isCanceled ? "ebay_cancel_061c1" : "ebay_full_refund_before_ship",
+      localShipped: localShipmentLooksShipped(shipNow),
+    });
   }
 
   return {

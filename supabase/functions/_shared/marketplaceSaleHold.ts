@@ -1,6 +1,7 @@
 // Phase 061A — Automatic sale inventory hold (reservation-first, no channel push).
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isEbayOrderFullyRefunded } from "./ebayOrderCancelAware.ts";
 
 export type MarketplaceSaleChannel = "ebay" | "amazon";
 
@@ -28,7 +29,7 @@ export type SaleHoldLineHint = {
 export type SaleHoldOrderContext = {
   channel: MarketplaceSaleChannel;
   sessionId: string;
-  skipOrder?: "canceled" | "shipped" | "afn" | null;
+  skipOrder?: "canceled" | "shipped" | "afn" | "refunded" | null;
   lines?: SaleHoldLineHint[];
 };
 
@@ -322,10 +323,11 @@ export async function reserveSaleHoldsForOrderSession(
 export function ebayOrderHoldSkipReason(
   order: Record<string, unknown>,
   isCanceled: boolean,
-): "canceled" | "shipped" | null {
+): "canceled" | "shipped" | "refunded" | null {
   if (isCanceled) return "canceled";
   const status = String(order.orderFulfillmentStatus || "").toUpperCase();
   if (status === "FULFILLED") return "shipped";
+  if (isEbayOrderFullyRefunded(order)) return "refunded";
   return null;
 }
 

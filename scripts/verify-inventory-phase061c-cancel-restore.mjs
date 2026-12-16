@@ -140,7 +140,10 @@ function verifyTriggerWiring() {
   if (!ebay.includes("applyEbaySaleReleasesAfterCancel")) {
     errors.push("eBay cancel-aware update must call applyEbaySaleReleasesAfterCancel");
   }
-  notes.push("eBay cancel before ship → release helper");
+  if (!ebay.includes("isEbayOrderFullyRefunded")) {
+    errors.push("eBay cancel-aware update must release holds on a full unshipped refund");
+  }
+  notes.push("eBay cancel or full refund before ship → release helper");
 
   const amazon = readText("supabase/functions/_shared/amazonOrderSyncUtils.ts");
   if (!amazon.includes("applyAmazonSaleReleasesAfterCancel")) {

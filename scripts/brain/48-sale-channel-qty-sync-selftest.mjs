@@ -171,6 +171,7 @@ check("worker: health notes via brainLog with daily keys", () => /from "\.\.\/_s
 check("worker: health note failure is caught (never changes a job)", () => /health_note_failed/.test(WORKER) && /health_read_failed/.test(WORKER));
 check("worker: stores queued qty, pushed qty, direction on last_result", () => /queued_qty:/.test(WORKER) && /pushed_qty:/.test(WORKER) && /direction: result\.direction/.test(WORKER));
 check("worker: preview default and 401 kept", () => /body\.preview === false/.test(WORKER) && /"unauthorized" \}, 401/.test(WORKER));
+check("worker: ads OOS pause after jobs, errors never fail the run", () => /pauseAdsAtZeroSellable\(serviceClient/.test(WORKER) && /ads_oos_pause_failed/.test(WORKER) && WORKER.indexOf("runSaleChannelSync(") < WORKER.indexOf("pauseAdsAtZeroSellable(serviceClient"));
 check("no node: imports or brain-safe-act in phase 4 files", () => [ORCH, TYPES, EBAY, AMZ, QUEUE, WORKER].every((s) => !/from "node:/.test(s) && !/brain-safe-act/.test(s)));
 
 console.log("\n" + passed + " passed, " + failed + " failed");

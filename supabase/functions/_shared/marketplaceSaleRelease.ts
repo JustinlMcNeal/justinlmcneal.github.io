@@ -280,21 +280,31 @@ export function buildAmazonReleaseLineIdsFromRows(
     .filter(Boolean);
 }
 
-/** Non-fatal release pass after eBay cancel before ship. */
+export type EbaySaleReleaseOpts = {
+  reason?: string | null;
+  source?: string | null;
+  /** True when the local shipment already shipped or has tracking. */
+  localShipped?: boolean;
+};
+
+/** Non-fatal release pass after eBay cancel or full refund before ship. */
 export async function applyEbaySaleReleasesAfterCancel(
   sb: SupabaseClient,
   order: Record<string, unknown>,
   sessionId: string,
   isCanceled: boolean,
+  opts?: EbaySaleReleaseOpts,
 ): Promise<SaleReleaseBatchResult> {
   try {
+    let skipOrder = ebayOrderReleaseSkipReason(order, isCanceled);
+    if (!skipOrder && opts?.localShipped) skipOrder = "shipped";
     const releaseResult = await releaseSaleReservationsForOrderSession(sb, {
       channel: "ebay",
       sessionId,
-      skipOrder: ebayOrderReleaseSkipReason(order, isCanceled),
+      skipOrder,
       lineItemIds: buildEbayReleaseLineIdsFromOrder(order),
-      reason: "eBay order canceled before ship (061C.1)",
-      metadata: { source: "ebay_cancel_061c1" },
+      reason: opts?.reason ?? "eBay order canceled before ship (061C.1)",
+      metadata: { source: opts?.source ?? "ebay_cancel_061c1" },
     });
     console.log(
       `[sale-release] eBay ${sessionId}: attempted=${releaseResult.attempted} released=${releaseResult.released} skipped=${releaseResult.skipped}`,

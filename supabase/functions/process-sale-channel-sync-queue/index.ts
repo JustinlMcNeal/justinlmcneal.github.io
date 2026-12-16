@@ -8,6 +8,7 @@ import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supa
 import { corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { requireCronSecret } from "../_shared/amazonSyncCronUtils.ts";
 import { insertDecision } from "../_shared/brainLog.ts";
+import { pauseAdsAtZeroSellable } from "../_shared/adsOosPause.ts";
 import {
   runSaleChannelSync,
   saleSyncInputFromQueueJob,
@@ -311,6 +312,20 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Ads hygiene: pause Promoted Listings when listing-level sellable is 0. Never changes a job result.
+    let adsPause: Record<string, unknown> | null = null;
+    try {
+      adsPause = await pauseAdsAtZeroSellable(serviceClient, {
+        preview,
+        supabaseUrl,
+        serviceKey: supabaseServiceKey,
+      }) as unknown as Record<string, unknown>;
+    } catch (e) {
+      const msg = errMsg(e);
+      console.warn(`${LOG_PREFIX} ads_oos_pause_failed:`, msg);
+      adsPause = { ok: false, error: msg };
+    }
+
     // Health notes (live runs only). A failed note write never changes a job result.
     const health: Record<string, unknown>[] = [];
     if (!preview) {
@@ -337,7 +352,7 @@ Deno.serve(async (req) => {
       `${LOG_PREFIX} done processed=${summary.processed} succeeded=${summary.succeeded} dryRun=${summary.dryRun} skipped=${summary.skipped} partial=${summary.partial} failed=${summary.failed} dead=${summary.dead} reclaimed=${summary.reclaimed}`,
     );
 
-    return json({ ok: true, preview, ...summary, reclaimError, health });
+    return json({ ok: true, preview, ...summary, reclaimError, health, adsPause });
   } catch (err) {
     console.error(`${LOG_PREFIX} fatal`, err);
     return json({

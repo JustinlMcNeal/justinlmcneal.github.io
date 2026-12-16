@@ -35,7 +35,7 @@ New eBay orders land within about 5 to 7 minutes (light poll), so plan 48's quan
 | Auth | Cron secret, service role or admin | Service role or admin |
 | Follow-on finance | Only when the poll changed at least 1 order and the last successful finance run is older than 30 minutes | Always after success |
 
-Both modes use the same idempotent insert-or-update, sale hold (plan 48 enqueue), cancel and refund path.
+Both modes use the same idempotent insert-or-update, sale hold (plan 48 enqueue), cancel and refund path. A full eBay refund before ship also releases the sale hold; on-hand is not increased. Partial refunds, shipped orders, and kept-item refunds leave the hold in place for a case-by-case decision.
 
 ## Follow-on finance
 

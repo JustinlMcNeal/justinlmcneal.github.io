@@ -13,6 +13,7 @@ import {
 } from "../_shared/ebayUtils.ts";
 import {
   isEbayOrderCanceled,
+  isEbayOrderFullyRefunded,
   updateExistingEbayOrderFromApi,
 } from "../_shared/ebayOrderCancelAware.ts";
 import { upsertEbayCancelObservations } from "../_shared/marketplaceObservationSync.ts";
@@ -250,7 +251,7 @@ async function insertEbayOrder(
     supabase,
     order,
     sessionId,
-    false,
+    isEbayOrderCanceled(order) || isEbayOrderFullyRefunded(order),
     (title, sellerSku) => resolveEbayProductCode(title, sellerSku ?? null, products),
   );
   console.log(

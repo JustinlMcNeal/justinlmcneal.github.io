@@ -20,6 +20,7 @@ Keeps eBay (and Amazon, when its gate is on) quantity equal to current sellable 
 4. `claim_inventory_sale_sync_jobs` claims at most one job per variant, oversell risk first (queued qty 0, then lowest), and marks other pending jobs for that variant `skipped` / `superseded`.
 5. At send time the worker reads current sellable (`v_inventory_channel_sync_candidates.available_qty_nonneg`, else `get_channel_sync_available_qty`). It skips a listing already at target and records queued qty, pushed qty and `direction` (`lower`, `raise`, `match`) on `last_result`.
 6. Lowers and zero-stock jobs send before raises within a batch.
+7. After the batch, a live run pauses Promoted Listings when listing-level channel sellable sums to 0 (`remove_listing_ad`). This is hygiene, not a 21-day ads experiment: it does not restore the old rate after restock, does not start `brain_experiments`, and does not consume optimizer ads caps. Skip when kill switch is off, away mode is on, sellable is unknown, the SKU is do-not-list, or the listing is a protected coin ad. Cap 5 pauses per run. Preview runs report candidates and write nothing.
 
 ## Lower first
 

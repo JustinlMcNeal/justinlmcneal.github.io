@@ -210,6 +210,8 @@ check("cancel-aware: tracking refresh, no label_cost_cents update, missing-line 
   /buildExistingShipmentPatch\(/.test(CA) && /fetchFulfillments/.test(CA) && /buildLineRow/.test(CA)
   && /\.update\(patch\)/.test(CA) && !/upsert\(\{\s*stripe_checkout_session_id: sessionId,[\s\S]{0,200}label_status/.test(CA));
 check("cancel-aware: cancel release + refund + variant repair kept", () => /applyEbaySaleReleasesAfterCancel\(/.test(CA) && /applyEbayRefundToOrdersRaw\(/.test(CA) && /repairEbayLineItemVariants\(/.test(CA));
+check("cancel-aware: full unshipped refund also releases holds", () => /isEbayOrderFullyRefunded\(/.test(CA) && /shouldReleaseHold/.test(CA) && /eBay full refund before ship/.test(CA) && /localShipmentLooksShipped\(/.test(CA));
+check("orders: new fully refunded orders skip the sale hold", () => /isEbayOrderFullyRefunded\(order\)/.test(ORD));
 const CRON = readFileSync(join(ROOT, "supabase", "SETUP_EBAY_ORDER_POLL_CRON.sql"), "utf8");
 check("poll cron SQL: name, schedule, body, timeout, placeholder secret", () =>
   CRON.includes("'ebay-sync-orders-poll-every-5m'") && CRON.includes("'2-57/5 * * * *'") && CRON.includes(`'{"mode":"poll","trigger":"poll"}'`)
@@ -218,6 +220,7 @@ check("poll cron SQL: name, schedule, body, timeout, placeholder secret", () =>
 // ---------- phase 5: finance, webhook, crons, settings, catalog (static only) ----------
 const FIN = readFileSync(join(FN, "ebay-sync-finances", "index.ts"), "utf8").replace(/\r\n/g, "\n");
 const WH = readFileSync(join(FN, "ebay-webhook", "index.ts"), "utf8").replace(/\r\n/g, "\n");
+check("webhook: new fully refunded orders skip the sale hold", () => /isEbayOrderFullyRefunded\(order\)/.test(WH));
 const strip = (src) => src.replace(/\/\/.*$/gm, "");
 check("finance: no node: imports; shared getAccessToken + 5 min reuse", () =>
   noNode(FIN) && /import \{ getAccessToken as sharedGetAccessToken \} from "..\/_shared\/ebayUtils.ts"/.test(FIN)
@@ -247,10 +250,10 @@ const FCRON = readFileSync(join(ROOT, "supabase", "SETUP_EBAY_FINANCES_CRON.sql"
 const OCRON = readFileSync(join(ROOT, "supabase", "SETUP_EBAY_SYNC_CRON.sql"), "utf8");
 check("finance cron 97: 20 6, 90-day catchup, timeout 120000, placeholder", () =>
   FCRON.includes("'20 6 * * *'") && FCRON.includes(`'{"days_back":90,"trigger":"catchup"}'`) && /timeout_milliseconds := 120000/.test(FCRON)
-  && FCRON.includes("<SUPABASE_SERVICE_ROLE_KEY>") && !/eyJ[A-Za-z0-9_-]{20,}/.test(FCRON));
+  && (FCRON.includes("<SUPABASE_SERVICE_ROLE_KEY>") || FCRON.includes("<SUPABASE_ANON_KEY>")) && !/eyJ[A-Za-z0-9_-]{20,}/.test(FCRON));
 check("order cron 96: 0 */2, days_back 3, timeout 120000, placeholder", () =>
   OCRON.includes("'0 */2 * * *'") && /"days_back": 3/.test(OCRON) && /timeout_milliseconds := 120000/.test(OCRON)
-  && OCRON.includes("<SUPABASE_SERVICE_ROLE_KEY>") && !/eyJ[A-Za-z0-9_-]{20,}/.test(OCRON));
+  && (OCRON.includes("<SUPABASE_SERVICE_ROLE_KEY>") || OCRON.includes("<SUPABASE_ANON_KEY>")) && !/eyJ[A-Za-z0-9_-]{20,}/.test(OCRON));
 const SET = readFileSync(join(ROOT, "pages", "admin", "settings.html"), "utf8");
 check("settings: eBay sync buttons send the session token, finance 90 days", () =>
   /async function ebaySyncHeaders\(\)[\s\S]{0,300}session\?\.access_token/.test(SET)

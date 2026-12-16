@@ -31,6 +31,7 @@ import {
 import { upsertEbayCancelObservations } from "../_shared/marketplaceObservationSync.ts";
 import {
   isEbayOrderCanceled,
+  isEbayOrderFullyRefunded,
   updateExistingEbayOrderFromApi,
   type EbayFulfillmentLike,
 } from "../_shared/ebayOrderCancelAware.ts";
@@ -896,8 +897,9 @@ serve(async (req) => {
           console.error(`${LOG} Shipment upsert error for ${orderId}:`, shipErr.message);
         }
 
-        // Plan 48 handoff (unchanged): sale hold, then enqueue sale sync after a successful hold.
-        if (!isCanceled) {
+        // Plan 48 handoff: sale hold, then enqueue sale sync after a successful hold.
+        // Skip the hold when the order is already canceled or fully refunded.
+        if (!isCanceled && !isEbayOrderFullyRefunded(order)) {
           const holdResult = await applyEbaySaleHoldsAfterIngest(
             supabase,
             order,
