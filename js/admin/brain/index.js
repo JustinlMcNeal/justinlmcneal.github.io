@@ -14,13 +14,13 @@ export { TAB_IDS, tabFromHash };
 
 const LOADERS = {
   activity: () => import("./activity.js"), // plan 56 phase 3
-  performance: () => import("./scores.js?v=20261215fix"), // plan 57 phase 2 (was #scores)
+  performance: () => import("./scores.js?v=20261215s"), // plan 57 phase 2 (was #scores)
   gate: () => import("./gate.js"),
   usage: () => import("./usage.js"),
   chat: () => import("./chat.js"), // plan 11 phase 7
   support: () => import("./support.js"), // plan 12 phase 7
   site: () => import("../brainSite.js"), // plan 17 phase 8
-  traffic: () => import("./traffic.js"), // plan 44 phase 7
+  traffic: () => import("./traffic.js?v=20261216t"), // plan 44 phase 7; column filters 2026-12-16
   // tools: static panel (plan 56 phase 6); brainSourcing.js + policyPaste.js self-mount.
 };
 
