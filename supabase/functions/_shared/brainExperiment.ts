@@ -30,6 +30,7 @@ import {
   CTR_MIN_IMPRESSIONS,
   decisionStatusForOutcome,
   type ExperimentOutcome,
+  ebayLabelKnown,
   isMarketplaceSalesLever,
   isSettledFinanceStatus,
   type Judgment,
@@ -242,7 +243,7 @@ export async function loadWindowOrders(
   const profitRows = await readInChunks("v_ebay_order_profit", orderIds, (ids) =>
     sb
       .from("v_ebay_order_profit")
-      .select("kk_order_id, stripe_checkout_session_id, finance_status, ebay_net_profit_cents")
+      .select("kk_order_id, stripe_checkout_session_id, finance_status, ebay_net_profit_cents, shippo_label_cost_cents")
       .in("kk_order_id", ids)
       .order("kk_order_id", { ascending: true })
       .order("stripe_checkout_session_id", { ascending: true })
@@ -304,7 +305,12 @@ export async function loadWindowOrders(
         order_id: oid,
         ordered_at: new Date(o.soldAt).toISOString(),
         // No profit row yet = not settled (counts as unsettled for grace).
-        finance_status: p ? str(p.finance_status) : null,
+        // Plan 65: complete with label $0 stays pending until postage is known.
+        finance_status: p
+          ? (Object.prototype.hasOwnProperty.call(p, "shippo_label_cost_cents") && !ebayLabelKnown(p.finance_status, p.shippo_label_cost_cents)
+            ? "label_pending"
+            : str(p.finance_status))
+          : null,
         product_codes: o.codes.slice(),
         units: o.unitsBySku.get(sku) ?? 0,
         profit_cents: num(p?.ebay_net_profit_cents) ?? 0,

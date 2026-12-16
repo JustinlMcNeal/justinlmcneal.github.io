@@ -1,6 +1,6 @@
 // KK Brain plan 58 phase 3 -- pure core: eBay qty lower (never raise) + data-driven multi-buy picker.
 // No I/O, no node:* imports. The edge/dry-run callers load data and pass it in.
-import { evaluatePriceFloor } from "./brainPriceFloor.ts";
+import { evaluatePriceFloor, minPriceForHardFloor } from "./brainPriceFloor.ts";
 import { isFrozenCoin } from "./brainReviveCore.ts";
 
 export const QTY_LOWER_ACTIONS = ["update_qty", "variation_update_qty"] as const;
@@ -50,7 +50,7 @@ export function isHoldback(sku: string): boolean { return holdbackBucket(sku) < 
 export interface MultiBuyInput {
   sku: string;
   ebay_do_not_list: unknown; site_only_backorder?: unknown; is_variation?: boolean | null;
-  ebay_price_cents: number | null; cpi_usd: number | null; weight_g: number | null; ad_rate_pct?: number | null;
+  ebay_price_cents: number | null; cpi_usd: number | null; weight_g: number | null; ad_rate_pct?: number | null; label_usd?: number | null;
   sellable: number; sold_30d?: number | null; sold_90d?: number | null; watchers?: number | null;
   comp_median_cents?: number | null; comp_count?: number | null;
   has_volume_promo?: boolean; open_experiment?: boolean; open_revive?: boolean; open_price_lever?: boolean;
@@ -77,8 +77,10 @@ export function multiBuySkipReason(i: MultiBuyInput): string | null {
 /** Per-unit floor check after discount (single-unit label: conservative). */
 export function unitFloor(i: MultiBuyInput, pct: number) {
   const cents = Math.round(i.ebay_price_cents! * (1 - pct / 100));
-  const f = evaluatePriceFloor({ priceCents: cents, adRate: (i.ad_rate_pct ?? 0) / 100, weightG: i.weight_g, landed: i.cpi_usd });
-  return { cents, ok: f.ok && !f.belowSoftBar, profit: f.profit };
+  const f = evaluatePriceFloor({ priceCents: cents, adRate: (i.ad_rate_pct ?? 0) / 100, weightG: i.weight_g, landed: i.cpi_usd, label: i.label_usd ?? null, paidLabelUsd: i.label_usd ?? null });
+  const hard = minPriceForHardFloor({ adRate: (i.ad_rate_pct ?? 0) / 100, weightG: i.weight_g, landed: i.cpi_usd, label: i.label_usd ?? null, paidLabelUsd: i.label_usd ?? null });
+  const ok = f.ok && hard != null && cents >= Math.round(hard * 100);
+  return { cents, ok, profit: f.profit };
 }
 /**
  * Data-driven pick. Start pct from sell-through (fast sellers get the smallest nudge; slow with deep stock the largest),

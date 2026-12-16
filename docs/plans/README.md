@@ -71,6 +71,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/61-ebay-visibility-triage/`](brain/61-ebay-visibility-triage/) | Done (2026-12-15) | Triage why 24 of 46 eBay listings get under 50 impressions (13,924 impressions, 54 views in 30 days): lost-click queue, cause and owner, official-API rank probe, capped category/specifics fixes |
 | [`brain/62-photo-impact-hero-first/`](brain/62-photo-impact-hero-first/) | Done (2026-12-15) | Hero-first photo impact on plan 51: CTR/thin pick, reorder→crop→brighten, unused-real coverage, no 14d rest after brighten-only |
 | [`brain/63-activity-choices/`](brain/63-activity-choices/) | Active | Activity stays fully visible; leftover auto-job notes become happened events; remaining suggestions get Approve/Deny, conservative hold fill, 14-day Deny snooze |
+| [`brain/65-true-profit-floor/`](brain/65-true-profit-floor/) | Done (2026-12-16) | Hard $2 floor on conservative landed cost, fees, ads, and label; auto-raise under-floor listings inside caps; never cut price because profit is thin |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 

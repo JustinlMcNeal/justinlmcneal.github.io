@@ -11,7 +11,9 @@
 // deno-lint-ignore-file no-explicit-any
 import { loadGovernorState } from "./brainGovernor.ts";
 import { loadSellableByProductId } from "./brainExperiment.ts";
-import { landedCpi, isFrozenCoin } from "./brainReviveCore.ts";
+import { conservativeLabelUsd, conservativeLandedUsd } from "./brainPriceFloor.ts";
+import { loadPaidLabelBySku, paidLabelForSku } from "./brainPaidLabel.ts";
+import { isFrozenCoin } from "./brainReviveCore.ts";
 import {
   coveredByGroupDiscount, groupDiscountCoverage, pickMultiBuy, planQtyLowers, volumeTiers,
   type MultiBuyPlan, type QtyRow,
@@ -187,19 +189,26 @@ export async function runQtyMultiBuyAuto(sb: Sb, opts: {
     const openExp = new Set(exps.filter((e: any) => !e.is_test).map((e: any) => up(e.sku)));
     const bells = await rows(sb.from("brain_notifications").select("sku").eq("theme", "revive").is("dismissed_at", null), "bells");
     const openRev = new Set(bells.map((b: any) => up(b.sku)).filter(Boolean));
-    const ovr = new Map<string, number>();
-    if (ids.length) for (const v of await rows(sb.from("product_variants").select("product_id,unit_cost_override_cents").in("product_id", ids), "variants")) {
-      const o = Number(v.unit_cost_override_cents); if (o > 0) ovr.set(String(v.product_id), Math.max(ovr.get(String(v.product_id)) ?? 0, o));
+    const variantsByProduct = new Map<string, Array<{ is_active?: boolean | null; unit_cost_override_cents?: unknown; weight_g_override?: unknown }>>();
+    if (ids.length) for (const v of await rows(sb.from("product_variants").select("product_id,is_active,unit_cost_override_cents,weight_g_override").in("product_id", ids), "variants")) {
+      const pid = String(v.product_id);
+      const list = variantsByProduct.get(pid) ?? [];
+      list.push(v);
+      variantsByProduct.set(pid, list);
     }
+    const labelKeys = elig.flatMap((p) => [String(p.code ?? ""), String(p.ebay_sku ?? "")]).filter(Boolean);
+    const paidLabels = await loadPaidLabelBySku(sb, labelKeys);
+    if (paidLabels.error) throw new Error(paidLabels.error);
     const groupActs = await rows(sb.from("brain_act_log").select("status,undo_of,after_text,before_text,created_at")
       .eq("act_type", "ebay_bundle_discount").in("status", ["applied", "undone"]).limit(2000), "bundle discount acts");
     const cov = groupDiscountCoverage(groupActs);
     const plans: Array<{ p: any; plan: MultiBuyPlan }> = elig.map((p) => {
-      const cpi = landedCpi({ unit_cost_usd: p.unit_cost, unit_cost_override_cents: ovr.get(String(p.id)) ?? null, weight_g: p.weight_g });
+      const landed = conservativeLandedUsd(p, variantsByProduct.get(String(p.id)) ?? []);
+      const paid = paidLabelForSku(paidLabels.bySku, p.code, p.ebay_sku);
       const ps: any = pos.get(p.code), dm: any = dem.get(p.code);
       const isVar = !!p.ebay_item_group_key;
       const plan = pickMultiBuy({ sku: p.code, ebay_do_not_list: p.ebay_do_not_list, site_only_backorder: p.site_only_backorder === true, is_variation: isVar,
-        ebay_price_cents: p.ebay_price_cents, cpi_usd: cpi.cost_unknown ? null : cpi.cpi_usd, weight_g: p.weight_g, ad_rate_pct: p.ebay_ad_rate_pct ?? 0,
+        ebay_price_cents: p.ebay_price_cents, cpi_usd: landed, label_usd: conservativeLabelUsd(p.weight_g, paid.avgUsd, paid.lastUsd), weight_g: p.weight_g, ad_rate_pct: p.ebay_ad_rate_pct ?? 0,
         sellable: sellable.get(p.id) ?? 0, sold_30d: dm?.ebay_units_30d ?? 0, sold_90d: dm?.ebay_units_90d ?? ps?.own_units_90d ?? null, watchers: null,
         comp_median_cents: ps?.comp_median_cents ?? null, comp_count: ps?.comp_count ?? 0,
         has_volume_promo: !!p.ebay_volume_promo_id || coveredByGroupDiscount(cov, p.id, p.ebay_listing_id),

@@ -8,6 +8,9 @@
 export const EBAY_FVF_RATE = 0.1325;
 export const EBAY_FIXED_FEE_USD = 0.40;
 export const SOFT_PROFIT_BAR_USD = 2;
+/** Plan 65: automatic writes leave at least this profit after conservative costs. */
+export const HARD_PROFIT_BAR_USD = 2;
+export const CNY_TO_USD = 0.1437;
 
 export type FloorReason =
   | "ok"
@@ -26,8 +29,10 @@ export interface FloorInput {
   /** Ad rate as a fraction (0.08 = 8%). Use adPct for percent. 0 = no ad. */
   adRate?: number | null;
   adPct?: number | null;
-  /** Outbound label USD. If missing, estimated from weightG (profitPreview.js tiers). */
+  /** Outbound label USD. Combined with the weight estimate and paid labels by conservativeLabelUsd. */
   label?: number | null;
+  paidLabelUsd?: number | null;
+  lastPaidLabelUsd?: number | null;
   weightG?: number | null;
   /** Landed CPI per unit in USD (unit cost + supplier ship). Required. */
   landed?: number | null;
@@ -56,6 +61,67 @@ export interface FloorResult {
 
 const r2 = (n: number): number => Math.round(n * 100) / 100;
 const isNum = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+
+function toNum(n: unknown): number | null {
+  if (n === null || n === undefined || n === "") return null;
+  const v = typeof n === "number" ? n : Number(n);
+  return Number.isFinite(v) ? v : null;
+}
+
+/** Supplier ship per unit (USD), same formula as order_supplier_ship_per_unit_usd / landedFromProduct. */
+export function supplierShipPerUnitUsd(weightG: unknown): number {
+  const w = toNum(weightG);
+  if (w === null || w <= 0) return 0;
+  const total = w * 30;
+  return total <= 2000 ? ((88 + total * 0.12) * CNY_TO_USD) / 30 : ((297 + total * 0.0523) * CNY_TO_USD) / 30;
+}
+
+/**
+ * Landed CPI for one line, matching public.order_line_cpi_usd:
+ * variant override cents when set, else unit_cost + supplier ship. Null when neither is usable.
+ */
+export function orderLineCpiUsd(unitCost: unknown, variantOverrideCents: unknown, weightG: unknown): number | null {
+  const ovr = toNum(variantOverrideCents);
+  if (ovr !== null) return Math.round((ovr / 100) * 100) / 100;
+  const unit = toNum(unitCost);
+  if (unit === null || unit <= 0) return null;
+  return Math.round((unit + supplierShipPerUnitUsd(weightG)) * 100) / 100;
+}
+
+export type VariantCostRow = {
+  is_active?: boolean | null;
+  unit_cost_override_cents?: unknown;
+  weight_g_override?: unknown;
+};
+
+/** Highest of product default CPI and each active variant CPI. Missing cost returns null. */
+export function conservativeLandedUsd(
+  product: { unit_cost?: unknown; weight_g?: unknown } | null | undefined,
+  variants: readonly VariantCostRow[] | null | undefined,
+): number | null {
+  if (!product) return null;
+  const productCpi = orderLineCpiUsd(product.unit_cost, null, product.weight_g);
+  let max = productCpi;
+  for (const v of variants ?? []) {
+    if (v?.is_active === false) continue;
+    const w = v.weight_g_override ?? product.weight_g;
+    const cpi = orderLineCpiUsd(product.unit_cost, v.unit_cost_override_cents, w);
+    if (cpi === null) continue;
+    max = max === null ? cpi : Math.max(max, cpi);
+  }
+  return max;
+}
+
+/**
+ * Conservative outbound label: max of the weight-tier estimate and any paid average / last paid label.
+ * A $0 or missing paid label is ignored. Missing estimate and missing paid label refuses (null).
+ */
+export function conservativeLabelUsd(weightG: unknown, paidAvgUsd?: unknown, lastPaidUsd?: unknown): number | null {
+  const est = estimateLabelCost(toNum(weightG));
+  const paid = [toNum(paidAvgUsd), toNum(lastPaidUsd)].filter((n): n is number => n !== null && n > 0);
+  if (est === null && paid.length === 0) return null;
+  return Math.max(est ?? 0, ...paid);
+}
 
 /** USPS Ground Advantage est. (Pirate Ship avg) -- mirrors js/admin/ebayListings/profitPreview.js. */
 export function estimateLabelCost(weightG: number | null | undefined): number | null {
@@ -92,8 +158,8 @@ function resolvePrice(input: FloorInput): number | null {
 }
 
 function resolveLabel(input: FloorInput): number | null {
-  if (isNum(input.label) && input.label >= 0) return input.label;
-  return estimateLabelCost(input.weightG ?? null);
+  if (isNum(input.label) && input.label >= 0) return conservativeLabelUsd(input.weightG, input.label, input.paidLabelUsd) ?? input.label;
+  return conservativeLabelUsd(input.weightG, input.paidLabelUsd, input.lastPaidLabelUsd);
 }
 
 function refuse(reason: FloorReason, base: Partial<FloorResult>, softBar: number): FloorResult {
@@ -149,4 +215,11 @@ export function minPriceForProfit(input: Omit<FloorInput, "price" | "priceCents"
   const target = isNum(input.targetProfit) ? input.targetProfit : 0;
   const raw = (target + EBAY_FIXED_FEE_USD + label + input.landed) / (1 - EBAY_FVF_RATE - adRate);
   return Math.ceil(raw * 100 - 1e-9) / 100;
+}
+
+/** Plan 65 hard floor (USD) leaving max($2, 10% of landed). Null when inputs are missing. */
+export function minPriceForHardFloor(input: Omit<FloorInput, "price" | "priceCents">): number | null {
+  if (!isNum(input.landed) || input.landed < 0) return null;
+  const margin = Math.round(Math.max(HARD_PROFIT_BAR_USD, 0.10 * input.landed) * 100) / 100;
+  return minPriceForProfit({ ...input, targetProfit: margin });
 }

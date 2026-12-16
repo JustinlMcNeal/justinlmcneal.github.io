@@ -14,7 +14,7 @@ let pass = 0, fail = 0;
 async function check(name, fn) { try { await fn(); pass++; console.log("ok  ", name); } catch (e) { fail++; console.log("FAIL", name, "--", e?.message ?? e); } }
 const NOW = new Date("2026-12-15T12:00:00Z");
 const day = (n) => new Date(NOW.getTime() + n * 86400000).toISOString();
-const prod = (id, code, stock, extra = {}) => ({ id, code, name: code + " thing", price: 20, unit_cost: 4, is_active: true, category_id: "cat1", product_variants: [{ stock, is_active: true }], ...extra });
+const prod = (id, code, stock, extra = {}) => ({ id, code, name: code + " thing", price: 20, unit_cost: 4, weight_g: 10, is_active: true, category_id: "cat1", product_variants: [{ stock, is_active: true }], ...extra });
 const cand = (p, extra = {}) => ({ product: p, site_units_30d: 0, units_90d: 0, open_experiment: false, last_fire_at: null, ...extra });
 
 await check("constants: max 2 active, 20% for 14 days, campaign tag", () => {

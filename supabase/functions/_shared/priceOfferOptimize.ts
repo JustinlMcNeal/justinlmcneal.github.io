@@ -81,6 +81,8 @@ import {
   writeFingerprint,
 } from "./priceOfferOptimizeCore.ts";
 import { checkDoNotList, loadListingGuardRow } from "./brainListingGuard.ts";
+import { conservativeLabelUsd, conservativeLandedUsd } from "./brainPriceFloor.ts";
+import { loadPaidLabelBySku, paidLabelForSku } from "./brainPaidLabel.ts";
 import { checkActGate, checkAwayGate, countActWritesToday, easternDayStartIso, hasGlobalCap, loadGovernorState } from "./brainGovernor.ts";
 import { easternDateKey } from "./brainGovernorCore.ts";
 import { activateExperiment, baselineFromOrders, gateOpenExperimentForWrite, loadSellableByProductId, loadSkuScores, loadWindowOrders, proposeOrMatchExperiment } from "./brainExperiment.ts";
@@ -89,7 +91,6 @@ import { insertDecision, transitionDecision } from "./brainLog.ts";
 import {
   bestOfferTermsBody,
   fanOutOfferCall,
-  landedFromProduct,
   priceWriteOutcome,
   resolvePriceVariants,
   rollbackOfferCalls,
@@ -606,6 +607,28 @@ export async function isProtectedListing(deps: PriceAutoDeps, product: any): Pro
 
 const PRODUCT_COLUMNS =
   "id, code, name, ebay_sku, ebay_offer_id, ebay_listing_id, ebay_status, ebay_price_cents, ebay_ad_rate_pct, ebay_do_not_list, ebay_item_group_key, site_only_backorder, unit_cost, weight_g, price, is_active";
+
+/** Conservative landed CPI + label for one product. Missing either side returns nulls (floor refuses). */
+export async function loadConservativeFloor(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  product: { id?: unknown; code?: unknown; ebay_sku?: unknown; unit_cost?: unknown; weight_g?: unknown },
+): Promise<{ landedUsd: number | null; labelUsd: number | null }> {
+  const productId = str(product.id);
+  let variantRows: Array<Record<string, unknown>> = [];
+  if (productId) {
+    const variants = await service.from("product_variants").select("is_active, unit_cost_override_cents, weight_g_override").eq("product_id", productId);
+    if (variants.error) return { landedUsd: null, labelUsd: null };
+    variantRows = Array.isArray(variants.data) ? variants.data : [];
+  }
+  const landedUsd = conservativeLandedUsd(product, variantRows);
+  const skuKeys = [...new Set([str(product.code), str(product.ebay_sku)].filter(Boolean))];
+  if (!skuKeys.length) return { landedUsd, labelUsd: conservativeLabelUsd(num(product.weight_g), null, null) };
+  const paid = await loadPaidLabelBySku(service, skuKeys);
+  if (paid.error) return { landedUsd, labelUsd: null };
+  const hit = paidLabelForSku(paid.bySku, product.code, product.ebay_sku);
+  return { landedUsd, labelUsd: conservativeLabelUsd(num(product.weight_g), hit.avgUsd, hit.lastUsd) };
+}
 const TRIAL_COLUMNS =
   "id, product_id, sku, channel, lever, kind, role, status, is_test, before_value, after_value, after_fingerprint, written_at, dedupe_key, experiment_id, act_log_id, champion_id, attempt_count, ebay_offer_id, profit_per_unit_before, created_at";
 
@@ -852,7 +875,12 @@ export function validateTarget(i: {
     const next = value as number;
     if (Math.abs(next - cur) > maxMoveCents(cur)) return { ok: false, code: "move_cap", reason: "A price move may be at most 10% of the current price." };
     const fl = checkFloor(next, { ...i.floor, channel: LEVER_CHANNEL[lever], adPct: lever === "ebay_price" ? i.liveAdPct : 0 });
-    if (!fl.ok) return { ok: false, code: fl.reason === "below_floor" ? "below_floor" : "floor_refused:" + fl.reason, reason: "The price must clear the hard floor (landed + fees + ad + label + minimum margin)." };
+    if (!fl.ok) {
+      // Plan 65: one 10% raise may still sit under the floor. Later nights continue toward it. Lowers stay refused.
+      const liveFloor = checkFloor(cur, { ...i.floor, channel: LEVER_CHANNEL[lever], adPct: lever === "ebay_price" ? i.liveAdPct : 0 });
+      const cappedRaise = next > cur && liveFloor.ok === false && liveFloor.reason === "below_floor" && fl.reason === "below_floor";
+      if (!cappedRaise) return { ok: false, code: fl.reason === "below_floor" ? "below_floor" : "floor_refused:" + fl.reason, reason: "The price must clear the hard floor (landed + fees + ad + label + minimum margin)." };
+    }
     return { ok: true, value: next, reason: next > cur ? "raise" : "lower", floorCents: fl.floorCents };
   }
   if (lever === "ebay_ads") {
@@ -1004,8 +1032,10 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
   if (!elig.eligible) return refusal(elig.reasons[0], "Not eligible for an automatic change: " + elig.reasons.join(", ") + ".", { ...base, reasons: elig.reasons });
 
   // 6) Channel brief (own channel only).
-  const landedUsd = landedFromProduct(product);
-  const floorBase: Omit<FloorArgs, "channel" | "adPct"> = { landedUsd, weightG: num(product.weight_g) };
+  const floorLoad = await loadConservativeFloor(service, product);
+  const landedUsd = floorLoad.landedUsd;
+  const labelUsd = floorLoad.labelUsd;
+  const floorBase: Omit<FloorArgs, "channel" | "adPct"> = { landedUsd, labelUsd, weightG: num(product.weight_g) };
   const profit90 = channelReq === "ebay"
     ? await ebayProfitWindow(service, code || ebaySku, nowMs - PROFIT_DAYS * DAY_MS, nowMs)
     : await siteProfitWindow(service, code, nowMs - PROFIT_DAYS * DAY_MS, nowMs);

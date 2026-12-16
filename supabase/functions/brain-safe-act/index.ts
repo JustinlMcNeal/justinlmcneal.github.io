@@ -358,7 +358,7 @@ import {
 } from "../_shared/listingCreateAfterReceiveCore.ts";
 import { LISTING_AUTO_MODE, runListingAuto } from "../_shared/listingTextOptimize.ts";
 import { IMAGE_AUTO_MODE, runImageAuto } from "../_shared/listingPhotoOptimize.ts";
-import { PRICE_AUTO_APPLY_MODE, runPriceAutoApply } from "../_shared/priceOfferOptimize.ts";
+import { loadConservativeFloor, PRICE_AUTO_APPLY_MODE, runPriceAutoApply } from "../_shared/priceOfferOptimize.ts";
 import { BUNDLE_CREATE_AUTO_MODE, runBundleCreateAuto } from "../_shared/bundleListingCreate.ts";
 import { runSellerOfferAuto, runSellerOfferConfirm, runSellerOfferPreview, SELLER_OFFER_AUTO_MODE } from "../_shared/brainSellerOffer.ts";
 import { ACT_TYPE as LISTING_TEXT_AUTO_ACT } from "../_shared/listingTextOptimizeCore.ts";
@@ -2622,6 +2622,7 @@ async function handleListingCreatePreview(
   const priceCents = asInt(b.price_cents) ?? asInt(product.ebay_price_cents);
   const adPctRaw = b.ad_pct ?? product.ebay_ad_rate_pct;
   const adPct = adPctRaw === null || adPctRaw === undefined || adPctRaw === "" ? null : Number(adPctRaw);
+  const floorLoad = await loadConservativeFloor(service, product);
   const built = buildListingDraft({
     product: { ...product, ebay_do_not_list: product.ebay_do_not_list },
     variant,
@@ -2631,6 +2632,8 @@ async function handleListingCreatePreview(
     variationValues: groupValues,
     priceCents,
     adRate: adPct !== null && Number.isFinite(adPct) ? adPct / 100 : null,
+    landed: floorLoad.landedUsd,
+    label: floorLoad.labelUsd,
     policy: policy.result,
     backorderBlocked,
   });
@@ -3319,6 +3322,7 @@ async function handleListingCreateConfirm(
   const priceCents = asInt(b.price_cents) ?? previewPriceCents ?? asInt(product.ebay_price_cents);
   const adPctRaw = b.ad_pct ?? product.ebay_ad_rate_pct;
   const adPct = adPctRaw === null || adPctRaw === undefined || adPctRaw === "" ? null : Number(adPctRaw);
+  const floorLoad = await loadConservativeFloor(service, product);
   const built = buildListingDraft({
     product,
     variant,
@@ -3328,6 +3332,8 @@ async function handleListingCreateConfirm(
     variationValues: groupValues,
     priceCents,
     adRate: adPct !== null && Number.isFinite(adPct) ? adPct / 100 : null,
+    landed: floorLoad.landedUsd,
+    label: floorLoad.labelUsd,
     policy: policy.result,
     backorderBlocked,
   });
@@ -3978,6 +3984,7 @@ async function handleListingCreatePublish(
   const priceCents = asInt(after.price_cents) ?? asInt(product.ebay_price_cents);
   const adPctRaw = product.ebay_ad_rate_pct;
   const adPct = adPctRaw === null || adPctRaw === undefined || adPctRaw === "" ? null : Number(adPctRaw);
+  const floorLoad = await loadConservativeFloor(service, product);
   const built = buildListingDraft({
     product,
     variant,
@@ -3987,6 +3994,8 @@ async function handleListingCreatePublish(
     variationValues: groupValues,
     priceCents,
     adRate: adPct !== null && Number.isFinite(adPct) ? adPct / 100 : null,
+    landed: floorLoad.landedUsd,
+    label: floorLoad.labelUsd,
     policy: policy.result,
     backorderBlocked,
   });
@@ -4768,6 +4777,7 @@ async function handleListingCreateAuto(
   const sitePriceCents = product.price === null || product.price === undefined || product.price === "" || !Number.isFinite(Number(product.price))
     ? null
     : Math.round(Number(product.price) * 100);
+  const floorPassLoad = await loadConservativeFloor(service, product);
   const floorPass = buildListingDraft({
     product,
     variant: floorVariant,
@@ -4776,6 +4786,8 @@ async function handleListingCreateAuto(
     // deno-lint-ignore no-explicit-any
     variationValues: shape.shape === "group" ? stocked.map((v: any) => String(v.option_value ?? "")) : null,
     priceCents: sitePriceCents,
+    landed: floorPassLoad.landedUsd,
+    label: floorPassLoad.labelUsd,
     policy: { allowed: true, blocks: [], warns: [], refusal: null },
     backorderBlocked: false,
   });
@@ -6827,6 +6839,7 @@ async function handlePricePreview(
     .eq("id", productId)
     .maybeSingle();
 
+  const floorLoad = product ? await loadConservativeFloor(service, product) : { landedUsd: null, labelUsd: null };
   const plan = planPricePreview({
     requestBody: body,
     gate: { ok: true },
@@ -6834,6 +6847,8 @@ async function handlePricePreview(
     productError: productError ?? null,
     etDate,
     isTest,
+    landed: floorLoad.landedUsd,
+    label: floorLoad.labelUsd,
   });
   if (!plan.ok) return refusePrice(plan, base, { rows_written: 0, is_test: isTest });
 
@@ -6939,6 +6954,7 @@ async function handlePriceConfirm(
     decision = r.error ? { error: r.error } : r.data ? { status: r.data.status } : null;
   }
 
+  const floorLoad = product ? await loadConservativeFloor(service, product as { id?: unknown; code?: unknown; ebay_sku?: unknown; unit_cost?: unknown; weight_g?: unknown }) : { landedUsd: null, labelUsd: null };
   const plan = evaluatePriceConfirm({
     requestBody: body,
     bell,
@@ -6951,6 +6967,8 @@ async function handlePriceConfirm(
     todayActsError: todayRes.error ?? null,
     openExperiments,
     decision,
+    landed: floorLoad.landedUsd,
+    label: floorLoad.labelUsd,
   });
   if (!plan.ok) return refusePrice(plan, base);
   const cap = gate.ok ? gate.cap : null;

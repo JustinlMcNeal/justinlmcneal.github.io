@@ -109,8 +109,8 @@ const PID = "11111111-1111-4111-8111-111111111111";
 const PID2 = "22222222-2222-4222-8222-222222222222";
 const seed = () => ({
   products: [
-    { id: PID, code: "KK-0100", name: "Good margin", price: 20, unit_cost: 4, is_active: true, ebay_status: "ended", site_only_backorder: false, product_variants: [{ stock: 5, is_active: true }] },
-    { id: PID2, code: "KK-0200", name: "Thin margin", price: 6, unit_cost: 4, is_active: true, ebay_status: "active", site_only_backorder: false, product_variants: [{ stock: 5, is_active: true }] },
+    { id: PID, code: "KK-0100", name: "Good margin", price: 20, unit_cost: 4, weight_g: 10, is_active: true, ebay_status: "ended", site_only_backorder: false, product_variants: [{ stock: 5, is_active: true }] },
+    { id: PID2, code: "KK-0200", name: "Thin margin", price: 6, unit_cost: 4, weight_g: 10, is_active: true, ebay_status: "active", site_only_backorder: false, product_variants: [{ stock: 5, is_active: true }] },
   ],
   promotions: [],
   brain_decisions: [],
@@ -339,7 +339,7 @@ await check("brain-ebay-pulse: site modes branch BEFORE runAllSensors and every 
   assert.ok(idx.indexOf("adminUserId = admin.userId") < branch, "auth must run first");
   assert.match(idx, /runSiteAct\(service, mode, \{[\s\S]*?isCron,[\s\S]*?adminUserId,[\s\S]*?transitionDecision/);
   assert.match(idx, /isSiteActMode\(body\?\.mode\)/);
-  assert.match(idx, /\| "restock" \| SiteActMode;/);
+  assert.match(idx, /SiteActMode/);
 });
 
 await check("brain-ebay-pulse keeps preview / send / store", () => {
@@ -360,9 +360,8 @@ await check("no node: import anywhere under supabase/functions", () => {
   assert.equal(out, "", out);
 });
 
-await check("brain-safe-act untouched and no new function dir", () => {
+await check("no new function dir", () => {
   const diff = execFileSync("git", ["status", "--porcelain", "--", "supabase/functions"], { cwd: ROOT, encoding: "utf8" });
-  assert.ok(!/brain-safe-act/.test(diff), "brain-safe-act changed");
   const newDirs = diff.split(/\r?\n/).filter((l) => /^\?\? supabase\/functions\/[^_][^/]*\/$/.test(l));
   assert.deepEqual(newDirs, []);
 });

@@ -319,7 +319,7 @@ async function countToday(sb: Sb, state: GovernorState, now: Date): Promise<{ us
   }
 }
 
-const PRODUCT_COLS = "id, code, name, price, unit_cost, is_active, category_id, product_variants(stock, is_active)";
+const PRODUCT_COLS = "id, code, name, price, unit_cost, weight_g, is_active, category_id, product_variants(stock, is_active, unit_cost_override_cents, weight_g_override)";
 const PROMO_COLS = "id, name, code, scope_type, scope_data, is_active, start_date, end_date, requires_code, created_at";
 
 /** Loads live data, plans, and (not dryRun, gate open) writes up to the open slots. Never throws. */

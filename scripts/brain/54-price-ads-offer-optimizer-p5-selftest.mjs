@@ -84,7 +84,7 @@ check("writesLeft: min(3, budget) minus run writes", () => N.writesLeft({ budget
 // ---------------------------------------------------------------------------
 // Candidates
 // ---------------------------------------------------------------------------
-const P = (id, code, extra = {}) => ({ id, code, ebay_sku: code, ebay_status: "active", ebay_listing_id: "L" + id, ebay_offer_id: "O" + id, ebay_price_cents: 1999, ebay_ad_rate_pct: 4, ebay_do_not_list: false, site_only_backorder: false, price: 19.99, is_active: false, ...extra });
+const P = (id, code, extra = {}) => ({ id, code, ebay_sku: code, ebay_status: "active", ebay_listing_id: "L" + id, ebay_offer_id: "O" + id, ebay_price_cents: 1999, ebay_ad_rate_pct: 4, ebay_do_not_list: false, site_only_backorder: false, price: 19.99, is_active: false, unit_cost: 3, weight_g: 100, landedUsd: 5, labelUsd: 4.85, ...extra });
 function input(over = {}) {
   const products = over.products ?? [P("p1", "KK-0001"), P("p2", "KK-0002"), P("p3", "KK-0003")];
   return {
@@ -104,6 +104,8 @@ const ALL = [...EBAY, "site_price"];
 const skus = (r) => r.picks.map((p) => p.channel + ":" + p.sku).join(",");
 
 check("rank: lowest eBay score first", () => skus(N.buildPriceNightlyCandidates(input(), EBAY, NOW)) === "ebay:KK-0002,ebay:KK-0003,ebay:KK-0001");
+check("rank: under-floor listings first", () => skus(N.buildPriceNightlyCandidates(input({ products: [P("p1", "KK-0001"), P("p2", "KK-0002", { ebay_price_cents: 900 })] }), EBAY, NOW)).startsWith("ebay:KK-0002"));
+check("missing floor skips floor_unreachable", () => N.buildPriceNightlyCandidates(input({ products: [P("p1", "KK-0001", { landedUsd: null, labelUsd: null })] }), EBAY, NOW).skipped.floor_unreachable === 1);
 check("rank: profit per unit breaks score ties", () => {
   const r = N.buildPriceNightlyCandidates(input({ scores: new Map([["KK-0001", 10], ["KK-0002", 10], ["KK-0003", 10]]), ppu: new Map([["ebay:KK-0001", 5], ["ebay:KK-0002", 1], ["ebay:KK-0003", 3]]) }), EBAY, NOW);
   return skus(r) === "ebay:KK-0002,ebay:KK-0003,ebay:KK-0001";

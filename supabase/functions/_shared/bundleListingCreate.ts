@@ -6,6 +6,8 @@
 // Pure pack rules live in ./bundleListingCreateCore.ts and are reused here, never re-implemented.
 // Never ends, withdraws, reprices or relists a listing. eBay + KK site only (never Amazon).
 
+import { conservativeLabelUsd, conservativeLandedUsd, orderLineCpiUsd } from "./brainPriceFloor.ts";
+import { loadPaidLabelBySku, paidLabelForSku } from "./brainPaidLabel.ts";
 import {
   BUNDLE_LISTING_ACT,
   BUNDLE_LISTING_FLAG,
@@ -98,12 +100,11 @@ export function singlePriceCents(p: Record<string, unknown> | null | undefined):
   return usd !== null && usd > 0 ? Math.round(usd * 100) : null;
 }
 
-/** Landed cost per unit (USD): variant unit_cost_override_cents, else product unit_cost. Unknown -> null (refuse). */
+/** Landed CPI USD: max of product default CPI and the variant override CPI. Unknown -> null (refuse). */
 export function landedUsd(p: Record<string, unknown> | null | undefined, v?: Record<string, unknown> | null): number | null {
-  const cents = num(v?.unit_cost_override_cents);
-  if (cents !== null && cents >= 0) return Math.round(cents) / 100;
-  const usd = num(p?.unit_cost);
-  return usd !== null && usd >= 0 ? usd : null;
+  const productCpi = orderLineCpiUsd(p?.unit_cost, null, p?.weight_g);
+  const variantCpi = v ? orderLineCpiUsd(p?.unit_cost, v.unit_cost_override_cents, v.weight_g_override ?? p?.weight_g) : null;
+  return conservativeLandedUsd(p ?? null, v ? [v] : []) ?? productCpi ?? variantCpi;
 }
 
 /** 90% of the singles total, rounded down to x.99. Any unknown single price -> null. */
@@ -517,7 +518,7 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
   const memberProducts = kind.members.map((m) => byCode.get(normCode(m.code))).filter(Boolean) as Record<string, unknown>[];
 
   // One active variant per member product.
-  const vr = await service.from("product_variants").select("id, product_id, is_active, unit_cost_override_cents").in("product_id", memberProducts.map((p) => p.id));
+  const vr = await service.from("product_variants").select("id, product_id, is_active, unit_cost_override_cents, weight_g_override").in("product_id", memberProducts.map((p) => p.id));
   if (vr.error) { ctx.failures.push("variants_read: " + errMsg(vr.error)); return { ...item, outcome: "error", reason: "variants_read_failed" }; }
   // deno-lint-ignore no-explicit-any
   const activeVariants: any[] = (vr.data || []).filter((v: any) => v.is_active !== false);
@@ -550,9 +551,16 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
     hackOrder: p.is_hack_order === true || str(p.fulfillment_type).toLowerCase().includes("hack"),
     openExperiment: openSkus.has(normCode(p.code)),
   }));
+  const labelKeys = memberProducts.flatMap((p) => [str(p.code), str(p.ebay_sku)]).filter(Boolean);
+  const paidLabels = labelKeys.length ? await loadPaidLabelBySku(service, labelKeys) : { bySku: new Map(), error: null };
+  if (paidLabels.error) {
+    ctx.failures.push(paidLabels.error);
+    return { ...item, outcome: "error", reason: "label_cost_unreadable" };
+  }
   const units: MemberUnitCost[] = kind.members.map((m) => {
     const p = byCode.get(normCode(m.code)) ?? {};
-    return { code: m.code, qty: m.qty, landedUsd: landedUsd(p, variantOf.get(String(p.id)) ?? null), weightG: num(p.weight_g), singlePriceCents: singlePriceCents(p) };
+    const paid = paidLabelForSku(paidLabels.bySku, p.code, p.ebay_sku);
+    return { code: m.code, qty: m.qty, landedUsd: landedUsd(p, variantOf.get(String(p.id)) ?? null), labelUsd: conservativeLabelUsd(p.weight_g, paid.avgUsd, paid.lastUsd), weightG: num(p.weight_g), singlePriceCents: singlePriceCents(p) };
   });
   const priceCents = packPriceCents(units) ?? 0;
   const title = packTitle(kind.kind, memberProducts.map((p) => str(p.name)), kind.members[0]?.qty ?? 2);

@@ -53,7 +53,7 @@ check("happy path builds draft", () => { const r = D.buildListingDraft(base()); 
 check("missing code refuses", () => has(D.buildListingDraft(base({ product: { ...base().product, code: "  " } })), "missing_code"));
 check("missing landed cost refuses", () => has(D.buildListingDraft(base({ product: { ...base().product, unit_cost: null } })), "missing_landed_cost"));
 check("variant override cents wins", () => { const r = D.buildListingDraft(base({ variant: { id: "v1", unit_cost_override_cents: 250 } })); return r.ok && r.draft.landed === 2.5 && r.draft.variant_id === "v1"; });
-check("override null falls back to unit_cost", () => D.resolveLandedCost({ unit_cost: 1.5 }, { unit_cost_override_cents: null }) === 1.5);
+check("override null falls back to product CPI", () => D.resolveLandedCost({ unit_cost: 1.5, weight_g: 0 }, { unit_cost_override_cents: null }) === 1.5);
 check("neither cost -> null", () => D.resolveLandedCost({ unit_cost: null }, null) === null);
 check("refused floor blocks draft (negative profit)", () => { const r = D.buildListingDraft(base({ priceCents: 199 })); return has(r, "floor_refused") && r.floor.refused; });
 check("refused floor blocks draft (no price)", () => has(D.buildListingDraft(base({ priceCents: null })), "floor_refused"));

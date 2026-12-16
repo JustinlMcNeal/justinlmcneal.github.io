@@ -177,6 +177,22 @@ export function isSettledFinanceStatus(s: unknown): boolean {
   return typeof s === "string" && (SETTLED_FINANCE_STATUSES as readonly string[]).includes(s);
 }
 
+/** Plan 65: a settled finance row counts toward experiment profit only after label cost is known (> 0). */
+export function ebayLabelKnown(financeStatus: unknown, labelCostCents: unknown): boolean {
+  if (!isSettledFinanceStatus(financeStatus)) return false;
+  const n = typeof labelCostCents === "number" ? labelCostCents : Number(labelCostCents);
+  return Number.isFinite(n) && n > 0;
+}
+
+/**
+ * Plan 65: keep never fires on negative labeled profit per unit, nor when the only
+ * window sales are still label-pending (no labeled profit yet = not a win).
+ */
+export function keepBlockedByLabel(ppu: number | null, unsettledOrders: number): boolean {
+  if (ppu !== null && ppu < 0) return true;
+  return ppu === null && (Number(unsettledOrders) || 0) > 0;
+}
+
 /** One eBay order touching the experiment SKU (joined v_ebay_order_profit + orders_raw + line_items_raw). */
 export interface WindowOrder {
   order_id: string;
@@ -642,7 +658,7 @@ export function judgeExperiment(input: JudgeInput): Judgment {
   if (contamination) {
     const atEnd = now >= end;
     const kr = keepReason(units, upd, ppu, input.baseline_units_per_day, input.baseline_profit_per_unit_cents, input.ctr);
-    if (atEnd && !harmCheck.harm && kr) {
+    if (atEnd && !harmCheck.harm && kr && !keepBlockedByLabel(ppu, grace.unsettled_orders)) {
       return close("keep", kr, { contamination_reason: contamination });
     }
     return close("inconclusive", "contaminated", { contamination_reason: contamination });
@@ -670,6 +686,7 @@ export function judgeExperiment(input: JudgeInput): Judgment {
     return close("inconclusive", "sample_below_floor");
   }
   const kr = keepReason(units, upd, ppu, input.baseline_units_per_day, input.baseline_profit_per_unit_cents, input.ctr);
+  if (kr && keepBlockedByLabel(ppu, grace.unsettled_orders)) return close("inconclusive", "label_pending");
   if (kr) return close("keep", kr);
   return close("inconclusive", "no_clear_signal");
 }

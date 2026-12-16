@@ -15,6 +15,7 @@
 
 import {
   DAILY_CAPS,
+  checkFloor,
   eligibility,
   healthDedupeKey,
   LEVER_CHANNEL,
@@ -192,6 +193,10 @@ export interface NightlyProduct {
   site_only_backorder?: boolean | null;
   price?: number | string | null;
   is_active?: boolean | null;
+  unit_cost?: number | string | null;
+  weight_g?: number | string | null;
+  landedUsd?: number | null;
+  labelUsd?: number | null;
 }
 export interface NightlyChampion {
   product_id: string;
@@ -311,6 +316,7 @@ export function buildPriceNightlyCandidates(
         campaignIds: [],
         promotionIds: [],
         adPct: num(p.ebay_ad_rate_pct),
+        underFloor: false,
         score: ch === "ebay" ? (input.scores.get(sku) ?? (ebaySku ? input.scores.get(ebaySku) ?? null : null)) : null,
         profitPerUnit90: input.profitPerUnit.get(ch + ":" + sku) ?? null,
       };
@@ -319,6 +325,18 @@ export function buildPriceNightlyCandidates(
         skip(e.reasons[0]);
         continue;
       }
+      const fl = checkFloor(priceCents ?? 0, {
+        channel: ch,
+        landedUsd: p.landedUsd ?? null,
+        labelUsd: p.labelUsd ?? null,
+        weightG: num(p.weight_g),
+        adPct: ch === "ebay" ? (num(p.ebay_ad_rate_pct) ?? 0) : 0,
+      });
+      if (fl.floorCents == null) {
+        skip("floor_unreachable");
+        continue;
+      }
+      cand.underFloor = fl.ok === false;
       const lv = leverForCall(cand, open, nowMs);
       if (lv.skip) {
         skip(lv.skip);

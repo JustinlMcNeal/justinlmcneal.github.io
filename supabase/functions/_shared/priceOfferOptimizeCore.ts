@@ -3,7 +3,7 @@
 // Only import: the plan 16 floor math (relative, works under Deno and Node 24 type stripping).
 // Money is integer cents unless a name ends in Usd. Ad rates are percent points (8 = 8%).
 
-import { EBAY_FIXED_FEE_USD, EBAY_FVF_RATE, evaluatePriceFloor, estimateLabelCost, minPriceForProfit } from "./brainPriceFloor.ts";
+import { conservativeLabelUsd, EBAY_FIXED_FEE_USD, EBAY_FVF_RATE, evaluatePriceFloor, HARD_PROFIT_BAR_USD, minPriceForProfit } from "./brainPriceFloor.ts";
 
 // ---------- Constants (README Locked decisions, audit 2026-12-13) ----------
 
@@ -29,7 +29,7 @@ export const AMAZON_FLAG = "amazon_price_optimize_auto";
 export const DAILY_CAPS: Record<Lever, number> = { ebay_price: 3, ebay_ads: 2, ebay_best_offer: 2, site_price: 2 };
 export const NIGHTLY_WRITE_CAP = 3;
 
-export const MIN_MARGIN_USD = 1.0;
+export const MIN_MARGIN_USD = HARD_PROFIT_BAR_USD;
 export const MIN_MARGIN_LANDED_PCT = 0.10;
 export const PROFIT_BAR_USD = 2;
 export const MAX_PRICE_MOVE_PCT = 0.10;
@@ -86,10 +86,15 @@ export function minMarginUsd(landedUsd: number): number {
   return r2(Math.max(MIN_MARGIN_USD, MIN_MARGIN_LANDED_PCT * landedUsd));
 }
 
+function resolveConservativeLabel(a: FloorArgs): number | null {
+  return conservativeLabelUsd(a.weightG ?? null, a.labelUsd ?? null, a.paidLabelUsd ?? null);
+}
+
 export interface FloorArgs {
   channel: Channel;
   landedUsd: number | null | undefined;
   labelUsd?: number | null;
+  paidLabelUsd?: number | null;
   weightG?: number | null;
   /** eBay ad rate percent at the price being tested (0 = no ad). */
   adPct?: number | null;
@@ -98,7 +103,7 @@ export interface FloorArgs {
 /** Hard floor in cents: lowest price that leaves the minimum margin after all costs. Null = refuse. */
 export function hardFloorCents(a: FloorArgs): number | null {
   if (!isNum(a.landedUsd) || a.landedUsd < 0) return null;
-  const label = isNum(a.labelUsd) && a.labelUsd >= 0 ? a.labelUsd : estimateLabelCost(a.weightG ?? null);
+  const label = resolveConservativeLabel(a);
   if (label == null) return null;
   const margin = minMarginUsd(a.landedUsd);
   if (a.channel === "site") {
@@ -120,10 +125,10 @@ export function checkFloor(priceCents: number, a: FloorArgs): FloorCheck {
   if (floor == null) return { ok: false, reason: "missing_label", floorCents: null, profitUsd: null };
   let profit: number | null = null;
   if (a.channel === "ebay") {
-    const f = evaluatePriceFloor({ priceCents, adPct: a.adPct ?? 0, label: a.labelUsd ?? null, weightG: a.weightG ?? null, landed: a.landedUsd });
+    const f = evaluatePriceFloor({ priceCents, adPct: a.adPct ?? 0, label: resolveConservativeLabel(a), weightG: a.weightG ?? null, landed: a.landedUsd });
     profit = f.profit;
   } else {
-    const label = isNum(a.labelUsd) ? a.labelUsd : (estimateLabelCost(a.weightG ?? null) ?? 0);
+    const label = resolveConservativeLabel(a) ?? 0;
     const price = priceCents / 100;
     profit = r2(price * (1 - SITE_FEE_RATE) - SITE_FIXED_FEE_USD - label - a.landedUsd);
   }
@@ -149,6 +154,8 @@ export interface Candidate {
   lastTextChangeAt?: string | null;
   /** ISO timestamp of the last change per lever. */
   lastLeverChangeAt?: Partial<Record<Lever, string | null>>;
+  /** Live price is under the plan 65 hard floor. Nightly rank prefers these raises. */
+  underFloor?: boolean | null;
   campaignIds?: string[] | null;
   promotionIds?: string[] | null;
   adPct?: number | null;
@@ -207,7 +214,7 @@ export function championDue(c: Candidate, nowMs: number): boolean {
 /** Non-champions by lowest score, then lowest 90-day profit per unit; then due champions. Resting champions drop. */
 export function rankCandidates<T extends Candidate>(list: T[], nowMs: number): T[] {
   const num = (n: number | null | undefined) => (isNum(n) ? n : Number.POSITIVE_INFINITY);
-  const cmp = (a: T, b: T) => num(a.score) - num(b.score) || num(a.profitPerUnit90) - num(b.profitPerUnit90) || a.sku.localeCompare(b.sku);
+  const cmp = (a: T, b: T) => Number(b.underFloor === true) - Number(a.underFloor === true) || num(a.score) - num(b.score) || num(a.profitPerUnit90) - num(b.profitPerUnit90) || a.sku.localeCompare(b.sku);
   const fresh = list.filter((c) => !c.champion).sort(cmp);
   const due = list.filter((c) => championDue(c, nowMs)).sort(cmp);
   return [...fresh, ...due];
@@ -243,24 +250,28 @@ export function priceTarget(i: PriceTargetInput): PriceTarget {
   const floor = hardFloorCents(i.floor);
   const cur = i.priceCents;
   if (floor == null) return { action: "hold", newPriceCents: cur, floorCents: null, reason: "floor_refused" };
-  const ppu = isNum(i.profitPerUnit90) ? i.profitPerUnit90 : 0;
+  const ppu = isNum(i.profitPerUnit90) ? i.profitPerUnit90 : null;
   const sold = isNum(i.recentSoldCents) && i.recentSoldCents > 0 ? i.recentSoldCents : null;
   const cap = maxMoveCents(cur);
-  const lowUnits = i.units90 <= 0;
+  if (cur < floor) {
+    const step = Math.max(1, Math.min(cap, floor - cur));
+    const next = cur + step;
+    return { action: "raise", newPriceCents: next, floorCents: floor, reason: "under_floor" };
+  }
+  if (ppu == null || ppu < PROFIT_BAR_USD) return { action: "hold", newPriceCents: cur, floorCents: floor, reason: "thin_profit" };
   let dir: "lower" | "raise" | null = null;
-  if (i.units90 > 0 && ppu >= PROFIT_BAR_USD && sold != null && sold > cur) dir = "raise";
-  else if (lowUnits || ppu < PROFIT_BAR_USD) dir = "lower";
+  if (i.units90 > 0 && sold != null && sold > cur) dir = "raise";
+  else if (i.units90 > 0 && sold != null && sold < cur && sold >= floor) dir = "lower";
   if (!dir) return { action: "hold", newPriceCents: cur, floorCents: floor, reason: "no_signal" };
   let step: number;
   if (dir === "raise") step = Math.min(cap, (sold as number) - cur);
-  else if (sold != null && sold < cur) step = Math.min(cap, cur - sold);
-  else step = Math.max(1, Math.floor(cur * DEFAULT_STEP_PCT));
+  else step = Math.min(cap, cur - (sold as number));
   step = Math.max(1, Math.min(step, cap));
   let next = dir === "raise" ? cur + step : cur - step;
   if (next < floor) next = floor;
   if (dir === "lower" && next >= cur) return { action: "hold", newPriceCents: cur, floorCents: floor, reason: "at_floor" };
   if (Math.abs(next - cur) > cap) return { action: "hold", newPriceCents: cur, floorCents: floor, reason: "move_cap" };
-  return { action: dir, newPriceCents: next, floorCents: floor, reason: dir === "raise" ? "sold_above" : "low_units_or_profit" };
+  return { action: dir, newPriceCents: next, floorCents: floor, reason: dir === "raise" ? "sold_above" : "sold_below" };
 }
 
 // ---------- Ads ----------

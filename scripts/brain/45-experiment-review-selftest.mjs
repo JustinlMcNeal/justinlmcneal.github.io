@@ -232,7 +232,7 @@ const seed = () => ({
     { product_code: "KK-A", kk_order_id: "o1", sold_at: ago(5), quantity: 1, variant_title: null, line_total_cents: 3000 },
     { product_code: "KK-O", kk_order_id: "o1", sold_at: ago(5), quantity: 1, variant_title: null, line_total_cents: 1000 },
   ],
-  v_ebay_order_profit: [{ kk_order_id: "o1", stripe_checkout_session_id: "s1", finance_status: "complete", ebay_net_profit_cents: 1000 }],
+  v_ebay_order_profit: [{ kk_order_id: "o1", stripe_checkout_session_id: "s1", finance_status: "complete", ebay_net_profit_cents: 1000, shippo_label_cost_cents: 597 }],
   orders_raw: [{ kk_order_id: "o1", stripe_checkout_session_id: "s1", refund_status: null, refund_reason: null, refund_amount_cents: null }],
   line_items_raw: [{ stripe_checkout_session_id: "s1", product_id: "p-a" }],
   brain_sku_scores: [],

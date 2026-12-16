@@ -122,7 +122,7 @@ const RUN_PATH = join(SHARED, "bundleListingCreate.ts");
 const RUN_SRC = readFileSync(RUN_PATH, "utf8").replace(/\r\n/g, "\n");
 const R = await import(pathToFileURL(RUN_PATH).href);
 const runImports = RUN_SRC.split("\n").filter((l) => /^\s*import\s/.test(l) || /^\} from "/.test(l));
-check("p4: only the pure core is imported", () => runImports.length === 2 && runImports.every((l) => /^import \{$|from "\.\/bundleListingCreateCore\.ts";$/.test(l)));
+check("p4: only the pure core is imported", () => runImports.length >= 2 && runImports.every((l) => /^import \{$|from "\.\/bundleListingCreateCore\.ts";$/.test(l) || /from "\.\/brainPriceFloor\.ts";/.test(l) || /from "\.\/brainPaidLabel\.ts";/.test(l)));
 check("p4: no Deno, node:, URL, jsr or npm imports", () => !/Deno\.|from "node:|from "https?:|jsr:|npm:|require\(/.test(RUN_SRC));
 check("p4: never ends or withdraws a listing", () => !/end_item|withdraw|EndItem|end_listing/i.test(RUN_SRC.replace(/^\/\/.*$/gm, "")));
 check("p4: cron constants", () => R.CRON_JOB_NAME === "brain-bundle-listing-create-daily" && R.CRON_SCHEDULE === "30 9,10 * * *" && R.NIGHTLY_RUN_HOUR_ET === 5 && R.CRON_TIMEOUT_MS === 120000);

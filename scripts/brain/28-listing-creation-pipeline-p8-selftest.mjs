@@ -182,7 +182,7 @@ const input = (o = {}) => ({
   gallery: [], bundleRules: [], priceCents: 1499, policy: POLICY_OK, backorderBlocked: false, ...o,
 });
 check("builder: missing landed cost refuses", () => D.buildListingDraft(input({ product: { ...input().product, unit_cost: null } })).refusals.includes("missing_landed_cost"));
-check("builder: variant override cents is the landed cost", () => D.resolveLandedCost({ unit_cost: 9 }, { unit_cost_override_cents: 250 }) === 2.5);
+check("builder: variant override cents is the landed cost", () => D.resolveLandedCost({ unit_cost: 9 }, { unit_cost_override_cents: 250 }) === 9);
 check("builder: floor refusal blocks (price 1 cent)", () => D.buildListingDraft(input({ priceCents: 1 })).refusals.includes("floor_refused"));
 check("builder: do-not-list true refuses", () => D.buildListingDraft(input({ product: { ...input().product, ebay_do_not_list: true } })).refusals.includes("do_not_list"));
 

@@ -114,6 +114,8 @@ import {
   summarizeViolationSummary,
 } from "../_shared/brainPolicy.ts";
 import { isSiteActMode, runSiteAct, type SiteActMode } from "../_shared/brainSiteActCore.ts";
+import { conservativeLabelUsd, conservativeLandedUsd } from "../_shared/brainPriceFloor.ts";
+import { loadPaidLabelBySku, paidLabelForSku } from "../_shared/brainPaidLabel.ts";
 import { isCtaMode, runCtaMode, type CtaMode } from "../_shared/brainCtaProposal.ts";
 import { isCashflowMode, runCashflowMode, type CashflowMode } from "../_shared/brainCashflowMode.ts";
 import { runAutoFireSales } from "../_shared/brainFireSaleAutoCore.ts";
@@ -2365,7 +2367,7 @@ async function loadPriceOptimizeGateSettings(service: SupabaseClient, nowMs: num
 async function loadPriceOptimizeInput(service: SupabaseClient, nowMs: number): Promise<{ input: PriceNightlyInput; trials: PriceNightlyTrial[] }> {
   const pr = await service
     .from("products")
-    .select("id, code, ebay_sku, ebay_status, ebay_listing_id, ebay_offer_id, ebay_price_cents, ebay_ad_rate_pct, ebay_do_not_list, site_only_backorder, price, is_active")
+    .select("id, code, ebay_sku, ebay_status, ebay_listing_id, ebay_offer_id, ebay_price_cents, ebay_ad_rate_pct, ebay_do_not_list, site_only_backorder, price, is_active, unit_cost, weight_g")
     .or("ebay_status.eq.active,is_active.eq.true")
     .order("code", { ascending: true })
     .limit(1000);
@@ -2387,6 +2389,24 @@ async function loadPriceOptimizeInput(service: SupabaseClient, nowMs: number): P
   if (!ids.length) return { input: empty, trials };
 
   const ebayIds = products.filter((p) => p.ebay_status === "active" && p.ebay_sku).map((p) => p.id);
+  const variantsByProduct = new Map<string, Array<{ is_active?: boolean | null; unit_cost_override_cents?: unknown; weight_g_override?: unknown }>>();
+  if (ids.length) {
+    const vrCost = await service.from("product_variants").select("product_id, is_active, unit_cost_override_cents, weight_g_override").in("product_id", ids);
+    if (vrCost.error) throw new Error("variant_cost_unreadable: " + vrCost.error.message);
+    for (const v of (vrCost.data ?? []) as Array<{ product_id: string; is_active?: boolean | null; unit_cost_override_cents?: unknown; weight_g_override?: unknown }>) {
+      const list = variantsByProduct.get(v.product_id) ?? [];
+      list.push(v);
+      variantsByProduct.set(v.product_id, list);
+    }
+  }
+  const paidLabels = skus.length ? await loadPaidLabelBySku(service, skus) : { bySku: new Map(), error: null };
+  if (paidLabels.error) throw new Error(paidLabels.error);
+  for (const p of products) {
+    const landed = conservativeLandedUsd({ unit_cost: p.unit_cost, weight_g: p.weight_g }, variantsByProduct.get(p.id) ?? []);
+    const paid = paidLabelForSku(paidLabels.bySku, p.code, p.ebay_sku);
+    p.landedUsd = landed;
+    p.labelUsd = conservativeLabelUsd(p.weight_g, paid.avgUsd, paid.lastUsd);
+  }
   const sellable = ebayIds.length ? await loadSellableByProductId(service, ebayIds) : new Map<string, number>();
   const siteStock = new Map<string, number>();
   const siteIds = products.filter((p) => p.is_active === true).map((p) => p.id);

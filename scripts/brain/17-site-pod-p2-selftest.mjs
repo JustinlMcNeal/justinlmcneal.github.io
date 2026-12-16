@@ -56,10 +56,10 @@ const MISSING_COL = { data: null, error: { code: "42703", message: "column produ
 const products = (q) => {
   if (q.filters.some((f) => f[1] === "site_only_backorder")) return MISSING_COL;
   return { data: [
-    { id: "u1", code: "KK-0100", name: "Big margin", price: 20, unit_cost: 5, is_active: true, product_variants: [{ stock: 9, is_active: true }] },
-    { id: "u2", code: "KK-0101", name: "Thin margin", price: 6, unit_cost: 3, is_active: true, product_variants: [{ stock: 30, is_active: true }] },
-    { id: "u3", code: "KK-0102", name: "No stock", price: 25, unit_cost: 4, is_active: true, product_variants: [{ stock: 0, is_active: true }] },
-    { id: "u4", code: "KK-0103", name: "No cost", price: 25, unit_cost: null, is_active: true, product_variants: [{ stock: 5 }] },
+    { id: "u1", code: "KK-0100", name: "Big margin", price: 20, unit_cost: 5, weight_g: 10, is_active: true, product_variants: [{ stock: 9, is_active: true }] },
+    { id: "u2", code: "KK-0101", name: "Thin margin", price: 6, unit_cost: 3, weight_g: 10, is_active: true, product_variants: [{ stock: 30, is_active: true }] },
+    { id: "u3", code: "KK-0102", name: "No stock", price: 25, unit_cost: 4, weight_g: 10, is_active: true, product_variants: [{ stock: 0, is_active: true }] },
+    { id: "u4", code: "KK-0103", name: "No cost", price: 25, unit_cost: null, weight_g: 10, is_active: true, product_variants: [{ stock: 5 }] },
   ], error: null };
 };
 
@@ -165,11 +165,12 @@ await check("fire sale: only candidates clearing ~$2 after 20% / 14d, in stock, 
   assert.equal(items[0].payload.pct, 20);
   assert.equal(items[0].payload.days, 14);
   assert.ok(items[0].payload.est_profit_cents >= 200);
-  assert.equal(s.clearsFireSaleBar(6, 3), false);
-  assert.equal(s.clearsFireSaleBar(20, 5), true);
+  assert.equal(s.clearsFireSaleBar(6, 3, 20, 4.85), false);
+  assert.equal(s.clearsFireSaleBar(20, 5, 20, 4.85), true);
   assert.equal(s.fireSaleProfitCents(null, 5), null);
-  // $20 -> 1600c sale, fee round(46.4)+30=76, cost 500 -> 1024
+  // $20 -> 1600c sale, fee round(46.4)+30=76, cost 500, label 485 -> 539
   assert.equal(s.fireSaleProfitCents(20, 5), 1024);
+  assert.equal(s.fireSaleProfitCents(20, 5, 20, 4.85), 539);
 });
 
 await check("fire sale: skips SKUs with an open experiment", async () => {

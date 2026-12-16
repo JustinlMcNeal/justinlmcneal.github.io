@@ -181,7 +181,7 @@ check("index: confirm re-reads everything before the one write, logs snapshot + 
   assert.ok(/transitionDecision\(service, plan\.decisionId, "acted"/.test(c));
   assert.ok(/transitionDecision\(service, plan\.decisionId, "failed"/.test(c));
   assert.ok(/buildPriceActRow\(\{ status: "applied"/.test(c) && /buildPriceActRow\(\{ status: "failed"/.test(c));
-  assert.ok(/buildPriceExperimentPlan\(\{ plan \}\)/.test(c) && /proposeExperiment\(/.test(c) && /activateExperiment\(/.test(c));
+  assert.ok(/buildPriceExperimentPlan\(\{ plan \}\)/.test(c) && /proposeOrMatchExperiment\(|proposeExperiment\(/.test(c) && /activateExperiment\(/.test(c));
   assert.ok(/window_days: ep\.windowDays/.test(c), "experiment days from the plan (windowFor)");
   assert.ok(/tripAfterWriteFailures\(/.test(c), "kill-switch streak after a real failure");
   assert.ok(/\.eq\("is_test", false\)/.test(c), "open experiment check ignores test rows");

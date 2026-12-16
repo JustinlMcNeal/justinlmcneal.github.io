@@ -18,6 +18,7 @@
 import type { DecisionInsert, DecisionStatus } from "./brainLogCore.ts";
 import { checkActGate, easternDayStartIso, type GovernorState, hasGlobalCap } from "./brainGovernorCore.ts";
 import { FIRE_SALE_DEFAULT_DAYS, FIRE_SALE_DEFAULT_PCT, fireSaleProfitCents, SITE_SOFT_PROFIT_CENTS } from "./brainSiteSensors.ts";
+import { conservativeLabelUsd, conservativeLandedUsd } from "./brainPriceFloor.ts";
 
 // deno-lint-ignore no-explicit-any
 type Sb = any;
@@ -138,8 +139,9 @@ export type ProductRow = {
   name?: string | null;
   price?: unknown;
   unit_cost?: unknown;
+  weight_g?: unknown;
   is_active?: boolean | null;
-  product_variants?: { stock?: unknown; is_active?: boolean | null }[] | null;
+  product_variants?: { stock?: unknown; is_active?: boolean | null; unit_cost_override_cents?: unknown; weight_g_override?: unknown }[] | null;
 };
 
 export function activeSiteStock(p: ProductRow): number {
@@ -192,15 +194,16 @@ export type FireSaleCheck = {
   message: string;
 };
 
-/** ~$2 soft bar after the discount (price - unit_cost - card fee), plus active product with site stock. */
+/** $2 bar after the discount (price - landed CPI - card fee - label), plus active product with site stock. */
 export function evaluateFireSale(product: ProductRow, pct: number): FireSaleCheck {
   const stock = activeSiteStock(product);
-  const profit = fireSaleProfitCents(product.price, product.unit_cost, pct);
+  const labelUsd = conservativeLabelUsd(product.weight_g);
+  const profit = labelUsd == null ? null : fireSaleProfitCents(product.price, conservativeLandedUsd(product, product.product_variants), pct, labelUsd);
   const base = { profit_after_cents: profit, soft_bar_cents: SITE_SOFT_PROFIT_CENTS, stock };
   if (product.is_active === false) return { ...base, clears: false, reason: "product_inactive", message: "Product is inactive on the site." };
   if (stock <= 0) return { ...base, clears: false, reason: "no_site_stock", message: "No active site stock to sell." };
   if (profit == null) {
-    return { ...base, clears: false, reason: "profit_unknown", message: "Price or unit_cost is missing, so the ~$2 soft bar cannot be checked." };
+    return { ...base, clears: false, reason: "profit_unknown", message: "Price, unit_cost, or label is missing, so the $2 bar cannot be checked." };
   }
   if (profit < SITE_SOFT_PROFIT_CENTS) {
     return {
@@ -277,7 +280,7 @@ async function gateFor(sb: Sb, deps: SiteActDeps, actType: string, now: Date) {
   return checkActGate(state, actType, counts);
 }
 
-const FIRE_PRODUCT_COLS = "id, code, name, price, unit_cost, is_active, product_variants(stock, is_active)";
+const FIRE_PRODUCT_COLS = "id, code, name, price, unit_cost, weight_g, is_active, product_variants(stock, is_active, unit_cost_override_cents, weight_g_override)";
 const FLAG_PRODUCT_COLS = "id, code, name, ebay_status, site_only_backorder";
 
 async function loadProduct(sb: Sb, ref: ProductRef, cols: string): Promise<{ ok: true; row: Record<string, unknown> | null } | { ok: false; error: string }> {

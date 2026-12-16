@@ -3,8 +3,8 @@
 // Only sibling pure imports: plan 16 profit math, plan 54 hard floor, plan 52 IP/VeRO matcher and real-photo filter.
 // Money is integer cents unless a name ends in Usd. Ad rates are percent points (8 = 8%).
 
-import { evaluatePriceFloor, estimateLabelCost } from "./brainPriceFloor.ts";
-import { hardFloorCents } from "./priceOfferOptimizeCore.ts";
+import { conservativeLabelUsd, evaluatePriceFloor } from "./brainPriceFloor.ts";
+import { hardFloorCents, minMarginUsd } from "./priceOfferOptimizeCore.ts";
 import { filterRealPhotos, matchIpRisk } from "./listingCreateAfterReceiveCore.ts";
 
 // ---------- Constants (README Locked decisions, audit 2026-12-14) ----------
@@ -178,13 +178,14 @@ export function checkWorth(i: WorthInput): WorthResult {
     const f = evaluatePriceFloor({ priceCents: sp, adPct, label: m.labelUsd ?? null, weightG: m.weightG ?? null, landed: m.landedUsd as number });
     if (f.profit === null) singlesKnown = false; else singles += f.profit * m.qty;
   }
-  const label = isNum(i.packLabelUsd) && i.packLabelUsd >= 0 ? i.packLabelUsd : (weightKnown ? estimateLabelCost(weight) : null);
+  // Plan 65: pack label = max(weight-tier estimate, any paid pack label); missing both refuses.
+  const label = conservativeLabelUsd(weightKnown ? weight : null, isNum(i.packLabelUsd) && i.packLabelUsd >= 0 ? i.packLabelUsd : null);
   if (label === null) return { ok: false, reason: "floor_unknown", floorCents: floor, packProfitUsd: null, singlesProfitUsd: null };
   const p = evaluatePriceFloor({ priceCents: i.packPriceCents, adPct, label, landed: r2(landed) });
   if (p.profit === null) return { ok: false, reason: "floor_unknown", floorCents: floor, packProfitUsd: null, singlesProfitUsd: null };
   const packProfit = r2(p.profit);
   const singlesProfit = singlesKnown ? r2(singles) : null;
-  if (packProfit < PROFIT_BAR_USD || singlesProfit === null || packProfit < singlesProfit) {
+  if (packProfit < Math.max(PROFIT_BAR_USD, minMarginUsd(r2(landed))) || singlesProfit === null || packProfit < singlesProfit) {
     return { ok: false, reason: "not_worth_selling", floorCents: floor, packProfitUsd: packProfit, singlesProfitUsd: singlesProfit };
   }
   return { ok: true, floorCents: floor, packProfitUsd: packProfit, singlesProfitUsd: singlesProfit };

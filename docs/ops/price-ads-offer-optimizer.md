@@ -31,7 +31,7 @@ Never Amazon, never copies a price across channels (an eBay change never writes 
 | `daily_caps.price_offer_optimize_nightly` | 3 writes per night across all levers (never above 3). |
 | Away mode | Skips price, ad and site price writes and restores; Best Offer settings still run. |
 
-Hard floor: landed + eBay FVF (13.25% + $0.40) + ad fee + label; the price must leave at least max($1.00, 10% of landed). Each price move is at most 10%; ad rate raises +2 points and never above 10%. The manual plan 16 preview, Confirm and Undo path is unchanged, and plan 16 `price_auto` still refuses.
+Hard floor: conservative landed CPI + eBay FVF (13.25% + $0.40) + ad fee + conservative label; the price must leave at least max($2.00, 10% of that landed). Plan 65 details: `true-profit-floor.md`. Each price move is at most 10%; ad rate raises +2 points and never above 10%. The manual plan 16 preview, Confirm and Undo path uses the same floor. Plan 16 `price_auto` still refuses.
 
 ## Health
 

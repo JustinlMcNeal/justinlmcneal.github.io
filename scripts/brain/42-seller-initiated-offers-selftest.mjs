@@ -60,7 +60,7 @@ await check("health dedupe key", () => P.healthDedupeKey("2026-12-14") === "sell
 // Floor / discount
 const FL = { landedUsd: 3, labelUsd: 4.85, adPct: 0 };
 const floor = CORE.hardFloorCents({ channel: "ebay", ...FL });
-await check("floor is plan 54 hard floor", () => floor === Math.ceil(((1 + 0.4 + 4.85 + 3) / (1 - 0.1325)) * 100 - 1e-9));
+await check("floor is plan 54 hard floor", () => floor === Math.ceil(((2 + 0.4 + 4.85 + 3) / (1 - 0.1325)) * 100 - 1e-9));
 await check("high price -> 15%", () => { const d = P.chooseDiscount(3000, FL); return d.ok && d.discountPct === 15 && d.offerPriceCents === 2550 && d.offerPriceCents >= floor; });
 await check("mid price -> 10% (15% under floor)", () => { const p = Math.ceil(floor / 0.88); const d = P.chooseDiscount(p, FL); return d.ok && d.discountPct === 10 && d.offerPriceCents >= floor; });
 await check("near-floor price -> 5%", () => { const p = Math.ceil(floor / 0.94); const d = P.chooseDiscount(p, FL); return d.ok && d.discountPct === 5; });

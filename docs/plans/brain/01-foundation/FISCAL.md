@@ -21,7 +21,7 @@ Smojo may **suggest** raising these when crushed; **owner decides**.
 
 ## Soft sale bar (not a gate)
 
-**~$2 profit / sale** after fees, ads, ship, landed CPI — with bundle + compete context (README locks). Used by Merch/Pulse flags, not as a hard spend unlock.
+**~$2 profit / sale** after fees, ads, ship, landed CPI — with bundle + compete context (README locks). Plan 65 uses that $2 bar as a **hard floor** on automatic price, ad, Best Offer, seller-offer, multi-buy, pack, and site-price writes. Reporting and Pulse flags still treat $2 as the sale bar. It is not a spend-gate unlock.
 
 ## How Pulse should report progress
 

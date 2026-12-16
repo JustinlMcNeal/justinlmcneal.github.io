@@ -10,7 +10,7 @@
  * - Image order per INTAKE.md: primary, catalog, then active product_gallery_images. Zero images refuses.
  */
 
-import { evaluatePriceFloor } from "./brainPriceFloor.ts";
+import { conservativeLandedUsd, evaluatePriceFloor, minPriceForHardFloor, orderLineCpiUsd } from "./brainPriceFloor.ts";
 import type { FloorResult } from "./brainPriceFloor.ts";
 import type { BrainPolicyResult } from "./brainPolicy.ts";
 
@@ -83,6 +83,8 @@ export interface BuildListingDraftInput {
   price?: number | null;
   adRate?: number | null;
   label?: number | null;
+  /** Plan 65: conservative landed CPI (max of product + active variant CPI) from the caller. Null refuses; undefined keeps the product/variant CPI. */
+  landed?: number | null;
   bundleProfit?: number | null;
   /** checkBrainPolicy result from the caller (channel ebay). Missing refuses. */
   policy: BrainPolicyResult | null | undefined;
@@ -138,13 +140,11 @@ function str(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
 }
 
-/** Landed cost USD: variant override cents first, else products.unit_cost. Null when neither (never guessed). */
+/** Landed CPI USD: max of product default CPI and the variant override CPI. Null when cost is missing. */
 export function resolveLandedCost(product: DraftProductRow | null | undefined, variant?: DraftVariantRow | null): number | null {
-  const cents = toNum(variant?.unit_cost_override_cents);
-  if (cents != null && cents >= 0) return Math.round(cents) / 100;
-  const usd = toNum(product?.unit_cost);
-  if (usd != null && usd >= 0) return usd;
-  return null;
+  if (!product) return null;
+  if (variant) return conservativeLandedUsd(product, [variant]);
+  return orderLineCpiUsd(product.unit_cost, null, product.weight_g) ?? conservativeLandedUsd(product, []);
 }
 
 /** INTAKE.md order: primary, catalog, then active gallery rows (sorted). De-duplicated. */
@@ -187,7 +187,8 @@ export function buildListingDraft(input: BuildListingDraftInput): BuildListingDr
   const code = str(product?.code);
   if (!code) refusals.push("missing_code");
 
-  const landed = resolveLandedCost(product, input?.variant ?? null);
+  const resolvedLanded = resolveLandedCost(product, input?.variant ?? null);
+  const landed = input?.landed === undefined ? resolvedLanded : (isNum(input.landed) ? Math.max(resolvedLanded ?? input.landed, input.landed) : null);
   if (landed == null) refusals.push("missing_landed_cost");
 
   if (!product || product.ebay_do_not_list !== false) refusals.push("do_not_list");
@@ -214,6 +215,16 @@ export function buildListingDraft(input: BuildListingDraftInput): BuildListingDr
       bundleProfit: isNum(input?.bundleProfit) ? input.bundleProfit : null,
     });
     if (floor.refused) refusals.push("floor_refused");
+    else {
+      const hard = minPriceForHardFloor({
+        adRate: isNum(input?.adRate) ? input.adRate : 0,
+        label: isNum(input?.label) ? input.label : null,
+        weightG: toNum(product?.weight_g),
+        landed,
+      });
+      const priceUsd = isNum(input?.priceCents) ? input.priceCents / 100 : (isNum(input?.price) ? input.price : floor.price);
+      if (hard == null || priceUsd == null || priceUsd + 1e-9 < hard) refusals.push("floor_refused");
+    }
   } else {
     refusals.push("floor_refused");
   }

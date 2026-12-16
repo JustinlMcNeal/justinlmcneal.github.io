@@ -14,6 +14,8 @@
  * - products.site_only_backorder: added by phase 4. Missing or unreadable -> no backorder items, no throw.
  */
 
+import { conservativeLabelUsd, conservativeLandedUsd } from "./brainPriceFloor.ts";
+
 // deno-lint-ignore no-explicit-any
 type Sb = any;
 
@@ -74,17 +76,19 @@ function errMsg(e: unknown): string {
 }
 
 /** Per-sale profit (cents) after a percent discount: price - unit_cost - card fee. Null when unknown. */
-export function fireSaleProfitCents(priceUsd: unknown, unitCostUsd: unknown, pct = FIRE_SALE_DEFAULT_PCT): number | null {
+export function fireSaleProfitCents(priceUsd: unknown, unitCostUsd: unknown, pct = FIRE_SALE_DEFAULT_PCT, labelUsd?: unknown): number | null {
   const price = num(priceUsd);
   const cost = num(unitCostUsd);
   if (price == null || cost == null || price <= 0 || cost <= 0) return null;
   const salePriceCents = Math.round(price * 100 * (1 - pct / 100));
   const feeCents = Math.round(salePriceCents * CARD_FEE_PCT / 100) + CARD_FEE_FIXED_CENTS;
-  return salePriceCents - Math.round(cost * 100) - feeCents;
+  const label = num(labelUsd);
+  const labelCents = label != null && label >= 0 ? Math.round(label * 100) : 0;
+  return salePriceCents - Math.round(cost * 100) - feeCents - labelCents;
 }
 
-export function clearsFireSaleBar(priceUsd: unknown, unitCostUsd: unknown, pct = FIRE_SALE_DEFAULT_PCT): boolean {
-  const p = fireSaleProfitCents(priceUsd, unitCostUsd, pct);
+export function clearsFireSaleBar(priceUsd: unknown, unitCostUsd: unknown, pct = FIRE_SALE_DEFAULT_PCT, labelUsd?: unknown): boolean {
+  const p = fireSaleProfitCents(priceUsd, unitCostUsd, pct, labelUsd);
   return p != null && p >= SITE_SOFT_PROFIT_CENTS;
 }
 
@@ -248,9 +252,10 @@ type ProductRow = {
   name?: string | null;
   price?: unknown;
   unit_cost?: unknown;
+  weight_g?: unknown;
   is_active?: boolean | null;
   site_only_backorder?: boolean | null;
-  product_variants?: { stock?: unknown; is_active?: boolean | null }[] | null;
+  product_variants?: { stock?: unknown; is_active?: boolean | null; unit_cost_override_cents?: unknown; weight_g_override?: unknown }[] | null;
 };
 
 function activeStock(p: ProductRow): number {
@@ -269,7 +274,7 @@ function activeStock(p: ProductRow): number {
 export async function sensorSiteFireSale(client: Sb): Promise<SitePulseItem[]> {
   const { data, error } = await client
     .from("products")
-    .select("id, code, name, price, unit_cost, is_active, product_variants(stock, is_active)")
+    .select("id, code, name, price, unit_cost, weight_g, is_active, product_variants(stock, is_active, unit_cost_override_cents, weight_g_override)")
     .eq("is_active", true)
     .limit(1000);
   if (error) {
@@ -286,7 +291,7 @@ export async function sensorSiteFireSale(client: Sb): Promise<SitePulseItem[]> {
       .filter(Boolean),
   );
   const cands = ((data || []) as ProductRow[])
-    .map((p) => ({ p, stock: activeStock(p), profit: fireSaleProfitCents(p.price, p.unit_cost) }))
+    .map((p) => ({ p, stock: activeStock(p), profit: fireSaleProfitCents(p.price, conservativeLandedUsd(p, p.product_variants), FIRE_SALE_DEFAULT_PCT, conservativeLabelUsd(p.weight_g)) }))
     .filter((c) => c.stock > 0 && c.profit != null && c.profit >= SITE_SOFT_PROFIT_CENTS)
     .filter((c) => !openExp.has(String(c.p.code || "").toUpperCase()))
     .sort((a, b) => b.stock - a.stock || (b.profit as number) - (a.profit as number))
@@ -297,7 +302,7 @@ export async function sensorSiteFireSale(client: Sb): Promise<SitePulseItem[]> {
     severity: "warn" as const,
     sku: p.code || undefined,
     title: "Fire-sale candidate: " + String(p.code || "") + " " + String(p.name || ""),
-    detail: "Stock " + stock + ". After " + FIRE_SALE_DEFAULT_PCT + "% off: ~" + usd(profit as number) + " per sale (price - unit_cost - card fee; label/ship not included). Check bundle context first.",
+    detail: "Stock " + stock + ". After " + FIRE_SALE_DEFAULT_PCT + "% off: ~" + usd(profit as number) + " per sale (price - landed CPI - card fee - label). Check bundle context first.",
     propose: "Site-only fire sale " + FIRE_SALE_DEFAULT_PCT + "% for " + FIRE_SALE_DEFAULT_DAYS + " days via a promotions row; Justin confirms first.",
     proposeOnly: true as const,
     payload: {

@@ -1,7 +1,7 @@
 // KK Brain seller-initiated offers -- pure policy (brain/42-seller-initiated-offers phase 2).
 // Pure module: no Deno, no URL imports, no node: imports, no I/O, no network.
 // Only import: plan 54 floor core (relative; works under Deno and Node 24 type stripping).
-// Hard floor = plan 54 hardFloorCents (landed + 13.25% + $0.40 + ad + label, leaving max($1, 10% landed)).
+// Hard floor = plan 54/65 hardFloorCents (landed + 13.25% + $0.40 + ad + label, leaving max($2, 10% landed)).
 
 import { hardFloorCents, PROTECTED_COIN_LISTING_IDS, PROTECTED_COIN_SKUS, RETRY_BASE_MS, RETRY_EXTRA_ATTEMPTS } from "./priceOfferOptimizeCore.ts";
 

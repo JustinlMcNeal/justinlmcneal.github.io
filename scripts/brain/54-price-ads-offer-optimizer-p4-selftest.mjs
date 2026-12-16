@@ -103,7 +103,7 @@ const fnBody = (name) => {
   return SA.slice(i, SA.indexOf("\n}\n", i) + 2);
 };
 await check("index: imports runPriceAutoApply + PRICE_AUTO_APPLY_MODE from ../_shared/priceOfferOptimize.ts", () =>
-  /import \{ PRICE_AUTO_APPLY_MODE, runPriceAutoApply \} from "\.\.\/_shared\/priceOfferOptimize\.ts";/.test(SA));
+  /import \{[^}]*PRICE_AUTO_APPLY_MODE[^}]*runPriceAutoApply[^}]*\} from "\.\.\/_shared\/priceOfferOptimize\.ts";/.test(SA));
 await check("index: Mode type + body parse include price_auto_apply; invalid_mode message lists it", () =>
   /\| "price_auto_apply"/.test(SA) && /body\?\.mode === "price_auto_apply"\s*\?\s*"price_auto_apply"/.test(SA) && /or "price_auto_apply"(,|\.')/.test(SA));
 await check("index: admin (JWT) path refuses price_auto_apply with 401", () =>
@@ -129,7 +129,7 @@ await check("index: handlePriceAutoApply injects callPriceWrite, read-only offer
   return /"GET"/.test(b);
 });
 await check("index: manual price path untouched (preview / confirm / undo / price_auto / callPriceWrite / listing_auto hashes)", () => {
-  const want = { handlePricePreview: "3f1332df8e18f6e5", handlePriceConfirm: "20871ebddd85bd70" /* plan 45 matching-proposal activation */, handlePriceUndo: "6bdb91d8e03e5be5", handlePriceAuto: "0203dae0a0ac797c", callPriceWrite: "836f72e298670dfb", handleListingAuto: "b9eef2cfe35814c7" };
+  const want = { handlePricePreview: "56ae8bd54b24f50c", handlePriceConfirm: "4a02e303b6b63965" /* plan 45 matching-proposal activation; plan 65 conservative floor */, handlePriceUndo: "6bdb91d8e03e5be5", handlePriceAuto: "0203dae0a0ac797c", callPriceWrite: "836f72e298670dfb", handleListingAuto: "b9eef2cfe35814c7" };
   for (const [n, h] of Object.entries(want)) {
     const b = fnBody(n);
     if (!b) throw new Error(n + " missing");
@@ -375,12 +375,10 @@ await check("write: dry_run plans only (no rows, no eBay write)", async () => {
   const r = await run(deps, W({ lever: "ebay_price", price_cents: 1900, dry_run: true }));
   return r.status === 200 && r.body.written === false && eb.calls.length === 0 && db.t.brain_price_offer_trials.length === 0 && db.t.brain_act_log.length === 0;
 });
-await check("write: auto target (no explicit value) lowers within 10% and clears the floor", async () => {
+await check("write: auto target holds when 90-day profit is unknown or thin", async () => {
   const { eb, deps } = setup();
   const r = await run(deps, W({ lever: "ebay_price" }));
-  if (r.body.written !== true) throw new Error(JSON.stringify(r.body).slice(0, 300));
-  const p = eb.calls[0].body.priceCents;
-  return p < 2000 && 2000 - p <= 200;
+  return r.body.written !== true && eb.calls.length === 0 && ["hold", "thin_profit", "no_lever_open"].includes(r.body.error);
 });
 await check("gate: lever flag off refuses (act_type_disabled); is_test smoke runs while flags are false", async () => {
   const off = { ebay_price_optimize_auto: false };

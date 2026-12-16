@@ -11,7 +11,7 @@
 // Best Offer auto-accept must sit on or above the break-even floor (brainPriceFloor.ts).
 // Do-not-list fails closed: anything but ebayDoNotList === false is refused.
 
-import { evaluatePriceFloor, minPriceForProfit } from "./brainPriceFloor.ts";
+import { evaluatePriceFloor, minPriceForHardFloor, minPriceForProfit } from "./brainPriceFloor.ts";
 import type { FloorResult } from "./brainPriceFloor.ts";
 import { canonicalLever, windowFor } from "./brainExperimentCore.ts";
 
@@ -39,7 +39,8 @@ export type DraftReason =
   | "auto_accept_not_below_price"
   | "auto_decline_not_below_accept"
   | "floor_unknown"
-  | "negative_profit";
+  | "negative_profit"
+  | "below_floor";
 
 export interface BestOfferTerms {
   enabled: boolean;
@@ -188,6 +189,16 @@ function floorRefusal(f: FloorResult): DraftReason {
   return f.reason === "negative_profit" ? "negative_profit" : "floor_unknown";
 }
 
+function belowHardFloor(input: DraftInput, priceCents: number, adPct: number): boolean {
+  const min = minPriceForHardFloor({
+    adPct,
+    landed: input.landed ?? null,
+    label: input.label ?? null,
+    weightG: input.weightG ?? null,
+  });
+  return min == null || priceCents < Math.round(min * 100);
+}
+
 /** Build one draft for one lever. Pure: never calls eBay, never touches the DB. */
 export function draftLeverChange(input: DraftInput): DraftResult {
   const lever = isDraftLever(input.lever) ? input.lever : null;
@@ -210,6 +221,7 @@ export function draftLeverChange(input: DraftInput): DraftResult {
     const floor = floorAt(input, p, adPct);
     const floorPrice = breakEven(input, adPct);
     if (floor.refused) return result(floorRefusal(floor), { lever, before, after, floor, floorPrice });
+    if (belowHardFloor(input, p, adPct)) return result("below_floor", { lever, before, after, floor, floorPrice });
     const body: Record<string, unknown> = { offerId, priceCents: p };
     if (sku) body.sku = sku;
     if (listingId) body.listingId = listingId;
@@ -233,6 +245,9 @@ export function draftLeverChange(input: DraftInput): DraftResult {
     const floorPrice = breakEven(input, pct);
     // Removing the ad only raises profit, but a floor we cannot compute still fails closed.
     if (floor.refused) return result(floorRefusal(floor), { lever, before, after, floor, floorPrice });
+    if (pct > (before.adPct ?? 0) && belowHardFloor(input, before.priceCents, pct)) {
+      return result("below_floor", { lever, before, after, floor, floorPrice });
+    }
     const body: Record<string, unknown> = { listingId };
     if (productCode) body.productCode = productCode;
     const call: DraftCall = pct === 0
@@ -271,6 +286,9 @@ export function draftLeverChange(input: DraftInput): DraftResult {
         ? "auto_accept_below_floor"
         : floorRefusal(floor);
       return result(why, { lever, before, after, floor, floorPrice });
+    }
+    if (belowHardFloor(input, acc ?? before.priceCents, adPct)) {
+      return result("auto_accept_below_floor", { lever, before, after, floor, floorPrice });
     }
     if (acc != null) {
       if (acc < Math.round(floorPrice * 100)) {

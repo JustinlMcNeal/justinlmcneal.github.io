@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as d from "../../supabase/functions/_shared/brainAdsOfferDraft.ts";
 import { canonicalLever, windowFor } from "../../supabase/functions/_shared/brainExperimentCore.ts";
+import { minPriceForHardFloor } from "../../supabase/functions/_shared/brainPriceFloor.ts";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SRC_RAW = readFileSync(join(ROOT, "supabase", "functions", "_shared", "brainAdsOfferDraft.ts"), "utf8");
@@ -133,9 +134,9 @@ check("best_offer: auto-accept on or above floor -> update_offer bestOfferTerms"
 check("best_offer: auto-accept below floor refused", () => {
   const r = d.draftLeverChange({ ...base(), lever: "best_offer", bestOffer: { enabled: true, autoAcceptCents: 1500 } });
   assert.equal(r.reason, "auto_accept_below_floor"); assert.equal(r.call, null);
-  const fp = d.draftLeverChange({ ...base(), lever: "best_offer", bestOffer: { enabled: true, autoAcceptCents: 2199 } }).floorPrice;
-  const atFloor = Math.round(fp * 100);
-  assert.equal(d.draftLeverChange({ ...base(), lever: "best_offer", bestOffer: { enabled: true, autoAcceptCents: atFloor } }).ok, true, "exactly at floor ok");
+  const hard = minPriceForHardFloor({ adPct: 8, landed: 8.60, label: 6.20 });
+  const atFloor = Math.round(hard * 100);
+  assert.equal(d.draftLeverChange({ ...base(), lever: "best_offer", bestOffer: { enabled: true, autoAcceptCents: atFloor } }).ok, true, "exactly at hard floor ok");
 });
 
 check("best_offer: accept must be under list; decline under accept; bad terms refused", () => {

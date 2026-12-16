@@ -214,7 +214,7 @@ check("routing: price_undo mode + mode undo on an ebay_price_act row; admin user
   assert.ok(/type Mode =[^;]*"price_undo"/.test(IDX), "Mode");
   assert.ok(/body\?\.mode === "price_undo"\s*\?\s*"price_undo"/.test(IDX), "parse");
   assert.ok(/mode === "price_undo"\)\s*\{\s*return await handlePriceUndo\(/.test(IDX), "route");
-  assert.ok(/undoTypeRow\?\.act_type === PRICE_ACT_TYPE\)\s*\{\s*return await handlePriceUndo\(/.test(IDX), "undo routing");
+  assert.ok(/undoTypeRow\?\.act_type === PRICE_ACT_TYPE\)\s*\{[\s\S]{0,200}return await handlePriceUndo\(/.test(IDX), "undo routing");
   assert.ok(/"price_preview", "price_confirm", "price_undo"/.test(IDX), "invalid_mode message");
   const h = fnBody(IDX, "handle");
   const adminAt = h.indexOf("admin_user_required");

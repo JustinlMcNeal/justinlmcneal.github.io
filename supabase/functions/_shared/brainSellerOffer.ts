@@ -15,7 +15,8 @@ import { getAccessToken } from "./ebayUtils.ts";
 import { loadGovernorState } from "./brainGovernor.ts";
 import { loadSellableByProductId } from "./brainExperiment.ts";
 import { insertDecision, transitionDecision } from "./brainLog.ts";
-import { landedFromProduct } from "./brainPriceAct.ts";
+import { conservativeLabelUsd, conservativeLandedUsd } from "./brainPriceFloor.ts";
+import { loadPaidLabelBySku, paidLabelForSku } from "./brainPaidLabel.ts";
 import { findEligibleItems, sendOfferToInterestedBuyers, type NegOptions } from "./ebayNegotiation.ts";
 import {
   ACT_FLAG,
@@ -176,6 +177,23 @@ export async function buildSellerOfferPlan(service: Db, state: SellerOfferState,
       }
     }
 
+    const variantByProduct = new Map<string, Array<{ is_active?: boolean | null; unit_cost_override_cents?: unknown; weight_g_override?: unknown }>>();
+    if (productIds.length) {
+      const vr = await service.from("product_variants").select("product_id, is_active, unit_cost_override_cents, weight_g_override").in("product_id", productIds);
+      if (vr.error) return { ...empty, error: "variant_cost_unreadable: " + errMsg(vr.error) };
+      if (Array.isArray(vr.data)) {
+        for (const v of vr.data) {
+          const pid = String(v.product_id ?? "");
+          if (!pid) continue;
+          const list = variantByProduct.get(pid) ?? [];
+          list.push(v);
+          variantByProduct.set(pid, list);
+        }
+      }
+    }
+    const paidLabels = skus.length ? await loadPaidLabelBySku(service, skus) : { bySku: new Map(), error: null };
+    if (paidLabels.error) return { ...empty, error: paidLabels.error };
+
     const eligibleSet = new Set(ids);
     const productIdByListing = new Map<string, string>();
     const candidates: OfferCandidate[] = [];
@@ -203,7 +221,12 @@ export async function buildSellerOfferPlan(service: Db, state: SellerOfferState,
         openExperiment: openSkus.has(String(p.code ?? "")) || openSkus.has(String(p.ebay_sku ?? "")),
         lastOfferSentAt: lastSent.get(lid) ?? null,
         openOfferUntil: openUntil.get(lid) ?? null,
-        floor: { landedUsd: landedFromProduct(p), weightG: Number.isFinite(Number(p.weight_g)) ? Number(p.weight_g) : null, adPct: Number.isFinite(Number(p.ebay_ad_rate_pct)) ? Number(p.ebay_ad_rate_pct) : 0 },
+        floor: {
+          landedUsd: conservativeLandedUsd(p, variantByProduct.get(String(p.id)) ?? []),
+          labelUsd: conservativeLabelUsd(p.weight_g, paidLabelForSku(paidLabels.bySku, p.code, p.ebay_sku).avgUsd, paidLabelForSku(paidLabels.bySku, p.code, p.ebay_sku).lastUsd),
+          weightG: Number.isFinite(Number(p.weight_g)) ? Number(p.weight_g) : null,
+          adPct: Number.isFinite(Number(p.ebay_ad_rate_pct)) ? Number(p.ebay_ad_rate_pct) : 0,
+        },
       });
     }
     const { planned, skipped } = planOffers(candidates, { nowMs, cap: state.cap, sentToday, keysToday });

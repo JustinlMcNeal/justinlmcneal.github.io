@@ -35,10 +35,10 @@ check("protected ids", () => eq([...C.PROTECTED_CAMPAIGN_IDS], []) && eq([...C.P
 
 // Floor
 const FL = { channel: "ebay", landedUsd: 3, labelUsd: 4.85, adPct: 0 };
-check("min margin max($1, 10% landed)", () => C.minMarginUsd(3) === 1 && C.minMarginUsd(25) === 2.5);
-check("hard floor eBay = (margin+0.40+label+landed)/(1-0.1325-ad)", () => C.hardFloorCents(FL) === Math.ceil(((1 + 0.4 + 4.85 + 3) / (1 - 0.1325)) * 100 - 1e-9));
+check("min margin max($2, 10% landed)", () => C.minMarginUsd(3) === 2 && C.minMarginUsd(25) === 2.5);
+check("hard floor eBay = (margin+0.40+label+landed)/(1-0.1325-ad)", () => C.hardFloorCents(FL) === Math.ceil(((2 + 0.4 + 4.85 + 3) / (1 - 0.1325)) * 100 - 1e-9));
 check("ad raises floor", () => C.hardFloorCents({ ...FL, adPct: 8 }) > C.hardFloorCents(FL));
-check("floor leaves >= min margin at floor price", () => { const f = C.hardFloorCents(FL); const p = f / 100; return p * (1 - 0.1325) - 0.4 - 4.85 - 3 >= 1 - 0.005; });
+check("floor leaves >= min margin at floor price", () => { const f = C.hardFloorCents(FL); const p = f / 100; return p * (1 - 0.1325) - 0.4 - 4.85 - 3 >= 2 - 0.005; });
 check("missing landed refuses", () => C.hardFloorCents({ ...FL, landedUsd: null }) === null && C.checkFloor(2000, { ...FL, landedUsd: null }).reason === "missing_landed");
 check("missing label (no weight) refuses", () => C.hardFloorCents({ channel: "ebay", landedUsd: 3 }) === null && C.checkFloor(2000, { channel: "ebay", landedUsd: 3 }).reason === "missing_label");
 check("weight estimate used when label missing", () => C.hardFloorCents({ channel: "ebay", landedUsd: 3, weightG: 100 }) === C.hardFloorCents(FL));
@@ -87,14 +87,14 @@ check("lever daily cap", () => !C.capAllows("ebay_ads", { writesTonight: 1, perL
 
 // Price
 const PF = { channel: "ebay", landedUsd: 3, labelUsd: 4.85, adPct: 0 };
-check("price lower: no units -> 5% step", () => { const t = C.priceTarget({ channel: "ebay", priceCents: 2000, units90: 0, profitPerUnit90: 0, floor: PF }); return t.action === "lower" && t.newPriceCents === 1900; });
-check("price lower toward sold price, capped at 10%", () => { const t = C.priceTarget({ channel: "ebay", priceCents: 2000, units90: 2, profitPerUnit90: 1.5, recentSoldCents: 1500, floor: PF }); return t.action === "lower" && t.newPriceCents === 1800; });
+check("price hold: no units or thin profit", () => { const t = C.priceTarget({ channel: "ebay", priceCents: 2000, units90: 0, profitPerUnit90: 0, floor: PF }); return t.action === "hold" && t.reason === "thin_profit"; });
+check("price hold when profit under $2 even with a lower sold price", () => { const t = C.priceTarget({ channel: "ebay", priceCents: 2000, units90: 2, profitPerUnit90: 1.5, recentSoldCents: 1500, floor: PF }); return t.action === "hold" && t.reason === "thin_profit"; });
 check("price raise toward sold price, capped at 10%", () => { const t = C.priceTarget({ channel: "ebay", priceCents: 2000, units90: 4, profitPerUnit90: 4, recentSoldCents: 2600, floor: PF }); return t.action === "raise" && t.newPriceCents === 2200; });
 check("price raise small distance", () => C.priceTarget({ channel: "ebay", priceCents: 2000, units90: 4, profitPerUnit90: 4, recentSoldCents: 2050, floor: PF }).newPriceCents === 2050);
-check("price lower clamps to floor", () => { const f = C.hardFloorCents(PF); const t = C.priceTarget({ channel: "ebay", priceCents: f + 20, units90: 0, profitPerUnit90: 0, floor: PF }); return t.newPriceCents === f && t.action === "lower"; });
-check("price at floor holds (never at a loss)", () => { const f = C.hardFloorCents(PF); const t = C.priceTarget({ channel: "ebay", priceCents: f, units90: 0, profitPerUnit90: 0, floor: PF }); return t.action === "hold" && t.reason === "at_floor"; });
+check("under-floor price raises toward floor", () => { const f = C.hardFloorCents(PF); const t = C.priceTarget({ channel: "ebay", priceCents: f - 20, units90: 0, profitPerUnit90: 0, floor: PF }); return t.action === "raise" && t.reason === "under_floor" && t.newPriceCents === f; });
+check("price at floor holds when profit is thin", () => { const f = C.hardFloorCents(PF); const t = C.priceTarget({ channel: "ebay", priceCents: f, units90: 0, profitPerUnit90: 0, floor: PF }); return t.action === "hold" && t.reason === "thin_profit"; });
 check("price missing landed holds", () => C.priceTarget({ channel: "ebay", priceCents: 2000, units90: 0, profitPerUnit90: 0, floor: { ...PF, landedUsd: null } }).reason === "floor_refused");
-check("move cap <= 10% always", () => { for (const p of [199, 999, 2000, 5555]) { const t = C.priceTarget({ channel: "ebay", priceCents: p, units90: 0, profitPerUnit90: 0, recentSoldCents: 1, floor: { ...PF, landedUsd: 0, labelUsd: 0 } }); if (Math.abs(t.newPriceCents - p) > Math.max(1, Math.floor(p * 0.1))) return false; } return true; });
+check("move cap <= 10% always", () => { for (const p of [199, 999, 2000, 5555]) { const t = C.priceTarget({ channel: "ebay", priceCents: p, units90: 4, profitPerUnit90: 4, recentSoldCents: 1, floor: { ...PF, landedUsd: 0, labelUsd: 0 } }); if (Math.abs(t.newPriceCents - p) > Math.max(1, Math.floor(p * 0.1))) return false; } return true; });
 
 // Ads
 const AF = { landedUsd: 3, labelUsd: 4.85 };
