@@ -36,6 +36,37 @@ function isVariationListing(row: Record<string, unknown> | null): boolean {
   return Boolean(groupKey && count > 1);
 }
 
+/**
+ * offer_not_active = the eBay offer is ended/unpublished (permanent until relist). Record the listing as
+ * ended in the local cache so the drift scan stops re-queueing this variant every hour.
+ */
+async function markEbayCacheEndedForVariant(input: SaleEbayTargetInput): Promise<void> {
+  try {
+    const { error } = await input.supabase
+      .from("ebay_listing_inventory_cache")
+      .update({ listing_status: "ended", updated_at: new Date().toISOString() })
+      .eq("variant_id", input.variantId);
+    if (error) console.warn("[saleChannelSyncEbayTarget] cache ended mark failed:", error.message);
+  } catch (e) {
+    console.warn("[saleChannelSyncEbayTarget] cache ended mark failed:", e instanceof Error ? e.message : String(e));
+  }
+}
+
+function isOfferNotActive(errors: readonly unknown[]): boolean {
+  return errors.some((e) => /offer_not_active/i.test(String(e ?? "")));
+}
+
+function endedOfferResult(path: string, runId: string | undefined): SaleChannelTargetResult {
+  return {
+    channel: "ebay",
+    path,
+    status: "skipped",
+    message: "eBay offer ended/unpublished (offer_not_active) - nothing to push; cache marked ended so drift stops re-queueing.",
+    runId,
+    warnings: ["sale_sync_ebay_offer_ended"],
+  };
+}
+
 async function runVariationChildPath(
   input: SaleEbayTargetInput,
 ): Promise<SaleChannelTargetResult> {
@@ -107,6 +138,10 @@ async function runVariationChildPath(
       runId: result.runId ?? undefined,
       warnings: ["sale_sync_mapping_manual"],
     };
+  }
+  if (isOfferNotActive([result.error, result.message, result.errorCode])) {
+    await markEbayCacheEndedForVariant(input);
+    return endedOfferResult(path, result.runId ?? undefined);
   }
   return {
     channel: "ebay",
@@ -228,6 +263,11 @@ async function runSingleSkuPath(
     };
   }
 
+  const singleErrors = results.flatMap((r) => [r.error, r.errorCode]);
+  if (isOfferNotActive(singleErrors)) {
+    await markEbayCacheEndedForVariant(input);
+    return endedOfferResult(path, run?.id ?? undefined);
+  }
   return {
     channel: "ebay",
     path,
