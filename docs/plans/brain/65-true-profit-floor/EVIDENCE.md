@@ -40,4 +40,9 @@ Owner go is this implementation pass. Backup: `backups/plan65-phase9-20261216-18
 
 ## Phase 11 — Scoped push + close
 
-Pending.
+| Check | Result |
+|---|---|
+| Worktree | Temp worktree off `origin/main`. Writers reconstructed without plan 63 hunks. Bundle files kept plan 65 floor changes only. |
+| Push | `cdc07e5` on `origin/main`. No force. Plan 63 and plan 64 files were not pushed. |
+| Status | README, top index, brain index, and roadmap are `Done (2026-12-16)`. Auto-chain off. |
+| Selftests on the pushed tree | 65 selftest 51/0. Plan 54 core/p4/p5, 16 p5–p8, 42, 53, 17 p2/p7, 45, 58 p3/p5, 58 qty nightly, 28 p6/p8 exit 0. |
