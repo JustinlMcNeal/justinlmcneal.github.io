@@ -16,6 +16,13 @@ import {
   type ShipFromAddress,
   validateShippingAddressWithShippo,
 } from "../_shared/shippoAddressValidation.ts";
+import {
+  buyEbayLabelFromQuote,
+  createEbayShippingQuote,
+  downloadEbayLabelFile,
+  ebayShipPageUrl,
+  estimateEbayLabelCents,
+} from "../_shared/ebayLabelLogistics.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const serviceKey  = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -102,6 +109,303 @@ async function resolveOrderWeightG(
 interface CreateLabelRequest {
   stripe_checkout_session_id: string;
   preset_id?: string; // UUID from package_presets — null → use default
+  action?: "buy" | "quote";
+  provider?: "shippo" | "ebay";
+}
+
+type LabelOrder = {
+  kk_order_id: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  email: string | null;
+  phone_number: string | null;
+  street_address: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+  country: string | null;
+  total_weight_g: number | null;
+};
+
+type LabelPreset = {
+  id: string;
+  name: string;
+  length_in: number | string;
+  width_in: number | string;
+  height_in: number | string | null;
+};
+
+async function loadLabelContext(
+  sb: ReturnType<typeof createClient>,
+  sessionId: string,
+  presetId?: string,
+) {
+  const { data: order, error: orderErr } = await sb
+    .from("orders_raw")
+    .select("kk_order_id, first_name, last_name, email, phone_number, street_address, city, state, zip, country, total_weight_g")
+    .eq("stripe_checkout_session_id", sessionId)
+    .single();
+  if (orderErr || !order) {
+    return { error: json({ error: "Order not found", detail: orderErr?.message || "no data" }, 404) };
+  }
+
+  const { data: fromSetting } = await sb
+    .from("site_settings")
+    .select("value")
+    .eq("key", "ship_from_address")
+    .single();
+  if (!fromSetting?.value) return { error: json({ error: "Ship-from address not configured" }, 500) };
+  const fromAddr = fromSetting.value as ShipFromAddress;
+
+  const addressCheck = await validateShippingAddressWithShippo(order, shippoKey, fromAddr);
+  if (!addressCheck.is_valid) {
+    return {
+      error: json({
+        error: "Shipping address is not valid for label purchase.",
+        address_validation: {
+          is_valid: false,
+          local_issues: addressCheck.local_issues,
+          messages: addressCheck.messages,
+          suggested: addressCheck.suggested ?? null,
+        },
+        detail: formatValidationError(addressCheck),
+      }, 422),
+    };
+  }
+
+  let presetQuery = sb.from("package_presets").select("*");
+  if (presetId) presetQuery = presetQuery.eq("id", presetId);
+  else presetQuery = presetQuery.eq("is_default", true);
+  const { data: preset } = await presetQuery.single();
+  if (!preset) return { error: json({ error: "Package preset not found" }, 404) };
+
+  const weightG = await resolveOrderWeightG(sb, sessionId, order.total_weight_g);
+  const weightOz = Math.max(1, Math.round((weightG || 100) / 28.3495));
+  return {
+    order: order as LabelOrder,
+    fromAddr,
+    preset: preset as LabelPreset,
+    weightG: weightG || 100,
+    weightOz,
+  };
+}
+
+async function quoteShippoRate(
+  order: LabelOrder,
+  fromAddr: ShipFromAddress,
+  preset: LabelPreset,
+  weightOz: number,
+) {
+  const shipment = await shippo("/shipments/", "POST", {
+    address_from: {
+      name: fromAddr.name,
+      street1: fromAddr.street1,
+      city: fromAddr.city,
+      state: fromAddr.state,
+      zip: fromAddr.zip,
+      country: fromAddr.country || "US",
+      phone: fromAddr.phone,
+      email: fromAddr.email,
+    },
+    address_to: {
+      name: `${order.first_name || ""} ${order.last_name || ""}`.trim(),
+      street1: order.street_address,
+      city: order.city,
+      state: order.state,
+      zip: order.zip,
+      country: order.country || "US",
+      phone: order.phone_number || "",
+      email: order.email || "",
+    },
+    parcels: [{
+      length: String(preset.length_in),
+      width: String(preset.width_in),
+      height: String(preset.height_in ?? 1),
+      distance_unit: "in",
+      weight: String(weightOz),
+      mass_unit: "oz",
+    }],
+    async: false,
+  });
+
+  const uspsRates = (shipment.rates || [])
+    .filter((r: { provider: string }) => r.provider === "USPS")
+    .sort((a: { amount: string }, b: { amount: string }) => parseFloat(a.amount) - parseFloat(b.amount));
+  const cheapest = uspsRates[0];
+  if (!cheapest) {
+    return { available: false, error: "No USPS rates available for this shipment" };
+  }
+  return {
+    available: true,
+    actual: true,
+    amount_cents: Math.round(parseFloat(cheapest.amount) * 100),
+    carrier: cheapest.provider,
+    service: cheapest.servicelevel?.name || cheapest.servicelevel_name || "",
+    estimated_days: cheapest.estimated_days ?? null,
+  };
+}
+
+async function quoteEbayRate(
+  sb: ReturnType<typeof createClient>,
+  sessionId: string,
+  order: LabelOrder,
+  fromAddr: ShipFromAddress,
+  preset: LabelPreset,
+  weightG: number,
+) {
+  const openUrl = ebayShipPageUrl(sessionId);
+  try {
+    const quote = await createEbayShippingQuote(sb, {
+      sessionId,
+      from: fromAddr,
+      to: {
+        name: `${order.first_name || ""} ${order.last_name || ""}`.trim(),
+        street1: String(order.street_address || ""),
+        city: String(order.city || ""),
+        state: String(order.state || ""),
+        zip: String(order.zip || ""),
+        country: String(order.country || "US"),
+        phone: String(order.phone_number || ""),
+      },
+      lengthIn: Number(preset.length_in) || 8,
+      widthIn: Number(preset.width_in) || 6,
+      heightIn: Number(preset.height_in) || 1,
+      weightG,
+    });
+    if (quote.cheapest) {
+      return {
+        available: true,
+        actual: true,
+        can_buy_api: true,
+        amount_cents: quote.cheapest.amount_cents,
+        carrier: quote.cheapest.carrier,
+        service: quote.cheapest.service,
+        shipping_quote_id: quote.shipping_quote_id,
+        rate_id: quote.cheapest.rate_id,
+        open_url: openUrl,
+        rates: quote.rates,
+      };
+    }
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    const estimate = await estimateEbayLabelCents(sb, weightG);
+    return {
+      available: Boolean(estimate),
+      actual: false,
+      can_buy_api: false,
+      amount_cents: estimate?.amount_cents ?? null,
+      carrier: "eBay",
+      service: estimate?.service || "eBay label",
+      sample_count: estimate?.sample_count ?? 0,
+      open_url: openUrl,
+      reason,
+    };
+  }
+
+  const estimate = await estimateEbayLabelCents(sb, weightG);
+  return {
+    available: Boolean(estimate),
+    actual: false,
+    can_buy_api: false,
+    amount_cents: estimate?.amount_cents ?? null,
+    carrier: "eBay",
+    service: estimate?.service || "eBay label",
+    sample_count: estimate?.sample_count ?? 0,
+    open_url: openUrl,
+    reason: "eBay returned no live rates for this package.",
+  };
+}
+
+async function buyEbayLabel(
+  sb: ReturnType<typeof createClient>,
+  sessionId: string,
+  presetId?: string,
+) {
+  const { data: existing } = await sb
+    .from("fulfillment_shipments")
+    .select("label_status, tracking_number, label_url, carrier, service, label_cost_cents")
+    .eq("stripe_checkout_session_id", sessionId)
+    .maybeSingle();
+  if (existing?.tracking_number && existing.label_status && !["pending", "voided"].includes(existing.label_status)) {
+    return json({
+      success: true,
+      duplicate: true,
+      data: {
+        tracking_number: existing.tracking_number,
+        label_url: existing.label_url,
+        carrier: existing.carrier,
+        service: existing.service,
+        label_cost_cents: existing.label_cost_cents,
+      },
+    });
+  }
+
+  const ctx = await loadLabelContext(sb, sessionId, presetId);
+  if ("error" in ctx && ctx.error) return ctx.error;
+  const quote = await quoteEbayRate(sb, sessionId, ctx.order, ctx.fromAddr, ctx.preset, ctx.weightG);
+  if (!quote.can_buy_api || !quote.shipping_quote_id || !quote.rate_id) {
+    return json({
+      error: "eBay did not return a live label to buy from this page.",
+      detail: quote.reason || "Open eBay to buy this label.",
+      open_url: quote.open_url,
+      estimate: quote,
+    }, 409);
+  }
+
+  const bought = await buyEbayLabelFromQuote(sb, quote.shipping_quote_id, quote.rate_id);
+  let storagePath: string | null = null;
+  try {
+    const file = await downloadEbayLabelFile(sb, bought.shipment_id, bought.label_url);
+    const filePath = `${ctx.order.kk_order_id || sessionId}.${file.ext}`;
+    const { error: uploadErr } = await sb.storage
+      .from("labels")
+      .upload(filePath, file.bytes, { contentType: file.contentType, upsert: true });
+    if (!uploadErr) storagePath = filePath;
+    else console.error("[shippo-create-label] eBay label upload error:", uploadErr.message);
+  } catch (dlErr: unknown) {
+    console.error("[shippo-create-label] eBay label download error:", dlErr instanceof Error ? dlErr.message : String(dlErr));
+  }
+
+  const nowIso = new Date().toISOString();
+  const labelCostCents = bought.amount_cents || quote.amount_cents || 0;
+  const { error: upsertErr } = await sb
+    .from("fulfillment_shipments")
+    .upsert({
+      stripe_checkout_session_id: sessionId,
+      kk_order_id: ctx.order.kk_order_id,
+      label_status: "label_purchased",
+      tracking_number: bought.tracking_number,
+      tracking_url: bought.tracking_number
+        ? `https://tools.usps.com/go/TrackConfirmAction?tLabels=${encodeURIComponent(bought.tracking_number)}`
+        : null,
+      carrier: bought.carrier,
+      service: bought.service,
+      label_cost_cents: labelCostCents,
+      label_url: storagePath,
+      label_purchased_at: nowIso,
+      tracking_pushed_to_ebay: true,
+      notes: bought.shipment_id ? `ebay_shipment_id=${bought.shipment_id}` : null,
+      updated_at: nowIso,
+    }, { onConflict: "stripe_checkout_session_id" });
+
+  if (upsertErr) {
+    console.error("[shippo-create-label] eBay upsert error:", upsertErr.message);
+  }
+
+  return json({
+    success: true,
+    data: {
+      tracking_number: bought.tracking_number,
+      tracking_url: bought.tracking_number
+        ? `https://tools.usps.com/go/TrackConfirmAction?tLabels=${encodeURIComponent(bought.tracking_number)}`
+        : null,
+      label_url: storagePath,
+      carrier: bought.carrier,
+      service: bought.service,
+      label_cost_cents: labelCostCents,
+      shipment_id: bought.shipment_id,
+    },
+  });
 }
 
 // ── eBay Carrier Code Mapping ──
@@ -211,10 +515,41 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
   try {
-    const { stripe_checkout_session_id, preset_id } = (await req.json()) as CreateLabelRequest;
+    const { stripe_checkout_session_id, preset_id, action, provider } = (await req.json()) as CreateLabelRequest;
     if (!stripe_checkout_session_id) return json({ error: "Missing stripe_checkout_session_id" }, 400);
 
     const sb = createClient(supabaseUrl, serviceKey);
+
+    if (action === "quote") {
+      const ctx = await loadLabelContext(sb, stripe_checkout_session_id, preset_id);
+      if ("error" in ctx && ctx.error) return ctx.error;
+      const shippoQuote = await quoteShippoRate(ctx.order, ctx.fromAddr, ctx.preset, ctx.weightOz);
+      const ebayQuote = stripe_checkout_session_id.startsWith("ebay_")
+        ? await quoteEbayRate(sb, stripe_checkout_session_id, ctx.order, ctx.fromAddr, ctx.preset, ctx.weightG)
+        : null;
+      return json({
+        success: true,
+        action: "quote",
+        weight_g: ctx.weightG,
+        weight_oz: ctx.weightOz,
+        preset: {
+          id: ctx.preset.id,
+          name: ctx.preset.name,
+          length_in: ctx.preset.length_in,
+          width_in: ctx.preset.width_in,
+          height_in: ctx.preset.height_in ?? 1,
+        },
+        shippo: shippoQuote,
+        ebay: ebayQuote,
+      });
+    }
+
+    if (provider === "ebay") {
+      if (!stripe_checkout_session_id.startsWith("ebay_")) {
+        return json({ error: "eBay labels are only for eBay orders." }, 400);
+      }
+      return await buyEbayLabel(sb, stripe_checkout_session_id, preset_id);
+    }
 
     // ── 1. Idempotency check ──
     const { data: existing } = await sb
@@ -223,7 +558,11 @@ Deno.serve(async (req) => {
       .eq("stripe_checkout_session_id", stripe_checkout_session_id)
       .single();
 
-    if (existing?.shippo_transaction_id && existing.label_status !== "voided") {
+    if (
+      existing?.tracking_number &&
+      existing.label_status &&
+      !["pending", "voided"].includes(existing.label_status)
+    ) {
       return json({
         success: true,
         duplicate: true,

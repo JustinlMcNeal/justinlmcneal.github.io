@@ -94,13 +94,37 @@ export function renderFulfillment(order, shipment, lineItems = []) {
     <div class="mt-4 flex flex-wrap gap-3" data-label-actions>
       ${
         labelStatus === "pending" || labelStatus === "voided"
-          ? `<div class="flex flex-wrap items-center gap-2">
+          ? `<div class="w-full space-y-3">
+          <div data-label-quotes class="grid sm:grid-cols-2 gap-3">
+            <div class="border-4 border-black p-3">
+              <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">Shippo price</div>
+              <div data-shippo-quote class="font-black text-sm">Getting live price…</div>
+            </div>
+            ${
+              getOrderSource(order) === "ebay"
+                ? `<div class="border-4 border-black p-3">
+              <div class="text-[10px] font-black uppercase tracking-[.18em] text-black/60 mb-1">eBay price</div>
+              <div data-ebay-quote class="font-black text-sm">Getting live price…</div>
+            </div>`
+                : ""
+            }
+          </div>
+          <p data-label-quote-note class="text-xs text-black/55 font-bold"></p>
+          <div class="flex flex-wrap items-center gap-2">
           <select data-preset-select class="border-4 border-black px-3 py-2 text-xs font-black uppercase focus:border-kkpink outline-none bg-white">
             <option value="">Loading presets…</option>
           </select>
           <button data-buy-label class="px-4 py-2 text-xs font-black uppercase tracking-wider border-4 border-emerald-600 text-emerald-700 hover:bg-emerald-600 hover:text-white transition">
-            🏷️ Buy Label
+            Shippo
           </button>
+          ${
+            getOrderSource(order) === "ebay"
+              ? `<button data-buy-ebay-label class="px-4 py-2 text-xs font-black uppercase tracking-wider border-4 border-blue-600 text-blue-700 hover:bg-blue-600 hover:text-white transition">
+            eBay
+          </button>`
+              : ""
+          }
+        </div>
         </div>`
           : ""
       }

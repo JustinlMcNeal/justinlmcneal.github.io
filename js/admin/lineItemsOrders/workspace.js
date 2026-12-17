@@ -9,6 +9,7 @@ import {
   issueRefund,
   updateRefundReason,
   buyShippingLabel,
+  quoteShippingLabels,
   updateOrderShippingAddress,
   validateOrderShippingAddress,
   confirmAmazonShipment,
@@ -25,6 +26,7 @@ import {
   splitPrintableFirstLast,
 } from "./shippingAddress.js";
 import { renderCustomerInfoSection } from "./workspaceOverview.js";
+import { ebayLabelPageUrl } from "./ebayEnvelopeLabel.js";
 import {
   isoToLocalDatetimeValue,
   localDatetimeValueToIso,
@@ -1073,50 +1075,138 @@ async function _wireLabelButtons(container, order, shipment) {
     }
   }
 
-  const btnBuy = container.querySelector("[data-buy-label]");
-  if (btnBuy) {
-    btnBuy.addEventListener("click", async () => {
-      const presetId = presetSelect?.value || null;
-      if (!_warnIfDirty("buying this label")) return;
+  const quoteState = { shippo: null, ebay: null };
 
-      const blockReason = _buyLabelBlockedReason(sessionId, order);
-      if (blockReason) {
-        alert(blockReason);
-        return;
+  function formatQuoteLine(quote, fallback, estimateLabel = "Est.") {
+    if (!quote) return fallback;
+    if (quote.amount_cents == null) return quote.error || quote.reason || "Price unavailable";
+    const price = `$${(Number(quote.amount_cents) / 100).toFixed(2)}`;
+    const service = [quote.carrier, quote.service].filter(Boolean).join(" · ");
+    const kind = quote.actual ? "Live" : estimateLabel;
+    return `${kind} ${price}${service ? ` · ${service}` : ""}`;
+  }
+
+  function renderQuotes(payload) {
+    quoteState.shippo = payload?.shippo || null;
+    quoteState.ebay = payload?.ebay || null;
+    const shippoEl = container.querySelector("[data-shippo-quote]");
+    const ebayEl = container.querySelector("[data-ebay-quote]");
+    if (shippoEl) {
+      shippoEl.textContent = payload?.shippo?.available
+        ? formatQuoteLine(payload.shippo, "Price unavailable", "Est.")
+        : (payload?.shippo?.error || "Price unavailable");
+    }
+    if (ebayEl) {
+      ebayEl.textContent = payload?.ebay
+        ? formatQuoteLine(payload.ebay, "Price unavailable", "Est. from past eBay labels")
+        : "Price unavailable";
+    }
+    const note = container.querySelector("[data-label-quote-note]");
+    if (note) {
+      if (payload?.ebay && !payload.ebay.actual) {
+        note.textContent = "eBay live rates are not available through the API on this account, so the eBay price is an estimate. The eBay button opens eBay to buy the label.";
+      } else {
+        note.textContent = "";
       }
+    }
+  }
 
-      btnBuy.disabled = true;
-      btnBuy.textContent = "⏳ Buying…";
-      try {
-        const result = await buyShippingLabel(sessionId, presetId);
-        if (result.duplicate) {
-          alert(`Label already exists!\nTracking: ${result.data.tracking_number}`);
-        } else {
-          alert(
-            `Label purchased!\nTracking: ${result.data.tracking_number}\nCost: $${(result.data.label_cost_cents / 100).toFixed(2)}\nService: ${result.data.service}`
-          );
-        }
-        openWorkspace(_currentRow, { tab: _currentTab });
-        await _onSaved?.();
-      } catch (err) {
-        if (err.addressValidation) {
-          _setShippingValidation(
-            {
-              is_valid: false,
-              messages: err.addressValidation.messages,
-              local_issues: err.addressValidation.local_issues,
-              suggested: err.addressValidation.suggested,
-            },
-            sessionId,
-          );
-          _renderFulfillmentAddrHint(container);
-        }
+  async function refreshQuotes() {
+    const shippoEl = container.querySelector("[data-shippo-quote]");
+    const ebayEl = container.querySelector("[data-ebay-quote]");
+    if (!shippoEl && !ebayEl) return;
+    if (shippoEl) shippoEl.textContent = "Getting live price…";
+    if (ebayEl) ebayEl.textContent = "Getting live price…";
+    try {
+      const payload = await quoteShippingLabels(sessionId, presetSelect?.value || null);
+      renderQuotes(payload);
+    } catch (err) {
+      const msg = err.message || "Could not get label prices";
+      if (shippoEl) shippoEl.textContent = msg;
+      if (ebayEl) ebayEl.textContent = msg;
+    }
+  }
+
+  if (presetSelect) {
+    presetSelect.addEventListener("change", () => {
+      refreshQuotes();
+    });
+  }
+  refreshQuotes();
+
+  async function buyLabelFromButton(btn, provider, idleLabel) {
+    const presetId = presetSelect?.value || null;
+    if (!_warnIfDirty("buying this label")) return;
+
+    const blockReason = _buyLabelBlockedReason(sessionId, order);
+    if (blockReason) {
+      alert(blockReason);
+      return;
+    }
+
+    const quote = provider === "ebay" ? quoteState.ebay : quoteState.shippo;
+    const priceText = quote?.amount_cents != null
+      ? `$${(Number(quote.amount_cents) / 100).toFixed(2)}`
+      : "the current price";
+    const serviceText = quote?.service ? ` (${quote.service})` : "";
+    const confirmText = provider === "ebay" && quote && !quote.can_buy_api
+      ? `eBay live buy is not available from this page.\n\nOpen eBay to buy this label?\nShown price: ${quote.actual ? priceText : `about ${priceText}`}${serviceText}`
+      : `Buy the ${provider === "ebay" ? "eBay" : "Shippo"} label for ${priceText}${serviceText}?`;
+    if (!confirm(confirmText)) return;
+
+    if (provider === "ebay" && quote && !quote.can_buy_api) {
+      const href = quote.open_url || ebayLabelPageUrl(sessionId);
+      if (href) window.open(href, "_blank", "noopener,noreferrer");
+      alert("Opened eBay so you can buy the label there. After you buy it, come back and refresh this order.");
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = "⏳ Buying…";
+    try {
+      const result = await buyShippingLabel(sessionId, presetId, provider);
+      if (result.duplicate) {
+        alert(`Label already exists!\nTracking: ${result.data.tracking_number}`);
+      } else {
+        alert(
+          `Label purchased!\nTracking: ${result.data.tracking_number}\nCost: $${(result.data.label_cost_cents / 100).toFixed(2)}\nService: ${result.data.service}`
+        );
+      }
+      openWorkspace(_currentRow, { tab: _currentTab });
+      await _onSaved?.();
+    } catch (err) {
+      if (err.addressValidation) {
+        _setShippingValidation(
+          {
+            is_valid: false,
+            messages: err.addressValidation.messages,
+            local_issues: err.addressValidation.local_issues,
+            suggested: err.addressValidation.suggested,
+          },
+          sessionId,
+        );
+        _renderFulfillmentAddrHint(container);
+      }
+      if (provider === "ebay" && err.openUrl) {
+        window.open(err.openUrl, "_blank", "noopener,noreferrer");
+        alert("Opened eBay so you can buy the label there. After you buy it, come back and refresh this order.");
+      } else {
         const detail = err.detail ? `\n\n${err.detail}` : "";
         alert("Label purchase failed: " + (err.message || err) + detail);
-        btnBuy.disabled = false;
-        btnBuy.textContent = "🏷️ Buy Label";
       }
-    });
+      btn.disabled = false;
+      btn.textContent = idleLabel;
+    }
+  }
+
+  const btnBuy = container.querySelector("[data-buy-label]");
+  if (btnBuy) {
+    btnBuy.addEventListener("click", () => buyLabelFromButton(btnBuy, "shippo", "Shippo"));
+  }
+
+  const btnBuyEbay = container.querySelector("[data-buy-ebay-label]");
+  if (btnBuyEbay) {
+    btnBuyEbay.addEventListener("click", () => buyLabelFromButton(btnBuyEbay, "ebay", "eBay"));
   }
 
   const btnPrint = container.querySelector("[data-print-label]");

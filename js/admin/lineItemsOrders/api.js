@@ -990,6 +990,8 @@ async function invokeEdgeFunction(functionName, body) {
     const err = new Error(result.error || result.detail || `${functionName} failed (${res.status})`);
     if (result.address_validation) err.addressValidation = result.address_validation;
     if (result.detail) err.detail = result.detail;
+    if (result.open_url) err.openUrl = result.open_url;
+    if (result.estimate) err.estimate = result.estimate;
     throw err;
   }
   return result;
@@ -1023,10 +1025,17 @@ export async function validateOrderShippingAddress(stripe_checkout_session_id) {
   return result;
 }
 
-export async function buyShippingLabel(stripe_checkout_session_id, preset_id = null) {
+export async function quoteShippingLabels(stripe_checkout_session_id, preset_id = null) {
+  if (!stripe_checkout_session_id) throw new Error("Missing session ID");
+  const body = { stripe_checkout_session_id, action: "quote" };
+  if (preset_id) body.preset_id = preset_id;
+  return invokeEdgeFunction("shippo-create-label", body);
+}
+
+export async function buyShippingLabel(stripe_checkout_session_id, preset_id = null, provider = "shippo") {
   if (!stripe_checkout_session_id) throw new Error("Missing session ID");
 
-  const body = { stripe_checkout_session_id };
+  const body = { stripe_checkout_session_id, provider };
   if (preset_id) body.preset_id = preset_id;
 
   return invokeEdgeFunction("shippo-create-label", body);
