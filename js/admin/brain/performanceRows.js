@@ -94,14 +94,65 @@ export function thumbUrl(product) {
   return /^https?:\/\//i.test(String(u)) ? String(u) : null;
 }
 
-/** sku -> short testing cue from open experiments ("testing price"); first open one wins. */
+function centsMoney(v) {
+  const n = num(v);
+  if (n == null) return null;
+  return "$" + (n / 100).toFixed(2);
+}
+
+function patchValue(patch, keys) {
+  if (!patch || typeof patch !== "object") return null;
+  for (const k of keys) {
+    if (patch[k] != null && patch[k] !== "") return patch[k];
+  }
+  return null;
+}
+
+/**
+ * Plain-English what an open experiment changed (or that it has not applied yet).
+ * Prefers change_text; else before_patch → after_patch; else proposed/holding note.
+ */
+export function experimentChangeSummary(e) {
+  const status = String(e?.status || "").toLowerCase();
+  const flags = e?.policy_flags && typeof e.policy_flags === "object" ? e.policy_flags : {};
+  const proposeOnly = flags.propose_only === true || flags.proposeOnly === true;
+  const text = String(e?.change_text || "").trim();
+  if (text) return text;
+
+  const before = e?.before_patch;
+  const after = e?.after_patch;
+  const bCents = patchValue(before, ["price_cents", "ebay_price_cents", "site_price_cents"]);
+  const aCents = patchValue(after, ["price_cents", "ebay_price_cents", "site_price_cents"]);
+  const bMoney = centsMoney(bCents);
+  const aMoney = centsMoney(aCents);
+  if (bMoney && aMoney) return bMoney + " \u2192 " + aMoney;
+
+  const bAd = patchValue(before, ["ad_pct", "ebay_ad_rate_pct"]);
+  const aAd = patchValue(after, ["ad_pct", "ebay_ad_rate_pct"]);
+  if (bAd != null && aAd != null) return String(bAd) + "% ads \u2192 " + String(aAd) + "%";
+
+  if (status === "proposed" || proposeOnly) {
+    return proposeOnly ? "holding a slot \u2014 no live change yet" : "proposed \u2014 not applied yet";
+  }
+  return "";
+}
+
+/** sku -> short testing cue from open experiments; first open one wins. */
 export function testingBySku(experiments) {
   const map = new Map();
   for (const e of Array.isArray(experiments) ? experiments : []) {
     const sku = e?.sku;
     if (!sku || map.has(sku)) continue;
     const lever = String(e.lever || "").replace(/_/g, " ").trim();
-    map.set(sku, { lever, daysLeft: num(e.days_left), platform: e.platform || null });
+    const status = String(e.status || "").toLowerCase() || null;
+    const change = experimentChangeSummary(e);
+    map.set(sku, {
+      lever,
+      daysLeft: num(e.days_left),
+      platform: e.platform || null,
+      status,
+      change,
+    });
   }
   return map;
 }

@@ -17,9 +17,9 @@
 
 import { getSb, escHtml, isMissingRelation } from "./client.js";
 import { renderEmpty } from "./empty.js";
-import { DEFAULT_VIEW, filterSortRows, hiddenCount, platformAvailability, thumbUrl, testingBySku } from "./performanceRows.js";
-import { controlsHtml, rowHtml } from "./performanceRender.js";
-import { EXPAND_SLOT, choiceController, expandHtml, loadExpand } from "./performanceExpand.js?v=20261215fix";
+import { DEFAULT_VIEW, filterSortRows, hiddenCount, platformAvailability, thumbUrl, testingBySku } from "./performanceRows.js?v=20261216e";
+import { controlsHtml, rowHtml } from "./performanceRender.js?v=20261216e";
+import { EXPAND_SLOT, choiceController, expandHtml, loadExpand } from "./performanceExpand.js?v=20261216e";
 import { CHART_SLOT, chartHtml } from "./performanceChart.js?v=20261215fix";
 import { DEFAULT_WINDOW, loadChartData } from "./performanceChartData.js";
 import { jumpToActivity } from "./brainJump.js";
@@ -190,7 +190,7 @@ async function loadThumbs(sb, skus) {
 /** sku -> testing cue. Missing view or error = no cue (never fatal). */
 async function loadTesting(sb) {
   const { data, error } = await sb.from("v_brain_experiments_active")
-    .select("sku, platform, lever, days_left")
+    .select("sku, platform, lever, status, days_left, change_text, before_patch, after_patch, policy_flags")
     .order("window_ends_at", { ascending: true, nullsFirst: false })
     .limit(500);
   if (error) { console.warn("[brain] performance testing cue", error.message || error); return new Map(); }

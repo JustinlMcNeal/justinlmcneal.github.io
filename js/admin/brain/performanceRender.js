@@ -4,7 +4,7 @@
  * thumb + SKU/name + primary score + delta + optional testing cue. Read-only.
  */
 
-import { PLATFORMS, SORTS, focusScore } from "./performanceRows.js";
+import { PLATFORMS, SORTS, focusScore } from "./performanceRows.js?v=20261216e";
 
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
@@ -65,9 +65,18 @@ function thumbHtml(url, sku) {
 
 function testingHtml(t) {
   if (!t) return "";
-  const text = "testing" + (t.lever ? " " + t.lever : "") + (t.daysLeft != null ? " \u00b7 " + Math.max(0, t.daysLeft) + "d" : "");
-  return '<span class="hidden max-w-[9rem] truncate rounded-full border border-black bg-kkpeach px-2 py-0.5 text-[10px] font-bold uppercase sm:inline-block" title="' +
-    esc(text) + '">' + esc(text) + "</span>" +
+  const proposed = t.status === "proposed" || /no live change|not applied/i.test(String(t.change || ""));
+  const verb = proposed ? "proposed" : "testing";
+  const head = verb + (t.lever ? " " + t.lever : "");
+  const bits = [head];
+  if (t.change) bits.push(t.change);
+  if (!proposed && t.daysLeft != null) bits.push(Math.max(0, t.daysLeft) + "d");
+  const text = bits.join(" \u00b7 ");
+  const short = head + (t.change && t.change.length <= 28
+    ? " \u00b7 " + t.change
+    : (!proposed && t.daysLeft != null ? " \u00b7 " + Math.max(0, t.daysLeft) + "d" : ""));
+  return '<span class="hidden max-w-[14rem] truncate rounded-full border border-black bg-kkpeach px-2 py-0.5 text-[10px] font-bold uppercase sm:inline-block" title="' +
+    esc(text) + '">' + esc(short) + "</span>" +
     '<span class="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-kkpink sm:hidden" title="' + esc(text) + '" aria-label="' + esc(text) + '"></span>';
 }
 

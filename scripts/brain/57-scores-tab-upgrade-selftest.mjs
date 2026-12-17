@@ -152,10 +152,20 @@ ok((await softRefresh(panel, st)) === false && st.rows.length === 6, "empty/fail
   for (const d of [undefined, { sku: "KK-0001", failed: true }, { sku: "KK-0001", history: [], lines: [], changes: [] }]) {
     ok(typeof chartHtml(d, "overall", "30", now) === "string", "chartHtml renders loading/failed/empty states");
   }
-  const expand = { sku: "KK-0001", experiments: [{ sku: "KK-0001", platform: "ebay", lever: "title", started_at: "2026-12-12T14:00:00Z", window_days: 14, days_in: 4, days_left: 10, metrics_before: { baseline_units_per_day: 0.5, score_ebay: 40 } }], proposals: [] };
+  const expand = { sku: "KK-0001", experiments: [{ sku: "KK-0001", platform: "ebay", lever: "title", status: "active", started_at: "2026-12-12T14:00:00Z", window_days: 14, days_in: 4, days_left: 10, metrics_before: { baseline_units_per_day: 0.5, score_ebay: 40 } }], proposals: [] };
   const ex = expandHtml(expand, () => null, chart);
   ok(ex.includes("Open experiments") && ex.includes("data-perf-progress") && ex.includes("day 4 of 14"), "expandHtml renders experiments with the day progress strip");
   ok(typeof expandHtml(expand, () => null, undefined) === "string" && typeof expandHtml(null) === "string", "expandHtml renders while chart data loads");
+  const { experimentChangeSummary, testingBySku } = await import("../../js/admin/brain/performanceRows.js");
+  ok(experimentChangeSummary({ change_text: "ebay_price: $14.99 -> $14.25" }) === "ebay_price: $14.99 -> $14.25", "change_text wins");
+  ok(experimentChangeSummary({ before_patch: { price_cents: 1499 }, after_patch: { price_cents: 1425 } }) === "$14.99 \u2192 $14.25", "price patch formats money");
+  ok(experimentChangeSummary({ status: "proposed", policy_flags: { propose_only: true } }).includes("no live change"), "propose_only says not live");
+  const priceExp = expandHtml({ sku: "KK-0015", experiments: [{ sku: "KK-0015", platform: "ebay", lever: "price", status: "active", change_text: "ebay_price: $14.99 -> $14.25", window_days: 21, days_in: 1, days_left: 20 }], proposals: [] });
+  ok(priceExp.includes("ebay_price: $14.99 -&gt; $14.25") && priceExp.includes("Testing price"), "expand shows before/after change_text");
+  const holdExp = expandHtml({ sku: "KK_0064", experiments: [{ sku: "KK_0064", platform: "ebay", lever: "price", status: "proposed", policy_flags: { propose_only: true, revive: true } }], proposals: [] });
+  ok(holdExp.includes("Proposed price") && holdExp.includes("no live change"), "expand distinguishes proposed revive slot");
+  const cue = testingBySku([{ sku: "KK-0015", lever: "price", status: "active", change_text: "ebay_price: $14.99 -> $14.25", days_left: 20 }]);
+  ok(cue.get("KK-0015")?.change === "ebay_price: $14.99 -> $14.25", "testing cue carries change summary");
 
   const BUILTIN = new Set(("if for while switch catch return typeof function await import new in of do else try finally throw void delete instanceof yield async " +
     "Math Number String Boolean Array Object JSON Date Map Set WeakMap Promise RegExp Error TypeError Intl isNaN isFinite parseInt parseFloat " +

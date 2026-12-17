@@ -8,12 +8,14 @@
 
 import { invokeSafeAct as clientSafeAct, safeActMessage } from "./client.js";
 import { describe } from "./activityCopy.js";
-import { progressHtml } from "./performanceProgress.js?v=20261215fix";
+import { experimentChangeSummary } from "./performanceRows.js?v=20261216e";
+import { progressHtml } from "./performanceProgress.js?v=20261215s";
 import {
   choiceFor, choiceHtml, confirmBody, loadNotifs, noChoiceHtml, noChoiceReason, notifFor, previewBody, previewOk,
 } from "./activity.js";
 
-const EXP_COLS = "sku, platform, lever, started_at, window_days, window_ends_at, days_in, days_left, metrics_before";
+const EXP_COLS = "sku, platform, lever, status, started_at, window_days, window_ends_at, days_in, days_left, " +
+  "metrics_before, change_text, before_patch, after_patch, hypothesis, policy_flags";
 const ACT_COLS = "activity_id, ts, kind, action_type, lever, status, sku, platform, department, specialist, " +
   "source, actor_raw, title_raw, detail_raw, rationale, before_data, after_data, decision_id, ref_id, " +
   "link_url, is_noise, needs_attention, is_test";
@@ -94,16 +96,27 @@ export async function loadExpand(sb, sku) {
 
 function expLine(x, chart) {
   const lever = String(x?.lever || "").replace(/_/g, " ").trim() || "a change";
+  const status = String(x?.status || "").toLowerCase();
+  const proposed = status === "proposed";
+  const change = experimentChangeSummary(x);
   const inDays = numOrNull(x?.days_in);
   const winDays = numOrNull(x?.window_days);
   const left = numOrNull(x?.days_left);
   const win = winDays != null
     ? (inDays != null ? "day " + inDays + " of " + winDays : winDays + "-day window")
     : (inDays != null ? "day " + inDays : "");
-  const bits = [win, left != null ? Math.max(0, left) + "d left" : "", x?.window_ends_at ? "ends " + fmtEt(x.window_ends_at) : ""];
+  const bits = [
+    proposed ? "proposed (not live)" : "active",
+    win,
+    !proposed && left != null ? Math.max(0, left) + "d left" : "",
+    !proposed && x?.window_ends_at ? "ends " + fmtEt(x.window_ends_at) : "",
+  ];
+  const title = (proposed ? "Proposed " : "Testing ") + lever + (x?.platform ? " on " + x.platform : "");
   return '<li class="rounded border border-gray-200 bg-white p-2 text-xs">' +
-    '<p class="font-semibold text-gray-900 break-words">Testing ' + esc(lever) + (x?.platform ? " on " + esc(x.platform) : "") + "</p>" +
+    '<p class="font-semibold text-gray-900 break-words">' + esc(title) + "</p>" +
+    (change ? '<p class="mt-0.5 font-medium text-gray-800 break-words">' + esc(change) + "</p>" : "") +
     '<p class="text-gray-600 break-words">' + esc(bits.filter(Boolean).join(" \u00b7 ") || "Window not set") + "</p>" +
+    (x?.hypothesis ? '<p class="text-[11px] text-gray-500 break-words">' + esc(x.hypothesis) + "</p>" : "") +
     (x?.started_at ? '<p class="text-[11px] text-gray-500">Started ' + esc(fmtEt(x.started_at)) + "</p>" : "") +
     progressHtml(x, chart) +
     "</li>";
