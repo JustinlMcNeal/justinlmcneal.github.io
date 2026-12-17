@@ -150,6 +150,7 @@ export function renderOverview(order, lineItems, opts = {}) {
   <div class="border-t-4 border-gray-100"></div>`;
 
   // Section 3: Items Ordered
+  const itemCount = lineItems.reduce((sum, li) => sum + (Number(li.quantity) > 0 ? Number(li.quantity) : 1), 0);
   const itemsHtml =
     lineItems.length === 0
       ? '<div class="text-gray-500 text-sm">No line items found</div>'
@@ -194,7 +195,7 @@ export function renderOverview(order, lineItems, opts = {}) {
           .join("");
 
   html += `<section>
-    ${sh(`Items Ordered (${lineItems.length})`)}
+    ${sh(`Items Ordered (${itemCount})`)}
     <div class="space-y-3">${itemsHtml}</div>
   </section>`;
 

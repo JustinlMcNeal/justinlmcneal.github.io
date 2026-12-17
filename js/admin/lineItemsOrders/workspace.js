@@ -16,7 +16,7 @@ import {
   voidShippingLabel,
   fetchPackagePresets,
   getSignedLabelUrl,
-} from "./api.js";
+} from "./api.js?v=20261216labels2";
 import {
   localAddressIssues,
   readShippingFieldsFromDom,
@@ -25,7 +25,7 @@ import {
   customerDisplayName,
   splitPrintableFirstLast,
 } from "./shippingAddress.js";
-import { renderCustomerInfoSection } from "./workspaceOverview.js";
+import { renderCustomerInfoSection } from "./workspaceOverview.js?v=20261216labels2";
 import { ebayLabelPageUrl } from "./ebayEnvelopeLabel.js";
 import {
   isoToLocalDatetimeValue,
@@ -36,9 +36,9 @@ import {
   getOrderSource,
   esc,
 } from "./dom.js";
-import { renderOverview } from "./workspaceOverview.js";
+import { renderOverview } from "./workspaceOverview.js?v=20261216labels2";
 import { renderFinancials } from "./workspaceFinancials.js";
-import { renderFulfillment } from "./workspaceFulfillment.js";
+import { renderFulfillment } from "./workspaceFulfillment.js?v=20261216labels2";
 import { renderLabels } from "./workspaceLabels.js";
 import { STATUS_COLORS } from "./fulfillmentStatusUi.js";
 import { renderIds } from "./workspaceIds.js";

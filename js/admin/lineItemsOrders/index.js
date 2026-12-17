@@ -10,13 +10,13 @@ import {
   fetchOrderSummaryAllForExport,
   fetchOrderKpis,
   fetchOrderSummaryRow,
-} from "./api.js";
-import { renderOrdersRows } from "./renderTable.js";
-import { downloadShipReadyCSV } from "./shipReadyCsv.js";
+} from "./api.js?v=20261216labels2";
+import { renderOrdersRows } from "./renderTable.js?v=20261216labels2";
+import { downloadShipReadyCSV } from "./shipReadyCsv.js?v=20261216labels2";
 import { wireAmazonImport } from "./amazonImport.js";
 import { wireAmazonOrderSync, wireAmazonFinanceSync } from "./amazonOrderSync.js";
 import { wireEbayOrderSync } from "./ebayOrderSync.js";
-import { initWorkspace, openWorkspace } from "./workspace.js";
+import { initWorkspace, openWorkspace } from "./workspace.js?v=20261216labels2";
 import { patchRowShipment, rerenderOrdersList } from "./listShipmentSync.js";
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
