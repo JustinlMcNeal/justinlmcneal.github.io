@@ -10,6 +10,23 @@ import {
   toPrintableName,
 } from "./shippingAddress.js";
 
+/** eBay used to store the line total in the unit-price field. Show the per-item price. */
+function displayUnitPriceCents(li, order, qty) {
+  const unit = li.post_discount_unit_price_cents ?? li.unit_price_cents;
+  const unitCents = Number(unit);
+  const paid = Number(order?.subtotal_paid_cents ?? order?.total_paid_cents);
+  if (
+    qty > 1 &&
+    Number.isFinite(unitCents) &&
+    Number.isFinite(paid) &&
+    Math.abs(unitCents - paid) <= 2 &&
+    Math.abs(unitCents * qty - paid) > 2
+  ) {
+    return Math.round(unitCents / qty);
+  }
+  return unit;
+}
+
 /** @param {{ first_name?: string|null, last_name?: string|null, email?: string|null, phone_number?: string|null, phone?: string|null, order_date?: string|null }} order @param {{ pendingSave?: boolean }} [opts] */
 export function renderCustomerInfoSection(order, opts = {}) {
   const customer = customerDisplayName(order) || "—";
@@ -139,7 +156,7 @@ export function renderOverview(order, lineItems, opts = {}) {
       : lineItems
           .map((li) => {
             const qty = Number(li.quantity ?? 1);
-            const unitCents = li.post_discount_unit_price_cents ?? li.unit_price_cents;
+            const unitCents = displayUnitPriceCents(li, order, qty);
             const lineTotalCents = unitCents != null ? unitCents * qty : null;
             const imgHtml = li.product_image_url
               ? `<img src="${esc(li.product_image_url)}" class="w-12 h-12 sm:w-16 sm:h-16 object-cover border-2 border-black flex-shrink-0" onerror="this.outerHTML='<div class=\\'w-12 h-12 sm:w-16 sm:h-16 bg-gray-100 border-2 border-black flex items-center justify-center text-[10px] text-gray-400 flex-shrink-0\\'>📦</div>'" />`

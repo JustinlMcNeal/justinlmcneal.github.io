@@ -13,6 +13,7 @@ import { resolveAmazonCredentials } from "../_shared/amazonPtdAuthUtils.ts";
 import { readSyncEnvConfig } from "../_shared/amazonSyncAccountUtils.ts";
 import {
   formatValidationError,
+  type ShipFromAddress,
   validateShippingAddressWithShippo,
 } from "../_shared/shippoAddressValidation.ts";
 
@@ -50,6 +51,52 @@ async function shippo(path: string, method = "GET", body?: unknown) {
     throw new Error(`Shippo ${method} ${path} ${res.status}: ${msg}`);
   }
   return data;
+}
+
+async function resolveOrderWeightG(
+  sb: ReturnType<typeof createClient>,
+  sessionId: string,
+  storedWeight: unknown,
+): Promise<number> {
+  const stored = Number(storedWeight);
+  if (Number.isFinite(stored) && stored > 0) return stored;
+
+  const { data: lines } = await sb
+    .from("line_items_raw")
+    .select("product_id, quantity, item_weight_g")
+    .eq("stripe_checkout_session_id", sessionId);
+
+  const missing: Array<{ code: string; qty: number }> = [];
+  let total = 0;
+  for (const line of lines || []) {
+    const qty = Number(line.quantity) > 0 ? Number(line.quantity) : 1;
+    const itemWeight = Number(line.item_weight_g);
+    if (Number.isFinite(itemWeight) && itemWeight > 0) {
+      total += itemWeight * qty;
+      continue;
+    }
+    const code = String(line.product_id || "").trim();
+    if (code) missing.push({ code, qty });
+  }
+
+  if (missing.length) {
+    const codes = [...new Set(missing.map((row) => row.code))];
+    const { data: products } = await sb
+      .from("products")
+      .select("code, weight_g")
+      .in("code", codes);
+    const weights = new Map(
+      (products || []).map((product) => [String(product.code), Number(product.weight_g)]),
+    );
+    for (const row of missing) {
+      const weight = weights.get(row.code);
+      if (Number.isFinite(weight) && (weight as number) > 0) {
+        total += (weight as number) * row.qty;
+      }
+    }
+  }
+
+  return total;
 }
 
 interface CreateLabelRequest {
@@ -202,7 +249,17 @@ Deno.serve(async (req) => {
       return json({ error: "Order not found", detail: orderErr?.message || "no data" }, 404);
     }
 
-    const addressCheck = await validateShippingAddressWithShippo(order, shippoKey);
+    // ── 3. Fetch ship-from address ──
+    const { data: fromSetting } = await sb
+      .from("site_settings")
+      .select("value")
+      .eq("key", "ship_from_address")
+      .single();
+
+    if (!fromSetting?.value) return json({ error: "Ship-from address not configured" }, 500);
+    const fromAddr = fromSetting.value as ShipFromAddress;
+
+    const addressCheck = await validateShippingAddressWithShippo(order, shippoKey, fromAddr);
     if (!addressCheck.is_valid) {
       return json({
         error: "Shipping address is not valid for label purchase.",
@@ -216,7 +273,7 @@ Deno.serve(async (req) => {
       }, 422);
     }
 
-    // ── 3. Fetch package preset ──
+    // ── 4. Fetch package preset ──
     let presetQuery = sb.from("package_presets").select("*");
     if (preset_id) {
       presetQuery = presetQuery.eq("id", preset_id);
@@ -226,18 +283,9 @@ Deno.serve(async (req) => {
     const { data: preset } = await presetQuery.single();
     if (!preset) return json({ error: "Package preset not found" }, 404);
 
-    // ── 4. Fetch ship-from address ──
-    const { data: fromSetting } = await sb
-      .from("site_settings")
-      .select("value")
-      .eq("key", "ship_from_address")
-      .single();
-
-    if (!fromSetting?.value) return json({ error: "Ship-from address not configured" }, 500);
-    const fromAddr = fromSetting.value;
-
     // ── 5. Build Shippo shipment ──
-    const weightOz = Math.max(1, Math.round((order.total_weight_g || 100) / 28.3495));
+    const weightG = await resolveOrderWeightG(sb, stripe_checkout_session_id, order.total_weight_g);
+    const weightOz = Math.max(1, Math.round((weightG || 100) / 28.3495));
     const parcel: Record<string, unknown> = {
       length: String(preset.length_in),
       width:  String(preset.width_in),

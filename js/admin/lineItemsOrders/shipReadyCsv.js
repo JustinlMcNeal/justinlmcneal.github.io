@@ -58,7 +58,7 @@ export function downloadShipReadyCSV(rows, { filenamePrefix = "ship-ready" } = {
       r.zip || "",
       r.country || "",
       r.email || "",
-      r.total_items ?? r.li_total_items ?? "",
+      r.li_total_items ?? r.total_items ?? "",
       ozFromG(wG),
       paidCents !== "" ? (Number(paidCents) / 100).toFixed(2) : "",
       ship.label_status || "pending",

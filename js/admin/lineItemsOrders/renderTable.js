@@ -139,24 +139,14 @@ function ebayFinanceBadgeHtml(r) {
 }
 
 /**
- * For eBay orders: resolve the correct profit cents to display.
- * Uses Finance API earnings when available; falls back to view profit.
- * Returns null when profit is genuinely unknown (estimated status — ad fee pending).
+ * Orders list profit. Uses the same profit_cents source as order details.
  */
 function resolveEbayProfit(r) {
-  const ef = r.ebay_finance;
-  if (!ef) return { cents: r.profit_cents, isEstimate: false };
-  const status = ef.finance_status || "missing";
-  // complete or estimated_no_ad_fee: Finance API earnings available, use ebay_net_profit_cents
-  if ((status === "complete" || status === "estimated_no_ad_fee") && ef.ebay_net_profit_cents != null) {
-    return { cents: ef.ebay_net_profit_cents, isEstimate: status === "estimated_no_ad_fee" };
-  }
-  // estimated: ad fee pending, profit unknown — show null (prevents overstating)
-  if (status === "estimated") {
-    return { cents: null, isEstimate: true };
-  }
-  // pending_finances or missing: Finance API not synced yet, fall back to view profit
-  return { cents: r.profit_cents, isEstimate: false };
+  const status = r.ebay_finance?.finance_status || "missing";
+  return {
+    cents: r.profit_cents,
+    isEstimate: status === "estimated_no_ad_fee" || status === "estimated",
+  };
 }
 
 function amazonFinanceBadgeHtml(r) {
@@ -238,7 +228,7 @@ function renderMobileCards(rows = [], getRowExtras = () => ({})) {
       const customer =
         `${r.first_name || ""} ${r.last_name || ""}`.trim() || "—";
 
-      const items = r.total_items ?? r.li_total_items ?? "—";
+      const items = r.li_total_items ?? r.total_items ?? "—";
 
       const paid = moneyFromCents(r.total_paid_cents);
       const { cents: profitCents } = resolveChannelProfit(r);
@@ -340,7 +330,7 @@ function renderDesktopRows(rows = [], getRowExtras = () => ({})) {
       const customer =
         `${r.first_name || ""} ${r.last_name || ""}`.trim() || "—";
 
-      const items = r.total_items ?? r.li_total_items ?? "—";
+      const items = r.li_total_items ?? r.total_items ?? "—";
 
       const paid = moneyFromCents(r.total_paid_cents);
       const { cents: profitCents } = resolveChannelProfit(r);

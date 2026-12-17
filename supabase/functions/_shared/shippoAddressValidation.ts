@@ -24,6 +24,17 @@ export type AddressValidationResult = {
   suggested?: Partial<ShippingAddressFields>;
 };
 
+export type ShipFromAddress = {
+  name?: string | null;
+  street1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip?: string | null;
+  country?: string | null;
+  phone?: string | null;
+  email?: string | null;
+};
+
 const SHIPPO_BASE = "https://api.goshippo.com";
 
 function trim(v: unknown, max = 200): string {
@@ -115,9 +126,112 @@ function suggestedFromShippo(data: Record<string, unknown>): Partial<ShippingAdd
   };
 }
 
+function streetKey(value: string): string {
+  return value
+    .toUpperCase()
+    .replace(/[^A-Z0-9 ]+/g, " ")
+    .replace(/\bAVENUE\b/g, "AVE")
+    .replace(/\bSTREET\b/g, "ST")
+    .replace(/\bROAD\b/g, "RD")
+    .replace(/\bDRIVE\b/g, "DR")
+    .replace(/\bLANE\b/g, "LN")
+    .replace(/\bCOURT\b/g, "CT")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function censusConfirmsAddress(
+  addr: ReturnType<typeof normalizeShippingAddress>,
+): Promise<boolean> {
+  const params = new URLSearchParams({
+    street: addr.street_address,
+    city: addr.city,
+    state: addr.state,
+    zip: addr.zip.slice(0, 5),
+    benchmark: "Public_AR_Current",
+    format: "json",
+  });
+  const res = await fetch(
+    `https://geocoding.geo.census.gov/geocoder/locations/address?${params.toString()}`,
+  );
+  if (!res.ok) return false;
+  const data = await res.json().catch(() => ({}));
+  const matches = Array.isArray(data?.result?.addressMatches) ? data.result.addressMatches : [];
+  const submitted = streetKey(`${addr.street_address} ${addr.city} ${addr.state} ${addr.zip.slice(0, 5)}`);
+  const house = (addr.street_address.match(/^\d+/) || [])[0] || "";
+
+  return matches.some((match: { matchedAddress?: string }) => {
+    const matched = streetKey(String(match?.matchedAddress || ""));
+    if (!matched) return false;
+    if (house && !matched.startsWith(`${house} `)) return false;
+    if (!matched.includes(streetKey(addr.city))) return false;
+    if (!matched.includes(addr.zip.slice(0, 5))) return false;
+    const submittedStreet = streetKey(addr.street_address);
+    return matched.includes(submittedStreet) || submitted.includes(matched);
+  });
+}
+
+async function uspsCanRateAddress(
+  addr: ReturnType<typeof normalizeShippingAddress>,
+  shippoKey: string,
+  fromAddr: ShipFromAddress,
+): Promise<boolean> {
+  const street1 = trim(fromAddr.street1);
+  const city = trim(fromAddr.city);
+  const state = trim(fromAddr.state);
+  const zip = trim(fromAddr.zip);
+  if (!street1 || !city || !state || !zip) return false;
+
+  const name = [addr.first_name, addr.last_name].filter(Boolean).join(" ").trim() || "Customer";
+  const res = await fetch(`${SHIPPO_BASE}/shipments/`, {
+    method: "POST",
+    headers: {
+      Authorization: `ShippoToken ${shippoKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      address_from: {
+        name: trim(fromAddr.name) || "Karry Kraze",
+        street1,
+        city,
+        state,
+        zip,
+        country: (trim(fromAddr.country) || "US").toUpperCase(),
+        phone: trim(fromAddr.phone, 32),
+        email: trim(fromAddr.email, 120),
+      },
+      address_to: {
+        name,
+        street1: addr.street_address,
+        city: addr.city,
+        state: addr.state,
+        zip: addr.zip,
+        country: addr.country,
+      },
+      parcels: [{
+        length: "8",
+        width: "6",
+        height: "2",
+        distance_unit: "in",
+        weight: "8",
+        mass_unit: "oz",
+      }],
+      async: false,
+    }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return false;
+  const rates = Array.isArray((data as Record<string, unknown>).rates)
+    ? (data as { rates: Array<{ provider?: string }> }).rates
+    : [];
+  return rates.some((rate) => rate?.provider === "USPS");
+}
+
 export async function validateShippingAddressWithShippo(
   addr: ShippingAddressFields,
   shippoKey: string,
+  fromAddr?: ShipFromAddress | null,
 ): Promise<AddressValidationResult> {
   const normalized = normalizeShippingAddress(addr);
   const local_issues = localAddressIssues(normalized);
@@ -156,8 +270,27 @@ export async function validateShippingAddressWithShippo(
   }
 
   const validation = (data as Record<string, unknown>).validation_results as Record<string, unknown> | undefined;
-  const is_valid = validation?.is_valid === true;
+  let is_valid = validation?.is_valid === true;
   const messages = mapShippoMessages(validation?.messages);
+  const suggested = suggestedFromShippo(data as Record<string, unknown>);
+
+  // Shippo's address checker sometimes returns a city/ZIP error for a real
+  // destination. Accept it only when Census confirms the street and USPS rates it.
+  if (!is_valid && fromAddr) {
+    try {
+      const censusOk = await censusConfirmsAddress(normalized);
+      const ratesOk = censusOk && await uspsCanRateAddress(normalized, shippoKey, fromAddr);
+      if (censusOk && ratesOk) {
+        is_valid = true;
+        messages.push({
+          source: "Karry Kraze",
+          text: "Shippo could not confirm this street, but the Census address match and USPS rates both succeeded.",
+        });
+      }
+    } catch {
+      // Keep the original Shippo validation result if the fallback checks fail.
+    }
+  }
 
   return {
     is_valid,
@@ -167,7 +300,7 @@ export async function validateShippingAddressWithShippo(
       : is_valid
         ? [{ source: "Shippo", text: "Address validated for shipping." }]
         : [{ source: "Shippo", text: "Address could not be validated for delivery." }],
-    suggested: suggestedFromShippo(data as Record<string, unknown>),
+    suggested,
   };
 }
 

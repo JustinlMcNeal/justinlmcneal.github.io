@@ -15,6 +15,7 @@ import {
   type ExistingShipmentRow,
   needsFulfillmentFetch,
 } from "./ebaySyncCore.ts";
+import { ebayLinePriceFields, ebayOrderItemCount } from "./ebayOrderLinePrice.ts";
 
 export type { EbayFulfillmentLike };
 
@@ -350,6 +351,13 @@ export async function updateExistingEbayOrderFromApi(
     }
   }
 
+  let pricesRepaired = 0;
+  try {
+    pricesRepaired = await repairEbayLinePricesAndItemCount(supabase, sessionId, order);
+  } catch (err) {
+    console.error("[ebay-order-update] line price repair failed:", err);
+  }
+
   let variantsRepaired = 0;
   try {
     const hints = opts?.variantHints ?? await loadEbayVariantHints(supabase);
@@ -406,6 +414,65 @@ export async function updateExistingEbayOrderFromApi(
     trackingUpdated,
     linesInserted,
     linesUnmatched,
-    changed: fulfillmentUpdated || trackingUpdated || refundUpdated || linesInserted > 0 || variantsRepaired > 0,
+    changed: fulfillmentUpdated || trackingUpdated || refundUpdated || linesInserted > 0 || variantsRepaired > 0 || pricesRepaired > 0,
   };
+}
+
+/** Rewrite stored unit prices from eBay line totals, and store quantity as the item count. */
+async function repairEbayLinePricesAndItemCount(
+  supabase: DbClient,
+  sessionId: string,
+  order: Record<string, unknown>,
+): Promise<number> {
+  const lineItems = (order.lineItems as Record<string, unknown>[]) || [];
+  let repaired = 0;
+  for (const item of lineItems) {
+    const lid = String(item.lineItemId || "").trim();
+    if (!lid) continue;
+    const prices = ebayLinePriceFields(item);
+    const { data: existing, error: readErr } = await supabase
+      .from("line_items_raw")
+      .select("quantity, unit_price_cents, post_discount_unit_price_cents")
+      .eq("stripe_checkout_session_id", sessionId)
+      .eq("stripe_line_item_id", `ebay_li_${lid}`)
+      .maybeSingle();
+    if (readErr || !existing) continue;
+    const same =
+      Number(existing.quantity) === prices.quantity &&
+      Number(existing.unit_price_cents) === prices.unit_price_cents &&
+      Number(existing.post_discount_unit_price_cents) === prices.post_discount_unit_price_cents;
+    if (same) continue;
+    const { error } = await supabase
+      .from("line_items_raw")
+      .update({
+        quantity: prices.quantity,
+        unit_price_cents: prices.unit_price_cents,
+        post_discount_unit_price_cents: prices.post_discount_unit_price_cents,
+      })
+      .eq("stripe_checkout_session_id", sessionId)
+      .eq("stripe_line_item_id", `ebay_li_${lid}`);
+    if (error) {
+      console.error("[ebay-order-update] line price update failed:", error.message);
+      continue;
+    }
+    repaired++;
+  }
+
+  const itemCount = ebayOrderItemCount(lineItems);
+  if (itemCount > 0) {
+    const { data: orderRow } = await supabase
+      .from("orders_raw")
+      .select("total_items")
+      .eq("stripe_checkout_session_id", sessionId)
+      .maybeSingle();
+    if (orderRow && Number(orderRow.total_items) !== itemCount) {
+      const { error } = await supabase
+        .from("orders_raw")
+        .update({ total_items: itemCount })
+        .eq("stripe_checkout_session_id", sessionId);
+      if (error) console.error("[ebay-order-update] total_items update failed:", error.message);
+      else repaired++;
+    }
+  }
+  return repaired;
 }

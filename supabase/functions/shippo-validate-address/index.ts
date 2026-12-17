@@ -4,6 +4,7 @@ import {
   formatValidationError,
   normalizeShippingAddress,
   type ShippingAddressFields,
+  type ShipFromAddress,
   validateShippingAddressWithShippo,
 } from "../_shared/shippoAddressValidation.ts";
 
@@ -32,11 +33,11 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
     const sessionId = String(body?.stripe_checkout_session_id || "").trim();
+    const sb = createClient(supabaseUrl, serviceKey);
 
     let addr: ShippingAddressFields;
 
     if (sessionId) {
-      const sb = createClient(supabaseUrl, serviceKey);
       const { data: order, error } = await sb
         .from("orders_raw")
         .select(
@@ -61,8 +62,18 @@ Deno.serve(async (req) => {
       };
     }
 
+    const { data: fromSetting } = await sb
+      .from("site_settings")
+      .select("value")
+      .eq("key", "ship_from_address")
+      .maybeSingle();
+
     const normalized = normalizeShippingAddress(addr);
-    const result = await validateShippingAddressWithShippo(normalized, shippoKey);
+    const result = await validateShippingAddressWithShippo(
+      normalized,
+      shippoKey,
+      (fromSetting?.value || null) as ShipFromAddress | null,
+    );
 
     return json({
       success: true,

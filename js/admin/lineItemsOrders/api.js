@@ -1005,7 +1005,22 @@ export async function updateOrderShippingAddress(stripe_checkout_session_id, add
 
 export async function validateOrderShippingAddress(stripe_checkout_session_id) {
   if (!stripe_checkout_session_id) throw new Error("Missing session ID");
-  return invokeEdgeFunction("shippo-validate-address", { stripe_checkout_session_id });
+  const { data: { session } } = await supabase.auth.getSession();
+  const token = session?.access_token;
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/shippo-validate-address`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${token || SUPABASE_ANON_KEY}`,
+      "apikey": SUPABASE_ANON_KEY,
+    },
+    body: JSON.stringify({ stripe_checkout_session_id }),
+  });
+  const result = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(result.error || result.detail || `shippo-validate-address failed (${res.status})`);
+  }
+  return result;
 }
 
 export async function buyShippingLabel(stripe_checkout_session_id, preset_id = null) {

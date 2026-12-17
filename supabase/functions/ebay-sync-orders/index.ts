@@ -42,6 +42,7 @@ import {
   resolveEbayLineItemVariant,
   type ProductVariantHint,
 } from "../_shared/ebayOrderVariantResolve.ts";
+import { ebayLinePriceFields, ebayOrderItemCount } from "../_shared/ebayOrderLinePrice.ts";
 import { requireCronSecret } from "../_shared/amazonSyncCronUtils.ts";
 import { insertDecision } from "../_shared/brainLog.ts";
 import {
@@ -203,12 +204,7 @@ function buildEbayLineRow(
     variant_title: resolvedVariant.variant_title,
     variant_id: resolvedVariant.variant_id,
     selected_options: resolvedVariant.selected_options,
-    quantity: (item.quantity as number) || 1,
-    unit_price_cents: toCents((item.lineItemCost as Record<string, unknown>)?.value as string),
-    post_discount_unit_price_cents: toCents(
-      (item.discountedLineItemCost as Record<string, unknown>)?.value as string ||
-      (item.lineItemCost as Record<string, unknown>)?.value as string
-    ),
+    ...ebayLinePriceFields(item),
     order_date: order.creationDate as string,
   };
   return { row, matched: !!productCode, productCode, title: ebayTitle };
@@ -809,7 +805,7 @@ serve(async (req) => {
           subtotal_paid_cents: toCents((pricingSummary.priceSubtotal as Record<string, unknown>)?.value as string),
           tax_cents: toCents((pricingSummary.tax as Record<string, unknown>)?.value as string),
           shipping_paid_cents: toCents((pricingSummary.deliveryCost as Record<string, unknown>)?.value as string),
-          total_items: ((order.lineItems as unknown[]) || []).length,
+          total_items: ebayOrderItemCount(order.lineItems),
         };
 
         const { error: orderErr } = await supabase

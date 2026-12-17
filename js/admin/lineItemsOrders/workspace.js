@@ -916,7 +916,10 @@ function _wireShippingAddressButtons(container, order) {
         if (validation.is_valid) {
           _showAddrActionMsg("Address saved and validated — OK to buy a label.", false);
         } else {
-          _showAddrActionMsg(validation.error || "Saved, but address still needs review.", true);
+          _showAddrActionMsg(
+            validation.error || validation.messages?.[0]?.text || "Saved, but address still needs review.",
+            true,
+          );
         }
       } catch (valErr) {
         _showAddrActionMsg(
@@ -953,7 +956,10 @@ function _wireShippingAddressButtons(container, order) {
       if (result.is_valid) {
         _showAddrActionMsg("Address validated — OK to buy a label.", false);
       } else {
-        _showAddrActionMsg(result.error || "Address could not be validated.", true);
+        _showAddrActionMsg(
+          result.error || result.messages?.[0]?.text || "Address could not be validated.",
+          true,
+        );
       }
     } catch (err) {
       _showAddrActionMsg(err.message || "Validation failed", true);
