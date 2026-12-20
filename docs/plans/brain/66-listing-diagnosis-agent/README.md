@@ -4,11 +4,11 @@
 
 **Done when:** Every active eBay listing, including each variation group as one listing, has a daily diagnosis with a named cause and lever; a sold listing with labeled negative profit names the cause; the 4:00, 4:30, and 6:15 runs write only the named lever for listings inside the ranked cap; a missing diagnosis holds those listing writes; Performance shows each listing’s diagnosis; exceptions land on what-needs-me; a dry run writes nothing; one live night is recorded; KK Listings exists only after the gated create, reports to Smojo, and never writes a listing itself; every PHASES row is Done.
 
-**Status:** Not started
+**Status:** Active
 
 **Interview status:** Locked (2026-12-16).
 
-**Auto-chain:** off
+**Auto-chain:** on
 
 **Gated phases:** 23, 24, 25, 26, 27, 28
 
