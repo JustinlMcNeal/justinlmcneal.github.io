@@ -37,6 +37,7 @@
 // YYYY-MM-DD:profit-drift, ET date). Clean => writes nothing. Counts and cents only; no buyer data.
 // brain/33-market-intel phase 3: modes comps_ingest | comps_void (admin JWT or service key; cron 403). Paste/rows from
 // POLICY.md sources only via _shared/marketIntelCore.ts; no outbound HTTP; propose-only gap decisions per SKU per ET day.
+import { PHOTO_COVERAGE_CHECK_MODE, runPhotoCoverageCheck, runPhotoCoverageQueuedAdds } from "../_shared/photoCoverageLoad.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bearerToken, constantTimeEqual, corsHeadersJson, json, requireAdminJson } from "../_shared/amazonAuthUtils.ts";
 import { analyticsSensorPairs, runAllSensors } from "../_shared/brainPulseSensors.ts";
@@ -311,7 +312,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
 /** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | "label_cost" | "visibility" | "listing_diagnose" | "listing_review" | MileageMode | SiteActMode | TrialMode | CtaMode | CashflowMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "photo_coverage_check" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | "label_cost" | "visibility" | "listing_diagnose" | "listing_review" | MileageMode | SiteActMode | TrialMode | CtaMode | CashflowMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -2353,6 +2354,27 @@ async function callImageAuto(
   }
 }
 
+
+async function callManageListingReadOnly(
+  supabaseUrl: string,
+  serviceKey: string,
+  body: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+  if (body.action !== "get_item" && body.action !== "get_item_group") {
+    return { ok: false, error: "read_only_action_required" };
+  }
+  const r = await fetch(supabaseUrl + "/functions/v1/ebay-manage-listing", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + serviceKey,
+      "apikey": serviceKey,
+    },
+    body: JSON.stringify(body),
+  });
+  return await r.json().catch(() => null);
+}
+
 async function runListingPhotoOptimize(
   service: SupabaseClient,
   opts: { dryRun: boolean; force: boolean; supabaseUrl: string; serviceKey: string; cronSecret: string | undefined },
@@ -2365,6 +2387,46 @@ async function runListingPhotoOptimize(
   const left = () => PHOTO_RUN_BUDGET_MS - (Date.now() - started);
   const failures: string[] = [];
   const items: Array<Record<string, unknown>> = [];
+
+  // -1) Plan 68 phases 7 & 9: coverage check (read-only on eBay) + queued coverage adds (exempt from plan 66 diagnosis hold).
+  let photoCoverageSummary: Record<string, unknown> | null = null;
+  let photoCoverageQueued: Record<string, unknown> | null = null;
+  try {
+    const covRes = await runPhotoCoverageCheck(service, { dryRun: opts.dryRun }, {
+      callManageListing: (b) => callManageListingReadOnly(opts.supabaseUrl, opts.serviceKey, b),
+    });
+    photoCoverageSummary = {
+      ok: covRes.body.ok,
+      checked: covRes.body.checked_listings ?? 0,
+      needs_image: covRes.body.needs_image_count ?? 0,
+      coverage_written: covRes.body.coverage_written ?? 0,
+    };
+    photoCoverageQueued = await runPhotoCoverageQueuedAdds(service, { dryRun: opts.dryRun }, {
+      callCoverageAdd: (b) => callImageAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, b, PHOTO_CALL_TIMEOUT_MS),
+    }) as unknown as Record<string, unknown>;
+  } catch (e) {
+    failures.push("photo_coverage: " + errMsg(e).slice(0, 160));
+  }
+
+  // -1) Plan 68 phases 7 & 9: coverage check (read-only on eBay) + queued coverage adds (exempt from plan 66 diagnosis hold).
+  let photoCoverageSummary: Record<string, unknown> | null = null;
+  let photoCoverageQueued: Record<string, unknown> | null = null;
+  try {
+    const covRes = await runPhotoCoverageCheck(service, { dryRun: opts.dryRun }, {
+      callManageListing: (b) => callManageListingReadOnly(opts.supabaseUrl, opts.serviceKey, b),
+    });
+    photoCoverageSummary = {
+      ok: covRes.body.ok,
+      checked: covRes.body.checked_listings ?? 0,
+      needs_image: covRes.body.needs_image_count ?? 0,
+      coverage_written: covRes.body.coverage_written ?? 0,
+    };
+    photoCoverageQueued = await runPhotoCoverageQueuedAdds(service, { dryRun: opts.dryRun }, {
+      callCoverageAdd: (b) => callImageAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, b, PHOTO_CALL_TIMEOUT_MS),
+    }) as unknown as Record<string, unknown>;
+  } catch (e) {
+    failures.push("photo_coverage: " + errMsg(e).slice(0, 160));
+  }
 
   // 0) Plan 66 phase 9: diagnosis gate. Missing today's diagnosis holds the whole photo run (no settle, no pick, no writes).
   const diagDate = photoEasternDate(started);
@@ -3752,6 +3814,17 @@ Deno.serve(async (req) => {
 
   // brain/51-listing-photo-optimizer phase 4 — listing_photo_optimize (light). Real runs: cron secret or the exact
   // service key; an admin JWT may only dry_run. Dispatches BEFORE runAllSensors. dry_run => nothing written.
+  // brain/68-listing-photo-coverage phase 7 — photo_coverage_check (read-only on eBay).
+  if (mode === PHOTO_COVERAGE_CHECK_MODE) {
+    if (adminUserId && !dryRun) {
+      return json({ ok: false, mode: PHOTO_COVERAGE_CHECK_MODE, error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run." }, 403);
+    }
+    const res = await runPhotoCoverageCheck(service, { dryRun }, {
+      callManageListing: (b) => callManageListingReadOnly(supabaseUrl, supabaseServiceKey, b),
+    });
+    return json(res.body, res.http);
+  }
+
   if (mode === "listing_photo_optimize") {
     if (adminUserId && !dryRun) {
       return json({ ok: false, mode: "listing_photo_optimize", error: "cron_secret_required", reason: "A real run needs the cron secret or the service key; an admin session may only dry_run.", written: 0 }, 403);

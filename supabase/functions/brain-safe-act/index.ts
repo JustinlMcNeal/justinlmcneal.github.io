@@ -364,6 +364,7 @@ import { fillLandedCost, fillSpecifics, fillWeight, type Guess, guessSummary, re
 import { CHOICE_MODES, refreshOpenBell, runChoiceMode } from "../_shared/brainChoice.ts";
 import { checkListingAutoEbayAction, LISTING_AUTO_MODE, runListingAuto } from "../_shared/listingTextOptimize.ts";
 import { IMAGE_AUTO_MODE, runImageAuto } from "../_shared/listingPhotoOptimize.ts";
+import { isCoverageAction, runCoverageAction } from "../_shared/photoCoverageAct.ts";
 import { loadConservativeFloor, PRICE_AUTO_APPLY_MODE, runPriceAutoApply } from "../_shared/priceOfferOptimize.ts";
 import { BUNDLE_CREATE_AUTO_MODE, runBundleCreateAuto } from "../_shared/bundleListingCreate.ts";
 import { runSellerOfferAuto, runSellerOfferConfirm, runSellerOfferPreview, SELLER_OFFER_AUTO_MODE } from "../_shared/brainSellerOffer.ts";
@@ -5725,6 +5726,14 @@ async function handleImageAuto(
   body: any,
   ctx: ListingCtx,
 ): Promise<Response> {
+  if (isCoverageAction(body?.action)) {
+    const cr = await runCoverageAction(service, body, {
+      callManageListing: (b) => callImageListing(ctx, b),
+      supabaseUrl: ctx.supabaseUrl,
+    });
+    console.log(LOG_PREFIX, IMAGE_AUTO_MODE, String(body?.action), cr.body?.ok === true ? "ok" : String(cr.body?.error ?? "refused"));
+    return json(cr.body, cr.status);
+  }
   const r = await runImageAuto({ service, callManageListing: (b) => callImageListing(ctx, b) }, body);
   console.log(LOG_PREFIX, IMAGE_AUTO_MODE, String(r.body?.action ?? body?.action ?? "write"), r.body?.ok === true ? "ok" : String(r.body?.error ?? "refused"));
   return json(r.body, r.status);
@@ -8438,6 +8447,13 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     : null;
   if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish", "listing_create_auto"), or "listing_auto", or "price_auto_apply", or a seller offer mode ("seller_offer_preview", "seller_offer_confirm", "seller_offer_auto"), or "image_auto".', {}, 400);
   if (mode === "image_auto") {
+    if (isCoverageAction(body?.action)) {
+      return await handleImageAuto(createClient(supabaseUrl, supabaseServiceKey), body, {
+        supabaseUrl,
+        supabaseAnonKey: supabaseServiceKey,
+        authHeader: "Bearer " + supabaseServiceKey,
+      });
+    }
     // brain/51 phase 4: the automatic photo optimizer runs only from the cron secret or the exact service key.
     return refuse("unauthorized", "image_auto runs only from the cron secret or the service key.", { mode }, 401);
   }
