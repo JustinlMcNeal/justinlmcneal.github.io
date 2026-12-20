@@ -51,6 +51,7 @@ export async function getAccessToken(supabase: SupabaseClient): Promise<string> 
     "https://api.ebay.com/oauth/api_scope/sell.account.readonly",
   ];
   const marketingScope = "https://api.ebay.com/oauth/api_scope/sell.marketing";
+  const analyticsScope = "https://api.ebay.com/oauth/api_scope/sell.analytics.readonly";
 
   async function refreshWithScopes(scopes: string[]): Promise<Record<string, unknown>> {
     const resp = await fetch(`${EBAY_API}/identity/v1/oauth2/token`, {
@@ -69,14 +70,19 @@ export async function getAccessToken(supabase: SupabaseClient): Promise<string> 
     return { ok: resp.ok, ...data };
   }
 
-  // Prefer marketing scope when the app/user granted it; fall back so core listing ops keep working.
-  let data = await refreshWithScopes([...baseScopes, marketingScope]);
-  if (!data.ok || data.error) {
+  // Prefer full scopes (marketing + analytics); fall back if the stored refresh token was minted without them.
+  const scopeAttempts = [
+    [...baseScopes, marketingScope, analyticsScope],
+    [...baseScopes, marketingScope],
+    baseScopes,
+  ];
+  let data: Record<string, unknown> = { ok: false, error: "refresh_not_attempted" };
+  for (const scopes of scopeAttempts) {
+    data = await refreshWithScopes(scopes);
+    if (data.ok && !data.error) break;
     const desc = String(data.error_description || data.error || "");
-    if (/scope/i.test(desc)) {
-      console.warn("[ebay-shared] Refresh with sell.marketing failed; retrying without it:", desc);
-      data = await refreshWithScopes(baseScopes);
-    }
+    if (!/scope/i.test(desc)) break;
+    console.warn("[ebay-shared] Refresh scope set rejected; retrying with fewer scopes:", scopes.length, desc);
   }
   if (!data.ok || data.error) {
     throw new Error(`Token refresh failed: ${data.error_description || data.error}`);

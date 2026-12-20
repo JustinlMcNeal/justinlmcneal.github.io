@@ -80,6 +80,7 @@ import {
   classifyTrafficError,
   importDays,
   parseTrafficReport,
+  toMetricDate,
   safeDetail as safeTrafficDetail,
   TRAFFIC_MARKETPLACE,
   type TrafficImportStatus,
@@ -1380,11 +1381,36 @@ const TRAFFIC_IMPORT_MODE = "traffic_import";
 const TRAFFIC_LISTING_CHUNK = 200;
 const SITE_EVENT_RETENTION_DAYS = 90;
 
+const TRAFFIC_MAX_OVERRIDE_DAYS = 14;
+
 async function runTrafficImport(
   service: SupabaseClient,
-  opts: { dryRun: boolean; dryRunRead: boolean },
+  opts: { dryRun: boolean; dryRunRead: boolean; dates?: unknown },
 ): Promise<{ http: number; body: Record<string, unknown> }> {
-  const days = importDays();
+  let days: string[];
+  if (opts.dates !== undefined) {
+    if (!Array.isArray(opts.dates) || opts.dates.length === 0 || opts.dates.length > TRAFFIC_MAX_OVERRIDE_DAYS) {
+      return {
+        http: 400,
+        body: { ok: false, mode: TRAFFIC_IMPORT_MODE, dry_run: opts.dryRun, error: "invalid_dates", detail: `dates must be an array of 1..${TRAFFIC_MAX_OVERRIDE_DAYS} YYYY-MM-DD strings` },
+      };
+    }
+    const seen = new Set<string>();
+    days = [];
+    try {
+      for (const raw of opts.dates) {
+        const d = toMetricDate(String(raw ?? ""));
+        if (!seen.has(d)) { seen.add(d); days.push(d); }
+      }
+    } catch (e) {
+      return {
+        http: 400,
+        body: { ok: false, mode: TRAFFIC_IMPORT_MODE, dry_run: opts.dryRun, error: "invalid_dates", detail: safeTrafficDetail(e instanceof Error ? e.message : String(e), 200) },
+      };
+    }
+  } else {
+    days = importDays();
+  }
   const base = { mode: TRAFFIC_IMPORT_MODE, dry_run: opts.dryRun, days };
   const { data: prodRows, error: prodErr } = await service
     .from("products")
@@ -3736,7 +3762,7 @@ Deno.serve(async (req) => {
   // Dispatches BEFORE runAllSensors. dry_run writes nothing; scope error => scope_missing, no scopes added.
   if (mode === "traffic_import") {
     try {
-      const res = await runTrafficImport(service, { dryRun, dryRunRead: reqBody.dry_run_read === true });
+      const res = await runTrafficImport(service, { dryRun, dryRunRead: reqBody.dry_run_read === true, dates: reqBody.dates });
       return json(res.body, res.http);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
