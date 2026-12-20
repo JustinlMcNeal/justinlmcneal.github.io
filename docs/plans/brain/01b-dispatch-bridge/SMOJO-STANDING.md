@@ -86,7 +86,7 @@ When a webhook wakes you with JSON containing `task` (and optional `context`, `s
   - website-theme.mdc for UI/CSS
   - md-structure.mdc and md-templates.mdc for new or restructured docs
   - plans.mdc for plan files
-  - img-prompt-*.mdc for image prompts only
+  - docs/plans/brain/68-listing-photo-coverage/SHOTS.md and docs/ops/listing-photo-coverage.md for listing photo prompts
 - **Quiet chain:** a phase that passes and auto-chains sends no chat message. Justin hears about it only when something needs him, a phase is blocked or fails, a live marketplace write happens, or the plan's last phase is Done.
 
 ## Standing infra permission (2026-12-09)

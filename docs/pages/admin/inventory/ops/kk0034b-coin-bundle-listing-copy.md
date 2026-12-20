@@ -82,8 +82,8 @@ Bundle includes one bronze and one silver Funny Heads or Tails challenge coin. P
 
 Use workspace rules with both coin reference photos:
 
-1. White background main — both coins together ([img-prompt-white-background](../../../../.cursor/rules/img-prompt-white-background.mdc))
-2. Infographic — “Includes Bronze + Silver” ([img-prompt-infographic](../../../../.cursor/rules/img-prompt-infographic.mdc))
-3. Lifestyle / gift desk scene ([img-prompt-lifestyle](../../../../.cursor/rules/img-prompt-lifestyle.mdc))
-4. Scale if needed ([img-prompt-scale](../../../../.cursor/rules/img-prompt-scale.mdc))
-5. Close-up detail ([img-prompt-close-up](../../../../.cursor/rules/img-prompt-close-up.mdc))
+1. White background main — both coins together ([SHOTS.md `main`](../../../../docs/plans/brain/68-listing-photo-coverage/SHOTS.md))
+2. Infographic — “Includes Bronze + Silver” ([SHOTS.md `infographic`](../../../../docs/plans/brain/68-listing-photo-coverage/SHOTS.md))
+3. Lifestyle / gift desk scene ([SHOTS.md `lifestyle`](../../../../docs/plans/brain/68-listing-photo-coverage/SHOTS.md))
+4. Scale if needed ([SHOTS.md `scale`](../../../../docs/plans/brain/68-listing-photo-coverage/SHOTS.md))
+5. Close-up detail ([SHOTS.md `detail_primary`](../../../../docs/plans/brain/68-listing-photo-coverage/SHOTS.md))

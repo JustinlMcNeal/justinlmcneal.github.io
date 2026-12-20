@@ -100,23 +100,38 @@ async function readLiveForAct(
   product: { ebay_sku?: string | null; ebay_item_group_key?: string | null },
 ): Promise<{ ok: true; isGroup: boolean; imageUrls: string[]; quantity: number; condition: string; group?: Record<string, unknown> } | { ok: false; error: string }> {
   const isGroup = Boolean(product.ebay_item_group_key);
+  const unwrap = (res: Record<string, unknown> | null): { ok: boolean; payload: Record<string, unknown> | null; error: string } => {
+    if (!res) return { ok: false, payload: null, error: "empty_response" };
+    if (res.threw) return { ok: false, payload: null, error: String(res.threw) };
+    if (res.ok === false) return { ok: false, payload: null, error: String(res.error ?? "call_failed") };
+    if (typeof res.httpStatus === "number" && (res.httpStatus < 200 || res.httpStatus >= 300)) {
+      const d = res.data as Record<string, unknown> | null;
+      return { ok: false, payload: null, error: String(d?.error ?? ("http_" + res.httpStatus)) };
+    }
+    const payload = (res.data && typeof res.data === "object" ? res.data : res) as Record<string, unknown>;
+    if (payload.success === false) return { ok: false, payload: null, error: String(payload.error ?? "ebay_call_failed") };
+    return { ok: true, payload, error: "" };
+  };
   if (isGroup) {
     const r = await deps.callManageListing({ action: "get_item_group", inventoryItemGroupKey: product.ebay_item_group_key });
-    const g = (r?.itemGroup ?? r?.group ?? r?.data ?? r) as Record<string, unknown> | null;
-    if (!g || r?.ok === false) return { ok: false, error: String(r?.error ?? "get_item_group_failed") };
-    const urls = [...new Set((Array.isArray(g.imageUrls) ? g.imageUrls : []).filter((u): u is string => typeof u === "string" && u.length > 0))];
+    const u = unwrap(r);
+    const g = (u.payload?.itemGroup ?? u.payload?.group ?? u.payload) as Record<string, unknown> | null;
+    if (!u.ok || !g) return { ok: false, error: u.error || "get_item_group_failed" };
+    const urls = [...new Set((Array.isArray(g.imageUrls) ? g.imageUrls : []).filter((x): x is string => typeof x === "string" && x.length > 0))];
     let condition = "NEW";
     const vSkus = Array.isArray(g.variantSKUs) ? g.variantSKUs : [];
     if (vSkus.length > 0 && typeof vSkus[0] === "string") {
       const vr = await deps.callManageListing({ action: "get_item", sku: vSkus[0] });
-      const vi = (vr?.item ?? vr?.data ?? vr) as Record<string, unknown> | null;
+      const vu = unwrap(vr);
+      const vi = (vu.payload?.item ?? vu.payload) as Record<string, unknown> | null;
       if (vi && typeof vi.condition === "string") condition = vi.condition;
     }
     return { ok: true, isGroup: true, imageUrls: urls, quantity: 0, condition, group: g };
   }
   const r = await deps.callManageListing({ action: "get_item", sku: product.ebay_sku });
-  const item = (r?.item ?? r?.data ?? r) as Record<string, unknown> | null;
-  if (!item || r?.ok === false) return { ok: false, error: String(r?.error ?? "get_item_failed") };
+  const u = unwrap(r);
+  const item = (u.payload?.item ?? u.payload) as Record<string, unknown> | null;
+  if (!u.ok || !item) return { ok: false, error: u.error || "get_item_failed" };
   const prod = (item.product && typeof item.product === "object" ? item.product : {}) as Record<string, unknown>;
   const rawUrls = Array.isArray(prod.imageUrls) ? prod.imageUrls : (Array.isArray(item.imageUrls) ? item.imageUrls : []);
   const urls = [...new Set(rawUrls.filter((u): u is string => typeof u === "string" && u.length > 0))];
@@ -131,6 +146,18 @@ async function writeLiveUrls(
   live: { isGroup: boolean; quantity: number; group?: Record<string, unknown> },
   imageUrls: string[],
 ): Promise<{ ok: boolean; error?: string }> {
+  const isWriteOk = (r: Record<string, unknown> | null): { ok: boolean; error?: string } => {
+    if (!r) return { ok: false, error: "empty_response" };
+    if (r.threw) return { ok: false, error: String(r.threw) };
+    if (r.ok === false) return { ok: false, error: String(r.error ?? "write_failed") };
+    if (typeof r.httpStatus === "number" && (r.httpStatus < 200 || r.httpStatus >= 300)) {
+      const d = r.data as Record<string, unknown> | null;
+      return { ok: false, error: String(d?.error ?? ("http_" + r.httpStatus)) };
+    }
+    const d = r.data as Record<string, unknown> | null;
+    if (d && d.success === false) return { ok: false, error: String(d.error ?? "ebay_write_failed") };
+    return { ok: true };
+  };
   if (live.isGroup) {
     const r = await deps.callManageListing({
       action: "update_item_group",
@@ -138,14 +165,14 @@ async function writeLiveUrls(
       itemGroup: { ...(live.group ?? {}), imageUrls },
       imageUrls,
     });
-    return r && r.ok !== false ? { ok: true } : { ok: false, error: String(r?.error ?? "update_item_group_failed") };
+    return isWriteOk(r);
   }
   const r = await deps.callManageListing({
     action: "update_item",
     sku: product.ebay_sku,
-    product: { imageUrls, quantity: live.quantity },
+    product: { imageUrls, ...(live.quantity > 0 ? { quantity: live.quantity } : {}) },
   });
-  return r && r.ok !== false ? { ok: true } : { ok: false, error: String(r?.error ?? "update_item_failed") };
+  return isWriteOk(r);
 }
 
 export async function runCoverageAction(
@@ -368,18 +395,15 @@ export async function runCoverageAction(
     });
     const readBackOk = back.ok && arraysEqual(back.imageUrls, afterUrls);
 
-    // 5) Log brain_act_log
+    // 5) Log brain_act_log (real schema columns: before_text / after_text hold structured JSON)
     const actIns = await service.from("brain_act_log").insert({
       act_type: "photo_coverage",
-      platform: "ebay",
       product_id: productId,
       sku,
       status: "applied",
-      change_text: `photo coverage add (${shotType}; ${beforeUrls.length} -> ${afterUrls.length} photos)`,
-      before_text: JSON.stringify(beforeUrls),
-      after_text: JSON.stringify(afterUrls),
-      before_patch: { imageUrls: beforeUrls, shot_type: shotType, added_url: targetUrl },
-      after_patch: { imageUrls: afterUrls, shot_type: shotType, added_url: targetUrl, read_back_ok: readBackOk, provenance: COVERAGE_PROVENANCE },
+      lever: "photo_coverage",
+      before_text: JSON.stringify({ imageUrls: beforeUrls, shot_type: shotType, added_url: targetUrl }),
+      after_text: JSON.stringify({ imageUrls: afterUrls, shot_type: shotType, added_url: targetUrl, read_back_ok: readBackOk, provenance: COVERAGE_PROVENANCE }),
     }).select("id").maybeSingle();
     const actLogId = actIns.data?.id ?? null;
 
@@ -394,11 +418,16 @@ export async function runCoverageAction(
     // 7) Site gallery copy if product is active on KK site
     let siteCopied = false;
     if (product.is_active === true) {
-      const pos = afterUrls.indexOf(targetUrl);
+      const existingGal = await service.from("product_gallery_images").select("position").eq("product_id", productId);
+      let maxPos = 0;
+      for (const g of (existingGal?.data ?? []) as Array<Record<string, unknown>>) {
+        const p = Number(g.position) || 0;
+        if (p > maxPos) maxPos = p;
+      }
       const gal = await service.from("product_gallery_images").insert({
         product_id: productId,
         url: targetUrl,
-        position: Math.max(1, pos >= 0 ? pos + 1 : afterUrls.length),
+        position: maxPos + 1,
         is_active: true,
       });
       siteCopied = !gal.error;
@@ -433,15 +462,22 @@ export async function runCoverageAction(
     if (setRes.data.acts_enabled !== true) return refuse("kill_switch_off", "Kill switch (acts_enabled) is off.", {}, 403);
 
     const logRes = await service.from("brain_act_log")
-      .select("id, product_id, sku, status, before_patch, after_patch")
+      .select("id, product_id, sku, status, before_text, after_text")
       .eq("id", actLogId).eq("act_type", "photo_coverage").maybeSingle();
     if (logRes.error || !logRes.data) return refuse("act_log_not_found", "photo_coverage act_log row not found.", {}, 404);
     const orig = logRes.data as Record<string, unknown>;
     if (orig.status !== "applied") return refuse("already_undone", `Act row status is "${orig.status}", not "applied".`, {}, 409);
 
-    const beforeUrls = ((orig.before_patch as Record<string, unknown> | null)?.imageUrls ?? []) as string[];
-    const afterUrls = ((orig.after_patch as Record<string, unknown> | null)?.imageUrls ?? []) as string[];
-    const addedUrl = String((orig.after_patch as Record<string, unknown> | null)?.added_url ?? "");
+    const parseJson = (v: unknown): Record<string, unknown> | null => {
+      if (v && typeof v === "object") return v as Record<string, unknown>;
+      if (typeof v === "string") { try { const p = JSON.parse(v); return Array.isArray(p) ? { imageUrls: p } : p; } catch { return null; } }
+      return null;
+    };
+    const bObj = parseJson(orig.before_text) ?? (orig.before_patch as Record<string, unknown> | null);
+    const aObj = parseJson(orig.after_text) ?? (orig.after_patch as Record<string, unknown> | null);
+    const beforeUrls = (bObj?.imageUrls ?? []) as string[];
+    const afterUrls = (aObj?.imageUrls ?? []) as string[];
+    const addedUrl = String(aObj?.added_url ?? "");
 
     const pr = await service.from("products")
       .select("id, code, ebay_sku, ebay_item_group_key, is_active")
@@ -482,16 +518,13 @@ export async function runCoverageAction(
     await service.from("brain_act_log").update({ status: "undone" }).eq("id", actLogId);
     const undoIns = await service.from("brain_act_log").insert({
       act_type: "photo_coverage",
-      platform: "ebay",
       product_id: orig.product_id,
       sku: orig.sku,
       status: "applied",
+      lever: "photo_coverage",
       undo_of: actLogId,
-      change_text: `photo coverage undo (${afterUrls.length} -> ${beforeUrls.length} photos)`,
-      before_text: JSON.stringify(afterUrls),
-      after_text: JSON.stringify(beforeUrls),
-      before_patch: { imageUrls: afterUrls },
-      after_patch: { imageUrls: beforeUrls, read_back_ok: readBackOk },
+      before_text: JSON.stringify({ imageUrls: afterUrls }),
+      after_text: JSON.stringify({ imageUrls: beforeUrls, read_back_ok: readBackOk }),
     }).select("id").maybeSingle();
 
     let siteRemoved = false;

@@ -116,3 +116,9 @@ Recorded 2026-12-20 (read-only; no SQL applied, no deploy, no listing write).
 2. Implementation is one phase per chat: `Do KK brain/listing-diagnosis-agent phase N`.
 3. Gated phases 23–28 wait for Justin’s go in that chat.
 4. Close marks this README, both plan indexes, and the roadmap Done. It does not start plan 41.
+
+## Amendments
+
+| Date | Plan | Amendment |
+|---|---|---|
+| 2026-12-20 | `brain/68-listing-photo-coverage` | Added `photo_coverage` cause sourced from `brain_photo_coverage`; coverage adds are non-experiment fixes and are exempt from the missing-diagnosis hold. |

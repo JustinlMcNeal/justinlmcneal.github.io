@@ -99,3 +99,8 @@ CTR and gallery coverage move search clicks more than exposure polish, so the ni
 ## Data-based experiment stops (plan 67)
 
 Brighten-only, secondary-photo reorder, and unused-real append are retired as experiments; main-image swap and crop stay. The append helper stays for plan 68 coverage fixes. Photo experiments close on 40 clicks. See [experiment-data-stops.md](experiment-data-stops.md).
+
+## Plan 67 & Plan 68 updates (2026-12-20)
+- **Variation galleries supported:** variation group galleries are read and written via `get_item_group` / `update_item_group`.
+- **Retired edits (Plan 67):** `brighten`, secondary-slot `reorder`, and `append` are retired from the optimizer experiment loop (only main-slot hero tests remain as experiments).
+- **Coverage fixes (Plan 68):** missing required shots and owner uploads are handled as non-experiment fixes under `docs/ops/listing-photo-coverage.md` (runs first inside the 4:30 AM ET `listing_photo_optimize` job).

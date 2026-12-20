@@ -30,3 +30,14 @@
   3. `KK_0066` — 8-Ball Dice Charm Keychain (0/7 shots, 3,519 30d impressions, 23/24 slots free) — single-SKU, recommended Phase 15 smoke test candidate
   4. `KK_0064` — Blue Bell Flower Charm Keychain (0/7 shots, 2,699 30d impressions, 23/24 slots free)
 - **Stopped before gated Phase 15** (live eBay add/undo smoke test + arming `act_type_enabled.photo_coverage_ebay`).
+
+## Phase 15 — Live Add/Undo Smoke Test & Flag Arm (2026-12-20)
+- Owner approval: Justin approved Phase 15 live smoke test + undo on `KK_0066`, arming `photo_coverage_ebay = true`, and closeout through Phase 17 (`t246s1338`).
+- Settings armed (`brain_settings` id=1): `acts_enabled = true`, `act_type_enabled.photo_coverage_ebay = true`, `daily_caps.photo_coverage = 10`.
+- Smoke test caught and fixed 3 live-path bugs in `supabase/functions/_shared/photoCoverageAct.ts` (unwrapping `callImageListing` `{ httpStatus, data: { item } }`, aligning `brain_act_log` columns to `before_text`/`after_text`/`lever`, and appending `product_gallery_images` at `max(position) + 1`), then redeployed `brain-safe-act` (`ACTIVE`, `--no-verify-jwt`).
+- **Clean end-to-end smoke test on `KK_0066` (8-Ball Dice Charm Keychain, single-SKU, `qty: 10`, `open_exps: 0`, not DNL/frozen/backorder):**
+  - Live eBay BEFORE: **1** URL (`catalog/1768527116838-mcxbno.webp`); site gallery: **5** rows.
+  - `coverage_upload` -> auto `coverage_add` (`angle_3_4`, `real`): HTTP **200**, `written: true`, `read_back_ok: true`, `site_copied: true`, `act_log_id: 159b4214-15a5-4628-9ed8-df713550f60e` (`status: applied`).
+  - Live eBay AFTER: **2** URLs (before URL + `brain-photo-coverage/a53c9740-63d6-4a18-a4b2-636dcfe36624/1d64136d-28ea-436a-8cb5-5895783924e7.jpg`); site gallery: **6** rows; `brain_image_originals` provenance recorded (`source = coverage_upload`); `brain_photo_labels` recorded (`label_source = upload`).
+  - `coverage_undo` (`act_log_id: 159b4214-15a5-4628-9ed8-df713550f60e`): HTTP **200**, `restored: true`, `read_back_ok: true`, `site_removed: true`, `undo_act_log_id: aac12f97-1d0c-47b5-a074-b513e2cb9759`.
+  - Live eBay RESTORED: **1** URL (`matchesBeforeExact: true`); site gallery: **5** rows; original `brain_act_log` status: `undone`; smoke-test label cleaned.

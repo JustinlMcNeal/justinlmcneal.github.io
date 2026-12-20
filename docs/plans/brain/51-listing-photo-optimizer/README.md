@@ -61,3 +61,9 @@ Auto-chain and auto-run-gated are on. Slug `Do KK brain/listing-photo-optimizer 
 ## Phase 1 findings
 
 Run 2026-12-14 (phase 1, read-only): plans 29, 07, 09 and 45 Done. `brainImageAct.ts` and `brainImageRules.ts` exist; plan 29 modes `image_preview` / `image_confirm` / `image_undo` exist on `brain-safe-act`. Migration prefix `20270236` free. 30 active eBay listings, 15 of them non-group and not DO-NOT-LIST; 15 are variation groups (skipped). Buckets: `products` public, `product-image-staging` private. No image optimize flags or photo cron exist yet. Only plan 20 is Active elsewhere and it does not edit these files. Untracked plan docs backed up to `%TEMP%\kk-backup-plan51-*` before rewrite.
+
+## Amendments
+
+| Date | Plan | Amendment |
+|---|---|---|
+| 2026-12-20 | `brain/68-listing-photo-coverage` | Owner-uploaded generated photos are allowed through Plan 68's `coverage_upload` -> `coverage_add` path (refused for `main` and `defect_closeup` on non-NEW items); the nightly photo optimizer itself still never generates images. |

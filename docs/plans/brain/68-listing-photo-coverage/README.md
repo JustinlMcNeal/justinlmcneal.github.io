@@ -4,11 +4,11 @@
 
 **Done when:** Every live eBay photo on an active listing (singles and variation-group galleries) carries a shot-type label; each product type has a required and optional shot list with per-listing "not applicable" overrides; a nightly coverage check stores a coverage score per listing from the live eBay set and keeps at most 5 open "Needs image" items, each with an item-specific prompt and reference photos; an uploaded photo is labeled, stored, and added to the live eBay set at its shot position (then copied to the KK site) when the listing has no open experiment, or queued until it does not; used and open-box listings refuse a generated main or condition photo; undo restores the before set; the generic `img-prompt-*` rule files are removed; live proofs are in `EVIDENCE.md`; every PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-20)
 
 **Interview status:** Locked (2026-12-20).
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 12, 15, 17
 

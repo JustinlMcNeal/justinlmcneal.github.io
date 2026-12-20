@@ -332,7 +332,7 @@ When restyling a page: match Amazon header/buttons/labels first; keep page JS wi
 ### AI & brand content
 
 - [x] Cursor rules — brand theme (`.cursor/rules/website-theme.mdc`) + JS/docs structure rules.
-- [x] Cursor image prompt rules for product angles, infographics, and branding (`img-prompt-*.mdc`).
+- [x] Cursor image prompt rules for product angles, infographics, and branding (retired in `brain/68-listing-photo-coverage`; replaced by `SHOTS.md` + `photoCoveragePromptCore.ts`).
 
 ### Security & infrastructure
 
