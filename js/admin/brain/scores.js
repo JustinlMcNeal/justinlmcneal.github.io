@@ -15,12 +15,13 @@
  * Skipped while an Approve/Deny is mid-flight. Broken thumbnails fall back to the placeholder.
  */
 
-import { getSb, escHtml, isMissingRelation } from "./client.js";
+import { getSb, escHtml, isMissingRelation, easternDateKey } from "./client.js";
 import { renderEmpty } from "./empty.js";
-import { DEFAULT_VIEW, filterSortRows, hiddenCount, platformAvailability, thumbUrl, testingBySku } from "./performanceRows.js?v=20261216e";
-import { controlsHtml, rowHtml } from "./performanceRender.js?v=20261216e";
-import { EXPAND_SLOT, choiceController, expandHtml, loadExpand } from "./performanceExpand.js?v=20261216e";
-import { CHART_SLOT, chartHtml } from "./performanceChart.js?v=20261215fix";
+import { DEFAULT_VIEW, filterSortRows, hiddenCount, platformAvailability, thumbUrl, testingBySku, diagnosisBySku, isActiveEbay } from "./performanceRows.js?v=20261220diag";
+import { controlsHtml, rowHtml } from "./performanceRender.js?v=20261220diag";
+import { EXPAND_SLOT, choiceController, expandHtml, loadExpand } from "./performanceExpand.js?v=20261220ds";
+import { CHART_SLOT, chartHtml } from "./performanceChart.js?v=20261220moves";
+
 import { DEFAULT_WINDOW, loadChartData } from "./performanceChartData.js";
 import { jumpToActivity } from "./brainJump.js";
 import { startSoftRefresh } from "./brainSoftRefresh.js";
@@ -197,6 +198,31 @@ async function loadTesting(sb) {
   return testingBySku(data);
 }
 
+/** Today's (Eastern) listing diagnosis by SKU (brain/66 phase 16). Table missing = unapplied; error = no cue. */
+async function loadDiagnosis(sb) {
+  const { data, error } = await sb.from("brain_listing_diagnoses")
+    .select("sku, cause, lever, rank, review_status, reviewed_by, reviewed_lever, reviewed_rank, review_reason, hold_reason")
+    .eq("diag_date", easternDateKey())
+    .order("rank", { ascending: true })
+    .limit(500);
+  if (error) {
+    if (isMissingRelation(error)) return { state: "unapplied", map: new Map() };
+    console.warn("[brain] performance diagnosis", error.message || error);
+    return { state: "error", map: new Map() };
+  }
+  return { state: (data || []).length ? "ok" : "empty", map: diagnosisBySku(data) };
+}
+
+function diagSummary(st) {
+  const active = st.rows.filter(isActiveEbay);
+  const s = st.diag.state;
+  if (s === "unapplied") return " \u00b7 Diagnosis not applied yet";
+  if (s === "error") return " \u00b7 Diagnosis could not load";
+  if (s === "empty") return " \u00b7 No listing diagnosis today (" + active.length + " active eBay)";
+  const done = active.filter((r) => st.diag.map.has(r.sku)).length;
+  return " \u00b7 Diagnosed " + done + " of " + active.length + " active eBay" + (done < active.length ? " (" + (active.length - done) + " missing)" : "");
+}
+
 function renderList(panel, st) {
   const list = panel.querySelector('[data-perf="list"]');
   const count = panel.querySelector('[data-perf="count"]');
@@ -205,10 +231,10 @@ function renderList(panel, st) {
   const hidden = st.view.showExcluded ? 0 : hiddenCount(st.rows, st.view.focus);
   if (count) {
     count.textContent = shown.length + " of " + st.rows.length + " SKU" + (st.rows.length === 1 ? "" : "s") +
-      (hidden ? " \u00b7 " + hidden + " excluded/unscored hidden" : "") + ".";
+      (hidden ? " \u00b7 " + hidden + " excluded/unscored hidden" : "") + diagSummary(st) + ".";
   }
   list.innerHTML = shown.length
-    ? shown.map((r) => rowHtml(r, st.view, st.thumbs.get(r.sku), st.testing.get(r.sku), '<div data-perf-grid class="mb-2 grid grid-cols-1 items-start gap-2 sm:grid-cols-2">' + EXPAND_SLOT + CHART_SLOT + "</div>" + detailHtml(r))).join("")
+    ? shown.map((r) => rowHtml(r, st.view, st.thumbs.get(r.sku), st.testing.get(r.sku), '<div data-perf-grid class="mb-2 grid grid-cols-1 items-start gap-2 sm:grid-cols-2">' + EXPAND_SLOT + CHART_SLOT + "</div>" + detailHtml(r), { active: isActiveEbay(r), state: st.diag.state, d: st.diag.map.get(r.sku) })).join("")
     : '<li class="rounded border-2 border-dashed border-gray-300 p-3 text-sm text-gray-500">' +
       (st.view.q ? "No SKU matches that search." : "Nothing scored on this platform yet. Turn on Show excluded to see every SKU.") + "</li>";
   if (st.openSku) {
@@ -283,15 +309,17 @@ export async function softRefresh(panel, st) {
   const prevAvail = JSON.stringify(st.avail);
   const fresh = [...new Set(data.map((r) => r.sku).filter((k) => k && !st.thumbSeen.has(k)))];
   fresh.forEach((k) => st.thumbSeen.add(k));
-  const [thumbs, testing] = await Promise.all([
+  const [thumbs, testing, diag] = await Promise.all([
     fresh.length ? loadThumbs(st.sb, fresh).catch(() => new Map()) : new Map(),
     loadTesting(st.sb).catch(() => st.testing),
+    loadDiagnosis(st.sb).catch(() => st.diag),
   ]);
   if (st.ctl && st.ctl.busy && st.ctl.busy()) return false;
   st.rows = data;
   st.avail = platformAvailability(data);
   for (const [k, v] of thumbs) st.thumbs.set(k, v);
   st.testing = testing;
+  st.diag = diag;
   if (!st.avail[st.view.focus]) st.view.focus = DEFAULT_VIEW.focus;
   if (JSON.stringify(st.avail) !== prevAvail) renderControls(panel, st);
   else renderList(panel, st);
@@ -399,12 +427,13 @@ export async function mount(panel, opts = {}) {
   }
 
   const skus = [...new Set(rows.map((r) => r.sku).filter(Boolean))];
-  const [thumbs, testing] = await Promise.all([
+  const [thumbs, testing, diag] = await Promise.all([
     loadThumbs(sb, skus).catch(() => new Map()),
     loadTesting(sb).catch(() => new Map()),
+    loadDiagnosis(sb).catch(() => ({ state: "error", map: new Map() })),
   ]);
   const st = {
-    sb, rows, thumbs, testing, avail: platformAvailability(rows), view: { ...DEFAULT_VIEW },
+    sb, rows, thumbs, testing, diag, avail: platformAvailability(rows), view: { ...DEFAULT_VIEW },
     openSku: null, expand: new Map(), expandSeq: 0, ctl: null,
     chart: new Map(), chartSeq: 0, chartWin: DEFAULT_WINDOW,
     thumbSeen: new Set(skus), reload: () => load(cols), soft: null,

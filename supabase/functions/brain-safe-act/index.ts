@@ -362,7 +362,7 @@ import {
 // brain/63-activity-choices phase 3: refusals first, conservative hold autofill (guesses logged), choice modes.
 import { fillLandedCost, fillSpecifics, fillWeight, type Guess, guessSummary, refusalFor } from "../_shared/holdAutofillCore.ts";
 import { CHOICE_MODES, refreshOpenBell, runChoiceMode } from "../_shared/brainChoice.ts";
-import { LISTING_AUTO_MODE, runListingAuto } from "../_shared/listingTextOptimize.ts";
+import { checkListingAutoEbayAction, LISTING_AUTO_MODE, runListingAuto } from "../_shared/listingTextOptimize.ts";
 import { IMAGE_AUTO_MODE, runImageAuto } from "../_shared/listingPhotoOptimize.ts";
 import { loadConservativeFloor, PRICE_AUTO_APPLY_MODE, runPriceAutoApply } from "../_shared/priceOfferOptimize.ts";
 import { BUNDLE_CREATE_AUTO_MODE, runBundleCreateAuto } from "../_shared/bundleListingCreate.ts";
@@ -5692,7 +5692,7 @@ async function handleListingAuto(
 ): Promise<Response> {
   const r = await runListingAuto({
     service,
-    callManageListing: (b) => callManageListing(ctx, b),
+    callManageListing: (b) => callManageListing(ctx, b, checkListingAutoEbayAction),
     policyCheck: async (i) => {
       const p = await policyGuard(service, {
         mode: LISTING_AUTO_MODE,

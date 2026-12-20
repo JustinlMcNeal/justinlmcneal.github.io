@@ -24,6 +24,8 @@ import {
 } from "./inventoryEbaySyncUtils.ts";
 import { syncEbayVariationChildQuantity } from "./inventoryEbayVariationSyncUtils.ts";
 import { getAccessToken } from "./ebayUtils.ts";
+// brain/66-listing-diagnosis-agent phase 12: multi-buy writes run only for the reviewed multi_buy lever (qty lower untouched).
+import { diagnosisEasternDate, gateMultiBuyPackWrites, loadMultiBuyPackDiagnoses } from "./listingDiagnosisMultiBuyPackConsumer.ts";
 
 export const QTY_LOWER_AUTO_FLAG = "ebay_qty_lower_auto";
 export const MULTIBUY_AUTO_FLAG = "ebay_multibuy_auto";
@@ -59,6 +61,8 @@ export type MultiBuyAutoResult = {
   skip_reasons: Record<string, number>;
   written: Array<{ sku: string; promotion_id: string | null; tier: number; pct: number; act_log_id: string | null; experiment_id: string | null }>;
   errors: string[];
+  /** Plan 66 phase 12: diagnosis gate result (held = no multi-buy write tonight). */
+  diagnosis?: { diag_date: string; held: { reason: string; missing: string[] } | null; allowed: string[]; skipped: Record<string, number> };
 };
 export type QtyMultiBuyAutoResult = { ok: boolean; dry_run: boolean; qty_lower: QtyAutoResult; multi_buy: MultiBuyAutoResult; errors: string[] };
 
@@ -218,6 +222,22 @@ export async function runQtyMultiBuyAuto(sb: Sb, opts: {
       return { p, plan };
     });
     M.scanned = plans.length;
+    // Plan 66 phase 12: only the reviewed multi_buy lever may write. Missing diagnosis holds every multi-buy write.
+    // Floor, start gate, one change per SKU and the 20% control stay as-is (this only narrows the plan list).
+    {
+      const diagDate = diagnosisEasternDate(now.getTime());
+      const diagRows = await loadMultiBuyPackDiagnoses(sb, diagDate);
+      const cands = plans.filter((x) => x.plan.status === "plan").map((x) => ({ sku: x.p.code, product_id: x.p.id, kind: "multi_buy" }));
+      const g = gateMultiBuyPackWrites(cands, diagRows, products);
+      const allowed = new Set(g.writes.map((w) => String(w.product_id)));
+      M.diagnosis = { diag_date: diagDate, held: g.held, allowed: g.writes.map((w) => String(w.sku)), skipped: g.skipped };
+      for (let i = 0; i < plans.length; i++) {
+        const x = plans[i];
+        if (x.plan.status !== "plan" || allowed.has(String(x.p.id))) continue;
+        const why = g.held ? "diagnosis_hold" : "diagnosis_" + (g.skipBy[up(x.p.code)] ?? g.skipBy[String(x.p.code ?? "").trim()] ?? "skip");
+        plans[i] = { p: x.p, plan: { ...x.plan, status: "skip" as const, reason: why } };
+      }
+    }
     for (const { plan } of plans) {
       if (plan.status === "plan") M.planned.push({ sku: plan.sku, tier: plan.tier ?? 2, pct: plan.pct ?? 0, unit_price_cents: plan.unit_price_cents ?? null });
       else if (plan.status === "control") M.control_group.push(plan.sku);

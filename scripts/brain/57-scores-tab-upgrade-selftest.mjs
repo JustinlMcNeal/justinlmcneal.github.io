@@ -125,7 +125,7 @@ const newCalls = sb.calls.slice(before).map((c) => c.view);
 ok(newCalls.includes("v_brain_sku_scores_heat") && newCalls.includes("v_brain_experiments_active"), "re-reads scores + testing");
 const prodCall = sb.calls.slice(before).find((c) => c.view === "products");
 ok(prodCall && JSON.stringify(prodCall.ops.find((o) => o[0] === "in")[2]) === '["KK-NEW"]', "thumbs only for unseen SKUs");
-ok(newCalls.every((v) => ["v_brain_sku_scores_heat", "products", "v_brain_experiments_active"].includes(v)), "only cheap Supabase reads (no AI)");
+ok(newCalls.every((v) => ["v_brain_sku_scores_heat", "products", "v_brain_experiments_active", "brain_listing_diagnoses"].includes(v)), "only cheap Supabase reads (no AI)");
 st.ctl = { busy: () => true };
 ok((await softRefresh(panel, st)) === false, "skipped while Approve/Deny in flight");
 st.ctl = { busy: () => false, track() {}, state: () => null };

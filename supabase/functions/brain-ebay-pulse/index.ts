@@ -203,6 +203,7 @@ import {
   buildNightlyCandidates,
   classifyAutoResult,
   NIGHTLY_CALL_TIMEOUT_MS,
+  NIGHTLY_CANDIDATE_POOL,
   NIGHTLY_MAX_CALLS,
   NIGHTLY_MIN_CALL_MS,
   NIGHTLY_RUN_BUDGET_MS,
@@ -215,6 +216,23 @@ import {
   type NightlyProduct,
   type NightlyTrial,
 } from "../_shared/listingTextOptimizeNightly.ts";
+// brain/66-listing-diagnosis-agent phase 8: text optimizer writes only the reviewed title/description lever.
+import {
+  applyTextDiagnosis,
+  textDiagnosisHold,
+  type DiagnosisConsumerRow,
+} from "../_shared/listingDiagnosisTextConsumer.ts";
+// brain/66-listing-diagnosis-agent phase 9: photo optimizer writes only the reviewed photos lever.
+import {
+  applyPhotoDiagnosis,
+  photoDiagnosisHold,
+} from "../_shared/listingDiagnosisPhotoConsumer.ts";
+// brain/66-listing-diagnosis-agent phase 10: money optimizer writes only the reviewed price/ads/best_offer lever.
+import {
+  applyMoneyDiagnosis,
+  moneyDiagnosisHold,
+} from "../_shared/listingDiagnosisMoneyConsumer.ts";
+import type { MoneyDiagnosisRow, MoneyProduct } from "../_shared/listingDiagnosisMoneyConsumer.ts";
 import {
   easternDate as photoEasternDate,
   IMAGE_AUTO_MODE,
@@ -235,6 +253,7 @@ import {
 import { NIGHTLY_WRITE_CAP as PRICE_NIGHTLY_WRITE_CAP, type Lever as PriceLever } from "../_shared/priceOfferOptimizeCore.ts";
 import {
   buildPriceNightlyCandidates,
+  NIGHTLY_CANDIDATE_POOL as PRICE_NIGHTLY_CANDIDATE_POOL,
   channelLevers as priceChannelLevers,
   classifyApplyResult as classifyPriceApplyResult,
   easternDate as priceEasternDate,
@@ -262,6 +281,8 @@ import { isParcelMode, type ParcelMode } from "../_shared/brainParcelInboundCore
 import { runParcelMode } from "../_shared/brainParcelInbound.ts";
 import { runLabelCost } from "../_shared/brainLabelCost.ts";
 import { runVisibility } from "../_shared/brainVisibilityMode.ts";
+import { LISTING_DIAGNOSE_MODE, runListingDiagnose, supabaseDiagnosisIo } from "../_shared/listingDiagnosisMode.ts";
+import { LISTING_REVIEW_MODE, runListingReview, supabaseReviewIo } from "../_shared/listingReviewMode.ts";
 import { collectTickFailures, SELLER_OFFER_AUTO_MODE, SELLER_OFFER_TICK_MODE, writeSellerOfferHealthNote } from "../_shared/brainSellerOffer.ts";
 import {
   buildEvalResult,
@@ -290,7 +311,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
 /** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | "label_cost" | "visibility" | MileageMode | SiteActMode | TrialMode | CtaMode | CashflowMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | "label_cost" | "visibility" | "listing_diagnose" | "listing_review" | MileageMode | SiteActMode | TrialMode | CtaMode | CashflowMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -2093,6 +2114,21 @@ async function loadTextOptimizeInput(service: SupabaseClient, nowMs: number): Pr
   };
 }
 
+/** Plan 66 phase 8: today's diagnosis + review rows. Null = unreadable (fail closed: the text run holds). */
+async function loadTextDiagnoses(service: SupabaseClient, diagDate: string): Promise<DiagnosisConsumerRow[] | null> {
+  try {
+    const r = await service
+      .from("brain_listing_diagnoses")
+      .select("sku, cause, lever, rank, review_status, reviewed_lever, reviewed_rank, ebay_item_group_key, evidence")
+      .eq("diag_date", diagDate)
+      .limit(5000);
+    if (r.error) return null;
+    return (r.data ?? []) as DiagnosisConsumerRow[];
+  } catch {
+    return null;
+  }
+}
+
 async function runListingTextOptimize(
   service: SupabaseClient,
   opts: { dryRun: boolean; force: boolean; supabaseUrl: string; serviceKey: string; cronSecret: string | undefined },
@@ -2107,6 +2143,27 @@ async function runListingTextOptimize(
   const readbackFailedSkus: string[] = [];
   let draftFailures = 0;
   const items: TextOptimizeItem[] = [];
+
+  // 0) Plan 66 phase 8: diagnosis gate. Missing today's diagnosis holds the whole text run (no settle, no writes).
+  const diagRows = await loadTextDiagnoses(service, textEasternDate(started));
+  let textInput: NightlyInput | null = null;
+  let diagHold: { reason: string; missing: string[] } | null = null;
+  try {
+    textInput = await loadTextOptimizeInput(service, started);
+    diagHold = textDiagnosisHold(diagRows, textInput.products);
+  } catch (e) {
+    runFailures.push("pick_failed: " + errMsg(e).slice(0, 160));
+  }
+  if (diagHold) {
+    console.log(LOG_PREFIX, "listing_text_optimize held:", diagHold.reason, diagHold.missing.slice(0, 10).join(","));
+    return {
+      http: runFailures.length ? 500 : 200,
+      body: {
+        ok: runFailures.length === 0, ...base, held: true, hold_reason: diagHold.reason, hold_missing: diagHold.missing.slice(0, 20),
+        diag_date: textEasternDate(started), diagnosis_rows: diagRows?.length ?? null, settle: null, calls: 0, written: 0, items: [], failures: runFailures,
+      },
+    };
+  }
 
   // 1) Settle closed experiments first (restores protect profit).
   let settle: Record<string, unknown> | null = null;
@@ -2137,11 +2194,19 @@ async function runListingTextOptimize(
   }
 
   // 3) Pick.
-  let pick: ReturnType<typeof buildNightlyCandidates> | null = null;
-  try {
-    pick = buildNightlyCandidates(await loadTextOptimizeInput(service, started), started);
-  } catch (e) {
-    runFailures.push("pick_failed: " + errMsg(e).slice(0, 160));
+  // Plan 66 phase 8: build the full eligible list, then keep only reviewed title/description levers in diagnosis rank,
+  // inside the existing candidate pool.
+  let pick: { picks: Array<ReturnType<typeof buildNightlyCandidates>["picks"][number] & { reviewed_lever?: string }>; skipped: Record<string, number>; considered: number } | null = null;
+  let diagnosisSkipped: Record<string, number> | null = null;
+  if (textInput && diagRows) {
+    try {
+      const all = buildNightlyCandidates(textInput, started, Math.max(NIGHTLY_CANDIDATE_POOL, textInput.products.length));
+      const dx = applyTextDiagnosis(all.picks, diagRows, textInput.products, NIGHTLY_CANDIDATE_POOL);
+      diagnosisSkipped = dx.skipped;
+      pick = { picks: dx.picks, skipped: all.skipped, considered: all.considered };
+    } catch (e) {
+      runFailures.push("pick_failed: " + errMsg(e).slice(0, 160));
+    }
   }
 
   // 4) Writes (dry_run previews the top picks even when the gate is closed, so an unarmed run can be checked).
@@ -2160,7 +2225,8 @@ async function runListingTextOptimize(
           break;
         }
         calls++;
-        const body: Record<string, unknown> = { action: "write", product_id: p.product_id, dry_run: opts.dryRun };
+        // Plan 66 phase 8: listing_auto writes exactly the reviewed lever (no title->description fallback).
+        const body: Record<string, unknown> = { action: "write", product_id: p.product_id, dry_run: opts.dryRun, lever: p.lever };
         if (titleRefused) body.title_refused = true;
         const r = await callListingAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, body, Math.min(NIGHTLY_CALL_TIMEOUT_MS, left()));
         const c = classifyAutoResult(r.http, r.body);
@@ -2187,7 +2253,7 @@ async function runListingTextOptimize(
         } else if (c.kind === "failed") runFailures.push("listing_auto " + p.sku + " " + c.code);
         else if (c.kind === "stop") stopped = c.code;
         // A refused title draft: try the description lever for the same SKU once.
-        if (c.kind === "draft_failed" && c.title_refused && !titleRefused && p.lever === "ebay_title") {
+        if (!p.reviewed_lever && c.kind === "draft_failed" && c.title_refused && !titleRefused && p.lever === "ebay_title") {
           titleRefused = true;
           continue;
         }
@@ -2222,8 +2288,7 @@ async function runListingTextOptimize(
       considered: pick?.considered ?? null,
       eligible: pick?.picks.length ?? null,
       skipped_reasons: pick?.skipped ?? null,
-      calls,
-      written: opts.dryRun ? 0 : written,
+      diagnosis_skipped: diagnosisSkipped,
       would_write: opts.dryRun ? items.filter((i) => i.kind === "preview").length : undefined,
       draft_failures: draftFailures,
       readback_failed: readbackFailedSkus.length,
@@ -2301,6 +2366,33 @@ async function runListingPhotoOptimize(
   const failures: string[] = [];
   const items: Array<Record<string, unknown>> = [];
 
+  // 0) Plan 66 phase 9: diagnosis gate. Missing today's diagnosis holds the whole photo run (no settle, no pick, no writes).
+  const diagDate = photoEasternDate(started);
+  const diagRows = await loadTextDiagnoses(service, diagDate);
+  let photoProducts: Array<Record<string, unknown>> | null = null;
+  let diagHold: { reason: string; missing: string[] } | null = null;
+  try {
+    const pr = await service.from("products")
+      .select("id, code, ebay_sku, ebay_status, ebay_do_not_list, site_only_backorder, ebay_item_group_key")
+      .eq("ebay_status", "active");
+    if (pr.error) throw new Error(errMsg(pr.error));
+    photoProducts = (pr.data ?? []) as Array<Record<string, unknown>>;
+    diagHold = photoDiagnosisHold(diagRows, photoProducts as unknown as Parameters<typeof photoDiagnosisHold>[1]);
+  } catch (e) {
+    failures.push("diagnosis_products_unreadable: " + errMsg(e).slice(0, 160));
+    diagHold = { reason: "products_unreadable", missing: [] };
+  }
+  if (diagHold) {
+    console.log(LOG_PREFIX, "listing_photo_optimize held:", diagHold.reason, diagHold.missing.slice(0, 10).join(","));
+    return {
+      http: failures.length ? 500 : 200,
+      body: {
+        ok: failures.length === 0, ...base, held: true, hold_reason: diagHold.reason, hold_missing: diagHold.missing.slice(0, 20),
+        diag_date: diagDate, diagnosis_rows: diagRows?.length ?? null, settle: null, written: 0, items: [], failures,
+      },
+    };
+  }
+
   // 1) Settle first (restores protect profit).
   const st = await callImageAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { action: "settle", dry_run: opts.dryRun }, PHOTO_CALL_TIMEOUT_MS);
   const settle = st.http === 200 && st.body
@@ -2308,10 +2400,23 @@ async function runListingPhotoOptimize(
     : { http: st.http, error: st.body?.error ?? st.error ?? "settle_failed" };
   if (!(st.http === 200 && st.body)) failures.push("settle: " + String(settle.error));
 
-  // 2) Pick (read only).
-  const pk = await callImageAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { action: "pick", dry_run: opts.dryRun }, PHOTO_CALL_TIMEOUT_MS);
-  const picks = pk.http === 200 && pk.body?.ok === true && Array.isArray(pk.body.picks) ? pk.body.picks as Array<Record<string, unknown>> : null;
-  if (!picks) failures.push("pick: " + String(pk.body?.error ?? pk.error ?? pk.http));
+  // 2) Pick (read only). Plan 66 phase 9: ask for the full eligible list (picker ceiling 100), then keep only
+  //    reviewed photos levers in diagnosis rank, inside the existing nightly photo cap.
+  const pk = await callImageAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { action: "pick", dry_run: opts.dryRun, limit: 100 }, PHOTO_CALL_TIMEOUT_MS);
+  const allPicks = pk.http === 200 && pk.body?.ok === true && Array.isArray(pk.body.picks) ? pk.body.picks as Array<Record<string, unknown>> : null;
+  if (!allPicks) failures.push("pick: " + String(pk.body?.error ?? pk.error ?? pk.http));
+  let picks: Array<Record<string, unknown>> | null = null;
+  let diagnosisSkipped: Record<string, number> | null = null;
+  if (allPicks && diagRows && photoProducts) {
+    const dx = applyPhotoDiagnosis(
+      allPicks as Array<Record<string, unknown> & { product_id: unknown; sku?: unknown }>,
+      diagRows,
+      photoProducts as unknown as Parameters<typeof applyPhotoDiagnosis>[2],
+      PHOTO_MAX_WRITES_PER_NIGHT,
+    );
+    picks = dx.picks;
+    diagnosisSkipped = dx.skipped;
+  }
 
   // 3) One write per pick, at most 3.
   let written = 0;
@@ -2342,6 +2447,8 @@ async function runListingPhotoOptimize(
       considered: pk.body?.considered ?? null,
       eligible: pk.body?.eligible ?? null,
       skipped_reasons: pk.body?.skipped ?? null,
+      diagnosis_skipped: diagnosisSkipped,
+      diag_date: diagDate,
       written: opts.dryRun ? 0 : written,
       items,
       failures,
@@ -2555,6 +2662,21 @@ function settleSummary(r: { http: number | null; body: Record<string, unknown> |
   return { http: r.http, error: r.body?.error ?? r.error ?? "failed" };
 }
 
+/** Plan 66 phase 10: today's diagnosis + review rows with on_site / label_status. Null = unreadable (fail closed: the money run holds). */
+async function loadMoneyDiagnoses(service: SupabaseClient, diagDate: string): Promise<MoneyDiagnosisRow[] | null> {
+  try {
+    const r = await service
+      .from("brain_listing_diagnoses")
+      .select("sku, cause, lever, rank, review_status, reviewed_lever, reviewed_rank, ebay_item_group_key, evidence, on_site, label_status, hold_reason")
+      .eq("diag_date", diagDate)
+      .limit(5000);
+    if (r.error) return null;
+    return (r.data ?? []) as MoneyDiagnosisRow[];
+  } catch {
+    return null;
+  }
+}
+
 async function runPriceOfferOptimize(
   service: SupabaseClient,
   opts: { dryRun: boolean; force: boolean; supabaseUrl: string; serviceKey: string; cronSecret: string | undefined },
@@ -2568,6 +2690,33 @@ async function runPriceOfferOptimize(
   const runFailures: string[] = [];
   const readbackFailedSkus: string[] = [];
   const items: PriceOptimizeItem[] = [];
+
+  // 0) Plan 66 phase 10: diagnosis gate. Missing today's diagnosis holds the whole money run (no settle, no pick, no writes).
+  const diagDate = priceEasternDate(started);
+  const diagRows = await loadMoneyDiagnoses(service, diagDate);
+  let moneyProducts: MoneyProduct[] | null = null;
+  let diagHold: { reason: string; missing: string[] } | null = null;
+  try {
+    const pr = await service.from("products")
+      .select("id, code, ebay_sku, ebay_status, ebay_do_not_list, site_only_backorder, ebay_item_group_key, is_active")
+      .or("ebay_status.eq.active,is_active.eq.true");
+    if (pr.error) throw new Error(errMsg(pr.error));
+    moneyProducts = (pr.data ?? []) as MoneyProduct[];
+    diagHold = moneyDiagnosisHold(diagRows, moneyProducts);
+  } catch (e) {
+    runFailures.push("diagnosis_products_unreadable: " + errMsg(e).slice(0, 160));
+    diagHold = { reason: "products_unreadable", missing: [] };
+  }
+  if (diagHold) {
+    console.log(LOG_PREFIX, "price_offer_optimize held:", diagHold.reason, diagHold.missing.slice(0, 10).join(","));
+    return {
+      http: runFailures.length ? 500 : 200,
+      body: {
+        ok: runFailures.length === 0, ...base, held: true, hold_reason: diagHold.reason, hold_missing: diagHold.missing.slice(0, 20),
+        diag_date: diagDate, diagnosis_rows: diagRows?.length ?? null, settle: null, judge_site: null, calls: 0, written: 0, items: [], failures: runFailures,
+      },
+    };
+  }
 
   // 1) Settle closed eBay experiments and judge site trials first (restores protect profit).
   const st = await callPriceAutoApply(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, { action: "settle", dry_run: opts.dryRun }, PRICE_NIGHTLY_CALL_TIMEOUT_MS);
@@ -2596,10 +2745,19 @@ async function runPriceOfferOptimize(
     : (gate?.ok ? [...gate.open] : []);
 
   // 3) Pick.
+  // Plan 66 phase 10: build the full eligible list, then keep only the reviewed money lever per listing (site price
+  // only as the matching site price of a reviewed price lever on a product also on the site), in diagnosis rank,
+  // inside the existing candidate pool. Plan 65 floor / thin-profit / label rules in price_auto_apply are unchanged.
   let pick: ReturnType<typeof buildPriceNightlyCandidates> | null = null;
+  let diagnosisSkipped: Record<string, number> | null = null;
   if (loaded && open.length) {
     try {
-      pick = buildPriceNightlyCandidates(loaded.input, open, started);
+      const all = buildPriceNightlyCandidates(loaded.input, open, started, Math.max(PRICE_NIGHTLY_CANDIDATE_POOL, loaded.input.products.length * 2));
+      if (diagRows && moneyProducts) {
+        const dx = applyMoneyDiagnosis(all.picks, diagRows, moneyProducts, PRICE_NIGHTLY_CANDIDATE_POOL);
+        diagnosisSkipped = dx.skipped;
+        pick = { picks: dx.picks, skipped: all.skipped, considered: all.considered };
+      }
     } catch (e) {
       runFailures.push("pick_failed: " + errMsg(e).slice(0, 160));
     }
@@ -2697,6 +2855,8 @@ async function runPriceOfferOptimize(
       considered: pick?.considered ?? null,
       eligible: pick?.picks.length ?? null,
       skipped_reasons: pick?.skipped ?? null,
+      diagnosis_skipped: diagnosisSkipped,
+      diag_date: diagDate,
       calls,
       written: opts.dryRun ? 0 : written,
       would_write: opts.dryRun ? items.filter((i) => i.kind === "preview").length : undefined,
@@ -3174,6 +3334,10 @@ Deno.serve(async (req) => {
       ? "label_cost"
       : body?.mode === "visibility"
       ? "visibility"
+      : body?.mode === "listing_diagnose"
+      ? "listing_diagnose"
+      : body?.mode === "listing_review"
+      ? "listing_review"
       : isMileageMode(body?.mode)
       ? body.mode
       : isParcelMode(body?.mode)
@@ -3790,6 +3954,36 @@ Deno.serve(async (req) => {
   // as score. Dispatches BEFORE runAllSensors. Reads v_brain_visibility_triage + brain_visibility_findings; returns the
   // ranked queue and at most 10 proposed visibility_fix decisions (49/51/54 = hint rows). probe:true runs the read-only
   // Browse API rank probe (1 call per listing per ET day, capped). dry_run writes nothing. No bell, no listing write.
+  // brain/66-listing-diagnosis-agent phase 6 -- listing_diagnose (light). Same cron-secret / admin-JWT auth as score.
+  // Dispatches BEFORE runAllSensors. Reads existing listing, score, traffic, floor, label, experiment, visibility, and
+  // family facts; writes one brain_listing_diagnoses row per active eBay listing (variation group = one row).
+  // dry_run writes nothing. Never writes a marketplace, decision, or bell. No cron is armed here.
+  if (mode === LISTING_DIAGNOSE_MODE) {
+    try {
+      const res = await runListingDiagnose(supabaseDiagnosisIo(service), { dryRun });
+      return json(res.body, res.http);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(LOG_PREFIX, "listing_diagnose_failed", msg);
+      return json({ ok: false, mode: "listing_diagnose", dry_run: dryRun, error: "listing_diagnose_failed", detail: msg, written: 0, marketplace_writes: 0 }, 500);
+    }
+  }
+
+  // brain/66-listing-diagnosis-agent phase 7 -- listing_review (light). Same auth as listing_diagnose.
+  // Dispatches BEFORE runAllSensors. Records a Smojo review of today's diagnosis until KK Listings exists
+  // (brain_settings.kk_listings_enabled), then stores the KK Listings confirm or lever/rank change with a data
+  // reason. usage_pct >= 70 or away mode skips and keeps the diagnosis lever. Never calls a listing write. No cron here.
+  if (mode === LISTING_REVIEW_MODE) {
+    try {
+      const res = await runListingReview(supabaseReviewIo(service), { dryRun, usagePct: reqBody.usage_pct, review: (reqBody.review ?? null) as Parameters<typeof runListingReview>[1]["review"] });
+      return json(res.body, res.http);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(LOG_PREFIX, "listing_review_failed", msg);
+      return json({ ok: false, mode: "listing_review", dry_run: dryRun, error: "listing_review_failed", detail: msg, written: 0, marketplace_writes: 0, listing_writes: 0 }, 500);
+    }
+  }
+
   if (mode === "visibility") {
     try {
       const res = await runVisibility(service, { dryRun, probe: reqBody.probe === true, dryRunRead: reqBody.dry_run_read === true, insertDecision, getAppToken, fetchFn: fetch, apiBase: EBAY_API });

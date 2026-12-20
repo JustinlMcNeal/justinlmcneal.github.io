@@ -8,6 +8,7 @@ Smojo (CEO) routes every request to **one** department, **one** plan, and **one*
 
 - [x] [DOCS] Phase 3 of brain/38-crew-bots-and-mobile wrote this file (2026-12-09).
 - [ ] Phase 4 writes the per-department standing orders (`STANDING-ORDERS.md`).
+- [x] [DOCS] Plan 66 phase 15 added the listing diagnosis routing rows and reply path (2026-12-20).
 - [ ] Phase 5 builds `v_brain_dept_scoreboard` from the lever map below.
 
 ## Scope
@@ -56,6 +57,17 @@ Smojo itself owns settings, kill switch, gates, away mode, and dispatch.
 | Weekly digest / process idea | Advisor | 18 advisor | Smojo dispatch task (weekly), **no cron**; bell `advisor` |
 | Away mode on / off | Smojo (settings) | 38 (this plan) | `brain_settings.away_mode` via existing `settings_update` (decision before write) |
 | Kill switch / gate change | Smojo (settings) | 09 | `settings_update`; gate raises come from Advisor as suggestions only |
+| Listing diagnosis review (daily cause + lever, plan 66) | Listings | 66 listing diagnosis agent | KK Listings reviews after the bot exists (phase 26, gated); **Smojo** reviews before that. Confirm / change lever / reorder only, never a write. Review slot 3:40 AM ET |
+| Lever change or queue reorder (plan 66) | Listings | 66 | Reviewer records old lever, new lever, data reason; optimizers stay the only writers |
+| Diagnosis exception (failed pass, missing diagnosis, losing sale with no legal lever, label needed, conflict) | Listings -> Smojo | 66 | what-needs-me row plus a Smojo ping to Justin; healthy rows stay off what-needs-me |
+
+## Listing diagnosis reply path (plan 66)
+
+- Before KK Listings exists: diagnosis -> Smojo review -> optimizers write only the named lever.
+- After the gated create (plan 66 phase 26): diagnosis -> KK Listings review -> report to Smojo -> optimizers write only the named lever.
+- Exceptions: KK Listings (or Smojo before it) -> what-needs-me plus a Smojo ping. Smojo decides or relays to Justin.
+- **Justin talks only to Smojo.** No direct KK Listings chat; KK Listings never messages Justin.
+- Standing orders: [`../66-listing-diagnosis-agent/LISTING-AGENT.md`](../66-listing-diagnosis-agent/LISTING-AGENT.md).
 
 ## Lever -> department map (scoreboard)
 

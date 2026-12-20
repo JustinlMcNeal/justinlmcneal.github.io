@@ -36,6 +36,8 @@ import {
   type MemberUnitCost,
   type PackKind,
 } from "./bundleListingCreateCore.ts";
+// brain/66-listing-diagnosis-agent phase 12: pack creates run only for the single's reviewed pack lever.
+import { diagnosisEasternDate, gateMultiBuyPackWrites, loadMultiBuyPackDiagnoses } from "./listingDiagnosisMultiBuyPackConsumer.ts";
 
 // ---------- Constants ----------
 
@@ -764,6 +766,43 @@ async function recordDecision(service: Svc, deps: BundleAutoDeps, c: Candidate, 
  * service key (401 otherwise) and the away gate. Fail closed on settings; at most 2 packs per night
  * (is_test: at most 1). Never ends, reprices or relists a listing.
  */
+/** Plan 66 phase 12: keep only candidates whose single has today's reviewed lever pack. Unreadable = hold all. */
+async function gatePackCandidates(service: Svc, cands: readonly Candidate[], nowMs: number): Promise<{
+  diagDate: string; held: { reason: string; missing: string[] } | null; allowedIds: Set<string>; skipById: Map<string, string>; codeById: Map<string, string>;
+}> {
+  const diagDate = diagnosisEasternDate(nowMs);
+  const out = { diagDate, held: null as { reason: string; missing: string[] } | null, allowedIds: new Set<string>(), skipById: new Map<string, string>(), codeById: new Map<string, string>() };
+  if (!cands.length) return out;
+  const rows = await loadMultiBuyPackDiagnoses(service, diagDate);
+  let products: Record<string, unknown>[] = [];
+  try {
+    const ids = [...new Set(cands.map((c) => c.singleProductId))];
+    const cols = "id, code, ebay_sku, ebay_status, ebay_do_not_list, site_only_backorder, ebay_item_group_key";
+    const [act, sing] = await Promise.all([
+      service.from("products").select(cols).eq("ebay_status", "active").limit(5000),
+      service.from("products").select(cols).in("id", ids),
+    ]);
+    if (act.error || sing.error) throw new Error(errMsg(act.error || sing.error));
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const p of [...(act.data || []), ...(sing.data || [])]) byId.set(str(p.id), p);
+    products = [...byId.values()];
+  } catch {
+    out.held = { reason: "products_unreadable", missing: [] };
+    return out;
+  }
+  for (const p of products) out.codeById.set(str(p.id), str(p.code));
+  // deno-lint-ignore no-explicit-any
+  const g = gateMultiBuyPackWrites(cands.map((c) => ({ product_id: c.singleProductId, sku: out.codeById.get(c.singleProductId) ?? null, kind: "pack" })), rows, products as any);
+  out.held = g.held;
+  for (const w of g.writes) out.allowedIds.add(str(w.product_id));
+  for (const c of cands) {
+    const k = (out.codeById.get(c.singleProductId) ?? "").trim().toUpperCase();
+    const why = g.skipBy[k] ?? g.skipBy[c.singleProductId];
+    if (why) out.skipById.set(c.singleProductId, why);
+  }
+  return out;
+}
+
 export async function runBundleCreateAuto(service: Svc, body: unknown, deps: BundleAutoDeps): Promise<{ status: number; body: Record<string, unknown> }> {
   const nowMs = deps.nowMs ?? Date.now();
   const b = body && typeof body === "object" ? body as Record<string, unknown> : {};
@@ -781,8 +820,16 @@ export async function runBundleCreateAuto(service: Svc, body: unknown, deps: Bun
   if (already === null) failures.push("cap_count_unreadable");
   let createdTonight = already ?? cap; // unreadable count = treat as full (fail closed)
 
-  const candidates = await loadCandidates(service, b, nowMs, failures);
+  const loaded = await loadCandidates(service, b, nowMs, failures);
   const items: Item[] = [];
+  // Plan 66 phase 12: diagnosis gate. Missing diagnosis holds every pack create; other reviewed levers skip.
+  // Pack profit check, floor and the nightly cap stay in processCandidate / bundleGate.
+  const diagnosis = await gatePackCandidates(service, loaded, nowMs);
+  const candidates = loaded.filter((c) => diagnosis.allowedIds.has(c.singleProductId));
+  for (const c of loaded) if (!diagnosis.allowedIds.has(c.singleProductId)) {
+    items.push({ single: diagnosis.codeById.get(c.singleProductId) ?? null, pack_code: null, source: c.source, outcome: "skipped",
+      reason: diagnosis.held ? "diagnosis_hold:" + diagnosis.held.reason : "diagnosis_" + (diagnosis.skipById.get(c.singleProductId) ?? "skip") });
+  }
   let published = 0;
   for (const c of candidates) {
     if (createdTonight >= cap) { items.push({ single: null, pack_code: null, source: c.source, outcome: "skipped", reason: "cap_reached" }); break; }
@@ -804,6 +851,7 @@ export async function runBundleCreateAuto(service: Svc, body: unknown, deps: Bun
     status: 200,
     body: {
       ...base, gate: gate.ok ? "open" : gate.code, cap, created_tonight: createdTonight, candidates: candidates.length,
+      diagnosis: { diag_date: diagnosis.diagDate, held: diagnosis.held, loaded: loaded.length, allowed: candidates.length },
       published, held: count("held"), refused: count("refused"), skipped: count("skipped"), would_publish: count("would_publish"),
       items, failures, health,
     },

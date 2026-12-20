@@ -156,3 +156,36 @@ export function testingBySku(experiments) {
   }
   return map;
 }
+
+const DIAG_REVIEW = { pending: "pending review", confirmed: "confirmed", changed: "changed", skipped: "review skipped" };
+
+/**
+ * sku -> today's listing diagnosis cue (brain/66-listing-diagnosis-agent phase 16).
+ * Reviewed lever/rank win only when review_status is confirmed or changed (same rule as the consumers).
+ */
+export function diagnosisBySku(rows) {
+  const map = new Map();
+  for (const d of Array.isArray(rows) ? rows : []) {
+    const sku = d?.sku;
+    if (!sku || map.has(sku)) continue;
+    const status = String(d.review_status || "pending").toLowerCase();
+    const reviewed = status === "confirmed" || status === "changed";
+    const lever = reviewed && d.reviewed_lever ? d.reviewed_lever : d.lever;
+    map.set(sku, {
+      cause: String(d.cause || "").replace(/_/g, " "),
+      lever: lever ? String(lever).replace(/_/g, " ") : null,
+      rank: num(reviewed && d.reviewed_rank != null ? d.reviewed_rank : d.rank),
+      review: DIAG_REVIEW[status] || status,
+      reviewStatus: status,
+      by: d.reviewed_by || null,
+      reason: d.review_reason || null,
+      hold: d.hold_reason || null,
+    });
+  }
+  return map;
+}
+
+/** Active eBay listing on the scores row (one row per listing or variation group). */
+export function isActiveEbay(row) {
+  return String(row?.ebay_status || "").toLowerCase() === "active";
+}

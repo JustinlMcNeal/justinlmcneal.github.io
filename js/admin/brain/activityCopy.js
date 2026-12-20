@@ -9,6 +9,7 @@
 import { activityBucket, experimentTitle, experimentSummary } from "./activityBucket.js"; // plan 63 phase 1
 import { activityExperimentLine } from "./experimentDataCopy.js"; // plan 67 phase 4
 import { familyTransferTitle, familyTransferSummary } from "./familyTransferCopy.js"; // plan 64 phase 9
+import { diagnosisCauseLine, diagnosisHoldInfo } from "./diagnosisActivityCopy.js"; // plan 66 phase 18
 export { activityBucket };
 
 const DEPT_BY_LEVER = {
@@ -130,7 +131,7 @@ export function holdInfo(row) {
       purpose: "Logged as a suggestion only (propose_only); the Brain will not apply it from here, so there is no Approve.",
     };
   }
-  return null;
+  return diagnosisHoldInfo(row); // plan 66: diagnosis hold = info row, no Approve
 }
 
 // ---- Plain-English "why" for automatic acts (plan brain/58 phase 5) ----
@@ -223,6 +224,11 @@ export function titleFor(row) {
 }
 
 export function summaryFor(row) {
+  const s = baseSummary(row), dc = holdInfo(row) ? null : diagnosisCauseLine(row); // plan 66 phase 18
+  return dc ? dc + " " + s : s;
+}
+
+function baseSummary(row) {
   const hold = holdInfo(row);
   const famS = hold ? "" : familyTransferSummary(row); // plan 64: teacher, family, lever, prior, before → after
   if (famS) return famS;

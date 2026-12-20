@@ -11,7 +11,7 @@
  * Plan 63 phase 2: bucket pills, Needs-me facts, Fix / Leave off, same-lever batch (activityChoices.js); bell helpers in activityBell.js.
  */
 
-import { describe, beforeAfterLines, parseMaybeJson, skuListingUrl, holdInfo } from "./activityCopy.js";
+import { describe, beforeAfterLines, parseMaybeJson, skuListingUrl, holdInfo } from "./activityCopy.js?v=20261220ds";
 import { thumbsHtml } from "./activityThumbs.js";
 import { renderEmpty, renderWaits } from "./empty.js";
 import { startSoftRefresh } from "./brainSoftRefresh.js";

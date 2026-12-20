@@ -13,6 +13,7 @@
 import { getSb, escHtml, easternDateKey, isMissingRelation } from "./client.js";
 import { automationsSectionHtml, wireAutomations } from "./crewAutomations.js";
 import { isRecordChoice } from "./activityChoiceKind.js";
+import { DIAGNOSIS_THEME, DIAGNOSIS_PAGE, loadDiagnosisExceptions } from "./needsMeDiagnosis.js";
 
 const VIEW = "v_brain_dept_scoreboard";
 const VIEW_COLUMNS = [
@@ -47,6 +48,7 @@ const THEME_PAGES = {
   bundle_draft: "/pages/admin/ebay-listings.html",
   price_draft: "/pages/admin/ebay-listings.html",
   site_profit: "/pages/admin/brain.html#site",
+  [DIAGNOSIS_THEME]: DIAGNOSIS_PAGE, // plan 66 phase 17: diagnosis exceptions are View-only
 };
 const FALLBACK_PAGE = "/pages/admin/brain.html#today";
 
@@ -58,6 +60,7 @@ const FALLBACK_PAGE = "/pages/admin/brain.html#today";
 const PRICE_LEVERS = ["ebay_price", "ebay_ads", "best_offer"];
 export function hasConfirmStep(row) {
   const p = row?.payload && typeof row.payload === "object" ? row.payload : {};
+  if (row?.theme === DIAGNOSIS_THEME) return false; // plan 66: never a confirm/approve step
   if (row?.theme === "stock_sync") return true;
   if (row?.theme === "listing_draft") return p.kind === "text" && p.propose_only !== true && p.apply !== false;
   if (row?.theme === "price_draft") return PRICE_LEVERS.includes(p.lever);
@@ -128,7 +131,12 @@ async function loadNeedsMe() {
     if (isMissingRelation(error)) return { rows: [], missing: true };
     throw error;
   }
-  return { rows: Array.isArray(data) ? data : [], missing: false };
+  const bell = Array.isArray(data) ? data : [];
+  // Plan 66 phase 17: listing-diagnosis exceptions only (healthy rows never show). A diagnosis read error never hides the bell rows.
+  let diag = [];
+  try { diag = await loadDiagnosisExceptions(sb, easternDateKey(), isMissingRelation); }
+  catch (e) { console.warn("[crew] diagnosis exceptions failed", e); }
+  return { rows: bell.concat(diag), missing: false };
 }
 
 function needsMeRowHtml(r) {

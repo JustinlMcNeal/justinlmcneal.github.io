@@ -4,7 +4,7 @@
  * thumb + SKU/name + primary score + delta + optional testing cue. Read-only.
  */
 
-import { PLATFORMS, SORTS, focusScore } from "./performanceRows.js?v=20261216e";
+import { PLATFORMS, SORTS, focusScore } from "./performanceRows.js?v=20261220diag";
 
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
@@ -80,8 +80,32 @@ function testingHtml(t) {
     '<span class="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-kkpink sm:hidden" title="' + esc(text) + '" aria-label="' + esc(text) + '"></span>';
 }
 
+/**
+ * Today's diagnosis cue (brain/66 phase 16): cause -> lever, rank, review state.
+ * cue = { active, state: ok|empty|unapplied|error, d }. Only active eBay listings show a cue.
+ */
+export function diagnosisHtml(cue) {
+  if (!cue || !cue.active) return "";
+  const box = "max-w-[9rem] truncate rounded border border-black px-1.5 py-0.5 text-[10px] font-bold uppercase sm:max-w-[16rem]";
+  if (cue.state === "unapplied" || cue.state === "error") {
+    const why = cue.state === "unapplied" ? "Diagnosis table not applied yet" : "Diagnosis could not load";
+    return '<span class="' + box + ' border-dashed bg-gray-50 text-gray-400" data-perf-diag="na" title="' + esc(why) + '">diag n/a</span>';
+  }
+  const d = cue.d;
+  if (!d) {
+    return '<span class="' + box + ' border-dashed bg-gray-50 text-gray-500" data-perf-diag="missing" title="No diagnosis today for this active eBay listing (listing writes hold)">no diagnosis</span>';
+  }
+  const head = (d.cause || "-") + (d.lever ? " \u2192 " + d.lever : "");
+  const full = [head, d.rank != null ? "rank " + d.rank : "", d.review + (d.by ? " (" + d.by + ")" : ""),
+    d.reason || "", d.hold ? "hold: " + d.hold : ""].filter(Boolean).join(" \u00b7 ");
+  const tone = d.cause === "healthy" ? "bg-green-50 text-green-800" : (d.lever ? "bg-amber-50 text-amber-900" : "bg-gray-50 text-gray-700");
+  return '<span class="flex min-w-0 shrink flex-col items-end gap-0.5" data-perf-diag="ok" title="' + esc(full) + '">' +
+    '<span class="' + box + " " + tone + '">' + (d.rank != null ? "#" + esc(d.rank) + " " : "") + esc(head) + "</span>" +
+    '<span class="text-[10px] text-gray-500">' + esc(d.review) + "</span></span>";
+}
+
 /** Dense collapsed row. `detail` = optional read-only body (hidden until the row is opened). */
-export function rowHtml(r, view, thumb, testing, detail) {
+export function rowHtml(r, view, thumb, testing, detail, diag) {
   const f = focusScore(r, view.focus);
   const excluded = f.state === "excluded";
   const scoreText = excluded ? "Excl" : (f.score == null ? "-" : f.score.toFixed(0));
@@ -96,6 +120,7 @@ export function rowHtml(r, view, thumb, testing, detail) {
           '<span class="block truncate text-xs text-gray-600"' + (r.product_name ? ' title="' + esc(r.product_name) + '"' : "") + ">" +
             esc(r.product_name || (excluded && f.excludedReason ? f.excludedReason : "")) + "</span>" +
         "</span>" +
+        diagnosisHtml(diag) +
         testingHtml(testing) +
         '<span class="flex w-12 shrink-0 flex-col items-end">' +
           '<span class="rounded px-1.5 py-0.5 text-sm font-black leading-tight ' + scoreTone(f.score, f.state) + '">' + esc(scoreText) + "</span>" +
