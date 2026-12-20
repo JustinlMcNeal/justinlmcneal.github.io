@@ -105,3 +105,7 @@ See [`../../../parallel-chats.md`](../../../parallel-chats.md).
   - Non-plan-68 references to update in phase 16: `docs/pages/admin/inventory/ops/kk0034b-coin-bundle-listing-copy.md` (lines 85–89), `docs/plans/brain/01b-dispatch-bridge/SMOJO-STANDING.md` (line 89), `docs/todoPersonal.md` (line 335).
 - **(h) Plan 67 phase 8 status:** **Done (2026-12-20)** — old phase 8 (retire brighten-only, secondary-photo reorder, and unused-real append as experiments) was merged into Plan 67 Phase 4 and pushed to `main` (`020418e`). Dependency met.
 - **(i) Migration prefix `20270254`:** **Free** — `supabase/migrations/2027025*` contains `20270250`, `20270252`, `20270253`, and `20270256` (plan 66 claimed `20270256`). `20270254_brain_photo_coverage.sql` is unclaimed.
+
+## Phase 2 confirmation (2026-12-20)
+
+- Owner (Justin) confirmed `SHOTS.md` as drafted on 2026-12-20 (6 product types: `charms_keychains`, `hats_headwear`, `bags_belts`, `jewelry_pins`, `coins_collectibles`, `plush_novelty`, plus `general` fallback; 13 canonical shot keys; required/optional shot lists; non-New real-only rule for `main` and `condition`).

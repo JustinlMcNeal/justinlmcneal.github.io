@@ -1,6 +1,6 @@
 # KK Brain listing photo coverage — shot sheet (Phase 2)
 
-**Status:** Drafted 2026-12-20 — **awaiting owner confirmation** of product types and required shots (once confirmed, record confirmation in `README.md` and mark Phase 2 Done).
+**Status:** Confirmed by owner (Justin) 2026-12-20.
 
 ---
 
