@@ -5,6 +5,7 @@
  */
 
 import { PLATFORMS, SORTS, focusScore } from "./performanceRows.js?v=20261220diag";
+import { photoCoverageBadgeHtml } from "./photoLabels.js?v=20261220p68";
 
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
@@ -105,7 +106,7 @@ export function diagnosisHtml(cue) {
 }
 
 /** Dense collapsed row. `detail` = optional read-only body (hidden until the row is opened). */
-export function rowHtml(r, view, thumb, testing, detail, diag) {
+export function rowHtml(r, view, thumb, testing, detail, diag, cov) {
   const f = focusScore(r, view.focus);
   const excluded = f.state === "excluded";
   const scoreText = excluded ? "Excl" : (f.score == null ? "-" : f.score.toFixed(0));
@@ -120,6 +121,7 @@ export function rowHtml(r, view, thumb, testing, detail, diag) {
           '<span class="block truncate text-xs text-gray-600"' + (r.product_name ? ' title="' + esc(r.product_name) + '"' : "") + ">" +
             esc(r.product_name || (excluded && f.excludedReason ? f.excludedReason : "")) + "</span>" +
         "</span>" +
+        photoCoverageBadgeHtml(cov) +
         diagnosisHtml(diag) +
         testingHtml(testing) +
         '<span class="flex w-12 shrink-0 flex-col items-end">' +

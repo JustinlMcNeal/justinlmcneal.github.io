@@ -215,7 +215,7 @@
 
   <div id="kkFooterMount"></div>
 
-  <script type="module" src="/js/admin/brain/index.js?v=20261216e"></script>
+  <script type="module" src="/js/admin/brain/index.js?v=20261220p68"></script>
   <script type="module" src="/js/admin/brainSourcing.js?v=20261215fix"></script>
   <script type="module" src="/js/admin/brain/policyPaste.js?v=20261215fix"></script>
   <script type="module" src="/js/admin/brain/marketIntel.js?v=20261215fix"></script>
@@ -269,7 +269,7 @@
 <!-- Performance tab fallback (plan 57 follow-up, 2026-12-14): a browser holding a pre-plan-57 index.js/tabs.js (Cloudflare max-age 4h, scripts had no ?v) never wired tab-performance. If a Performance click or #performance hash leaves the button unselected, this shows the panel and mounts the versioned scores.js. replaceState fires no hashchange, so stale modules do not bounce it back. With current modules the button is selected synchronously, so this does nothing. -->
 <script>
 (function () {
-  var V = "?v=20261216e";
+  var V = "?v=20261220p68";
   function parts() { return { btn: document.getElementById("tab-performance"), panel: document.querySelector('[data-panel="performance"]') }; }
   function show() {
     var p = parts();

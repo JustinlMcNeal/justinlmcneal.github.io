@@ -3,16 +3,13 @@
  * One read-only timeline from v_brain_activity: proposals, Justin approve/deny,
  * writes, offers, experiments, revive items, notices. Filters, color by action
  * type, status chips, expand for plain-English before/after (phase 7) + rationale + links. 50 per page.
- * Phase 8: SKU in the meta line links to the channel listing when resolvable.
- * Phase 9: confirmable proposals get Approve / Deny on the row, reusing the bell's brain-safe-act
- * preview/confirm modes and bell dismiss. No other writes. Copy comes from activityCopy.js (pure).
- * Phase 13: soft-refetch page 1 every 30s while #activity is open and the browser tab is visible
- * (brainSoftRefresh.js); keeps filters, open rows and scroll. Supabase reads only, no AI.
+ * Phases 8-13: SKU links, Approve/Deny via brain-safe-act, 30s soft-refetch (Supabase reads only, no AI).
  * Plan 63 phase 2: bucket pills, Needs-me facts, Fix / Leave off, same-lever batch (activityChoices.js); bell helpers in activityBell.js.
  */
 
 import { describe, beforeAfterLines, parseMaybeJson, skuListingUrl, holdInfo } from "./activityCopy.js?v=20261220ds";
 import { thumbsHtml } from "./activityThumbs.js";
+import { photoCoverageDetailHtml, bindPhotoCoverageHandlers } from "./photoCoverage.js?v=20261220p68";
 import { renderEmpty, renderWaits } from "./empty.js";
 import { startSoftRefresh } from "./brainSoftRefresh.js";
 import { ACTIVITY_FOCUS_EVENT, focusFilters, takeActivityFocus } from "./brainJump.js";
@@ -192,7 +189,7 @@ export function rowHtml(row, product, choice, cs, noChoice, extra = "") {
     (d.hold ? '<p class="text-xs text-gray-800 break-words"><b>On hold, not a choice:</b> ' + esc(d.hold.purpose) + "</p>" : "") +
     (row.rationale ? '<p class="text-xs text-gray-800 break-words"><b>Why:</b> ' + esc(row.rationale) + "</p>" : "") +
     (row.detail_raw && row.detail_raw !== d.summary && !parseMaybeJson(row.detail_raw) ? '<p class="text-xs text-gray-700 break-words">' + esc(row.detail_raw) + "</p>" : "") +
-    changeBlock(row) + thumbsHtml(row) +
+    changeBlock(row) + thumbsHtml(row) + photoCoverageDetailHtml(row) +
     (links ? '<p class="text-xs">' + links + "</p>" : "") +
     (raw ? '<p class="text-[10px] text-gray-400 break-words">' + esc(raw) + "</p>" : "") +
     "</div></details></li>"
@@ -235,6 +232,7 @@ export async function mount(panel, opts = {}) {
     const client = await import("./client.js");
     sb = client.getSb();
   }
+  bindPhotoCoverageHandlers(panel, sb);
   const state = { f: defaultFilters(opts.now), rows: [], more: false, offset: 0, loading: false, seq: 0, products: {},
     notifs: { byId: {}, byDecision: {} }, choice: new Map(), hasConfirm: undefined,
     bucket: "", batch: new Map(), batching: false, batchMsg: "", holds: new Set(), autoFill: 0 };

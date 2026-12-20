@@ -18,6 +18,7 @@
 import { getSb, escHtml, isMissingRelation, easternDateKey } from "./client.js";
 import { renderEmpty } from "./empty.js";
 import { DEFAULT_VIEW, filterSortRows, hiddenCount, platformAvailability, thumbUrl, testingBySku, diagnosisBySku, isActiveEbay } from "./performanceRows.js?v=20261220diag";
+import { photoLabelsPanelHtml, bindPhotoLabelsHandlers } from "./photoLabels.js?v=20261220p68";
 import { controlsHtml, rowHtml } from "./performanceRender.js?v=20261220diag";
 import { EXPAND_SLOT, choiceController, expandHtml, loadExpand } from "./performanceExpand.js?v=20261220ds";
 import { CHART_SLOT, chartHtml } from "./performanceChart.js?v=20261220moves";
@@ -199,6 +200,22 @@ async function loadTesting(sb) {
 }
 
 /** Today's (Eastern) listing diagnosis by SKU (brain/66 phase 16). Table missing = unapplied; error = no cue. */
+async function loadCoverage(sb) {
+  try {
+    const { data, error } = await sb.from("brain_photo_coverage")
+      .select("product_id, checked_on, live_count, slot_max, required, present")
+      .order("checked_on", { ascending: false })
+      .limit(200);
+    const map = new Map();
+    if (!error) {
+      for (const r of (data || [])) {
+        if (r.product_id && !map.has(r.product_id)) map.set(r.product_id, r);
+      }
+    }
+    return map;
+  } catch { return new Map(); }
+}
+
 async function loadDiagnosis(sb) {
   const { data, error } = await sb.from("brain_listing_diagnoses")
     .select("sku, cause, lever, rank, review_status, reviewed_by, reviewed_lever, reviewed_rank, review_reason, hold_reason")
@@ -234,7 +251,7 @@ function renderList(panel, st) {
       (hidden ? " \u00b7 " + hidden + " excluded/unscored hidden" : "") + diagSummary(st) + ".";
   }
   list.innerHTML = shown.length
-    ? shown.map((r) => rowHtml(r, st.view, st.thumbs.get(r.sku), st.testing.get(r.sku), '<div data-perf-grid class="mb-2 grid grid-cols-1 items-start gap-2 sm:grid-cols-2">' + EXPAND_SLOT + CHART_SLOT + "</div>" + detailHtml(r), { active: isActiveEbay(r), state: st.diag.state, d: st.diag.map.get(r.sku) })).join("")
+    ? shown.map((r) => rowHtml(r, st.view, st.thumbs.get(r.sku), st.testing.get(r.sku), '<div data-perf-grid class="mb-2 grid grid-cols-1 items-start gap-2 sm:grid-cols-2">' + EXPAND_SLOT + CHART_SLOT + "</div>" + detailHtml(r), { active: isActiveEbay(r), state: st.diag.state, d: st.diag.map.get(r.sku) }, st.cov?.get(r.product_id))).join("")
     : '<li class="rounded border-2 border-dashed border-gray-300 p-3 text-sm text-gray-500">' +
       (st.view.q ? "No SKU matches that search." : "Nothing scored on this platform yet. Turn on Show excluded to see every SKU.") + "</li>";
   if (st.openSku) {
@@ -319,7 +336,7 @@ export async function softRefresh(panel, st) {
   st.avail = platformAvailability(data);
   for (const [k, v] of thumbs) st.thumbs.set(k, v);
   st.testing = testing;
-  st.diag = diag;
+  st.diag = diag; st.cov = await loadCoverage(st.sb);
   if (!st.avail[st.view.focus]) st.view.focus = DEFAULT_VIEW.focus;
   if (JSON.stringify(st.avail) !== prevAvail) renderControls(panel, st);
   else renderList(panel, st);
