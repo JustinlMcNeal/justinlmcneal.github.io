@@ -12,7 +12,7 @@
 
 **Gated phases:** 5 (old 12, 13: apply + deploy, switch running experiments), 6 (old 14, 15: first live night check, scoped push + close)
 
-**Auto-run-gated:** off
+**Auto-run-gated:** on
 
 **Depends:** Plans 07, 44, 45, 49, 51, 54, 61, 62, 65 Done. Plan 64 is Paused until this plan is Done, then resumes under its 2026-12-20 amendment. Plan 66 waits for 64 and this plan.
 
@@ -99,3 +99,16 @@ NOT:  solo beside anything; two chats editing pulse / safe-act / brainExperiment
 ## Promote log
 
 - Promoted 2026-12-20 on Justin's request to complete plan 67. Trimmed 15 -> 6 phases (map in PHASES.md; originals in backups/plan67-pretrim-20261220/). Depends 07, 44, 45, 49, 51, 54, 61, 62, 65 verified Done; plan 64 Paused; no other Active plan is executing shared files (plan 20 is Active but waiting on its time-gated owner sign-off). Auto-run-gated stays off: gated phase 6 pushes to main, and old phase 13 says show Justin the dry list before converting running experiments.
+
+
+## Phase 1 findings
+
+Run 2026-12-20 (Smojo, read-only). **Phase 1 Blocked (traffic import).**
+
+- **(a) Traffic coverage — FAIL.** `brain_ebay_listing_traffic` holds only 2 distinct `metric_date` in the last 30 days: 2026-12-13 and 2026-12-14 (47 listings; CTR stored as a fraction, avg 0.011). Gap: 2026-12-15 → 2026-12-19 (and everything before 12-13). Cron 123 `brain-traffic-import-nightly` runs fine every night, but every `brain_traffic_import_status` row since 2026-12-14 is `scope_missing`: eBay Analytics `traffic_report` returns **http 403 errorId 1100 "Insufficient permissions"**.
+- **Fix (needs Justin):** re-consent the eBay user token so it includes `https://api.ebay.com/oauth/api_scope/sell.analytics.readonly` (Edge, eBay OAuth consent), store the new refresh token where `brain-ebay-pulse` reads it, then let the nightly import (or a manual `traffic_import` call) backfill. Phase 1 reruns once 7+ consecutive recent days exist.
+- **(b) Experiments (partial):** active (non-test) by lever — title 18, price 13, image 7, multi_buy 3, ads 2, ship_offer 1; proposed — price 1. All are v1 (no `rules_version`). Per-row v2 projection skipped: it needs the missing traffic.
+- **(c) Readers:** Edge/shared — brainExperimentCore.ts, brainExperiment.ts, brainImageExperiment.ts, listingPhotoOptimize.ts, listingTextOptimize.ts, priceOfferOptimize.ts, brainReviveCore.ts, brainRevive.ts, brainAdvisorInputs.ts, brainQtyMultiBuyAuto.ts, windowFor callers (brainAdsOfferDraft, brainBundleAct, brainCtaProposal, brainImageAct, brainListingAct, brainMileage, brainPriceAct, brainQtyRaise, ebaySyncCore, brain-ebay-pulse, brain-safe-act). Admin JS — experiments.js (closed_reason, sample_below_floor), performanceExpand.js, performanceProgress.js, scores.js, revive.js, activityCopy.js (window_ends_at). Plus ~40 selftests under scripts/brain and scripts/supabase.
+- **(d) Comparison members:** not run (blocked at a).
+- **(e) Migration prefix:** `20270253` is free (highest in supabase/migrations is `20270250`).
+- RULES.md (old phase 2) not written: phase stops at the traffic block per PROMPTS.

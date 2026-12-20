@@ -49,7 +49,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`38-crew-bots-and-mobile/`](38-crew-bots-and-mobile/) | Done (2026-12-10) | Real KK Crew departments, phone-first approvals, away mode |
 | [`39-brain-evals/`](39-brain-evals/) | Done (2026-12-14) | Golden cases, decision-quality score, pre-flight for new acts |
 | [`40-brain-end-game/`](40-brain-end-game/) | Not started | **Brain complete**: the whole end game accepted |
-| [`41-crew-specialist-bots/`](41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialists under Smojo + Crew org chart (V1 / grayed V2) |
+| [`41-crew-specialist-bots/`](41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | KK Support under Smojo + Crew org chart; listing agent is plan 66 |
 | [`42-seller-initiated-offers/`](42-seller-initiated-offers/) | Done (2026-12-13) | eBay Negotiation API: send offers to interested buyers (confirm + auto) |
 | [`43-sku-score-accuracy/`](43-sku-score-accuracy/) | Done (2026-12-14) | More accurate nightly SKU scores: allocated profit, site score, overall weights |
 | [`44-traffic-impressions/`](44-traffic-impressions/) | Done (2026-12-15) | First-party site traffic, eBay impressions, and score use after counts exist |
@@ -71,8 +71,12 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`61-ebay-visibility-triage/`](61-ebay-visibility-triage/) | Done (2026-12-15) | Triage why 24 of 46 eBay listings get under 50 impressions (13,924 impressions, 54 views in 30 days): lost-click queue, cause and owner, official-API rank probe, capped category/specifics fixes |
 | [`62-photo-impact-hero-first/`](62-photo-impact-hero-first/) | Done (2026-12-15) | Hero-first photo impact on plan 51: CTR/thin pick, reorder→crop→brighten, unused-real coverage, no 14d rest after brighten-only |
 | [`63-activity-choices/`](63-activity-choices/) | Done (2026-12-16) | Activity stays fully visible; leftover auto-job notes become happened events; remaining suggestions get Approve/Deny, conservative hold fill, 14-day Deny snooze |
+| [`64-family-listing-learning/`](64-family-listing-learning/) | Paused | Same-type listings receive a proven change under a harm watch (amended 2026-12-20); resumes after plan 67 |
 | [`65-true-profit-floor/`](65-true-profit-floor/) | Done (2026-12-16) | Hard $2 floor on conservative landed cost, fees, ads, and label; auto-raise under-floor listings inside caps; never cut price because profit is thin |
+| [`66-listing-diagnosis-agent/`](66-listing-diagnosis-agent/) | Not started | Daily listing diagnosis in funnel order, KK Listings review, existing optimizers write only the named lever |
 | [`67-data-based-experiment-stops/`](67-data-based-experiment-stops/) | Active | End experiments on data (40 clicks / 200 views / 14 days of impressions, 7-day min, 30-day cap), judge against similar unchanged listings, keep at +30%, visibility first for quiet listings |
+| [`68-listing-photo-coverage/`](68-listing-photo-coverage/) | Not started | Required shots per product type from the live eBay set, at most 5 Needs image items with item-specific prompts and reference photos, uploaded photos added as a fix (not an experiment), generic image-prompt rules removed |
+| [`69-post-sale-label-marketing/`](69-post-sale-label-marketing/) | Backlog (Not started) | Post-sale QR label funnel: find why it underperforms, track scan → claim → opt-in → purchase, simple Marketing admin page, one profit-checked offer or label test, marketplace review import go/no-go |
 
 **Status** values: `Not started` · `Active` · `Paused` · `Done (YYYY-MM-DD)`. Keep in sync with the top index and each plan README — [`.cursor/rules/plans.mdc`](../../../.cursor/rules/plans.mdc).
 

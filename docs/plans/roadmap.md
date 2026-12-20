@@ -46,7 +46,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 39 | brain | [`38-crew-bots-and-mobile`](brain/38-crew-bots-and-mobile/) | Done (2026-12-10) | Real KK Crew departments, phone-first approvals, away mode |
 | 40 | brain | [`39-brain-evals`](brain/39-brain-evals/) | Done (2026-12-14) | Golden cases, decision-quality score, pre-flight for new acts |
 | 41 | brain | [`40-brain-end-game`](brain/40-brain-end-game/) | Not started | **Brain complete**: the whole end game accepted |
-| 42 | brain | [`41-crew-specialist-bots`](brain/41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | Two specialists under Smojo + Crew org chart (V1 / grayed V2) |
+| 42 | brain | [`41-crew-specialist-bots`](brain/41-crew-specialist-bots/) | Backlog (Parked 2026-12-10) | KK Support under Smojo + Crew org chart; listing agent is plan 66 |
 | 43 | brain | [`42-seller-initiated-offers`](brain/42-seller-initiated-offers/) | Done (2026-12-13) | eBay Negotiation: send offers to interested buyers (confirm + auto; 2-hour tick) |
 | 44 | brain | [`43-sku-score-accuracy`](brain/43-sku-score-accuracy/) | Done (2026-12-14) | More accurate nightly SKU scores: allocated profit, site score, overall weights |
 | 45 | brain | [`44-traffic-impressions`](brain/44-traffic-impressions/) | Done (2026-12-15) | First-party site traffic, eBay impressions, and score use after counts exist |
@@ -68,8 +68,12 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 61 | brain | [`61-ebay-visibility-triage`](brain/61-ebay-visibility-triage/) | Done (2026-12-15) | Triage why 24 of 46 eBay listings get under 50 impressions (13,924 impressions, 54 views in 30 days): lost-click queue, cause and owner, official-API rank probe, capped category/specifics fixes |
 | 62 | brain | [`62-photo-impact-hero-first`](brain/62-photo-impact-hero-first/) | Done (2026-12-15) | Hero-first photo impact on plan 51: CTR/thin pick, reorder→crop→brighten, unused-real coverage, no 14d rest after brighten-only |
 | 63 | brain | [`63-activity-choices`](brain/63-activity-choices/) | Done (2026-12-16) | Activity stays fully visible; leftover auto-job notes become happened events; remaining suggestions get Approve/Deny, conservative hold fill, 14-day Deny snooze |
+| 64 | brain | [`64-family-listing-learning`](brain/64-family-listing-learning/) | Paused | Same-type listings receive a proven change under a harm watch (amended 2026-12-20); resumes after plan 67 |
 | 65 | brain | [`65-true-profit-floor`](brain/65-true-profit-floor/) | Done (2026-12-16) | Hard $2 floor on conservative landed cost, fees, ads, and label; auto-raise under-floor listings inside caps; never cut price because profit is thin |
+| 66 | brain | [`66-listing-diagnosis-agent`](brain/66-listing-diagnosis-agent/) | Not started | Daily listing diagnosis in funnel order; KK Listings reviews; existing optimizers write only the named lever |
 | 67 | brain | [`67-data-based-experiment-stops`](brain/67-data-based-experiment-stops/) | Active | End experiments on data instead of days; comparison group; +30% keep bar; visibility first for quiet listings |
+| 68 | brain | [`68-listing-photo-coverage`](brain/68-listing-photo-coverage/) | Not started | Required shots per product type; Needs image items with item-specific prompts; uploaded photos added as a fix, not an experiment |
+| 69 | brain | [`69-post-sale-label-marketing`](brain/69-post-sale-label-marketing/) | Backlog (Not started) | Post-sale QR label funnel audit and tracking, simple Marketing admin page, one profit-checked offer or label test, review import go/no-go |
 
 ## Active now
 
@@ -85,8 +89,12 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 - brain: plan 51 [`51-listing-photo-optimizer`](brain/51-listing-photo-optimizer/) is Done (2026-12-14), 6 phases.
 - brain: plan 62 [`62-photo-impact-hero-first`](brain/62-photo-impact-hero-first/) is Done (2026-12-15) (follow-on to 51; CTR/thin pick, hero-first edits).
 - brain: plan 63 [`63-activity-choices`](brain/63-activity-choices/) is Done (2026-12-16) (Activity transparency + Approve/Deny, 14-day Deny snooze, hold autofill; auto-chain off).
+- brain: plan 64 [`64-family-listing-learning`](brain/64-family-listing-learning/) is Paused (2026-12-20) until plan 67 closes. Amended: proven changes apply to same-type listings under a harm watch; no 200-impression teaching floor.
 - brain: plan 65 [`65-true-profit-floor`](brain/65-true-profit-floor/) is Done (2026-12-16) (hard $2 floor, conservative costs, auto-raise under-floor listings, label-known scoring).
+- brain: plan 66 [`66-listing-diagnosis-agent`](brain/66-listing-diagnosis-agent/) is Not started. Interview locked 2026-12-16. Implementation waits until plans 67 and 64 are Done and Justin promotes it. Plan 41 later creates only KK Support.
 - brain: plan 67 [`67-data-based-experiment-stops`](brain/67-data-based-experiment-stops/) is Active. Interview locked 2026-12-20. Runs before plan 64 resumes and before plan 66.
+- brain: plan 68 [`68-listing-photo-coverage`](brain/68-listing-photo-coverage/) is Not started. Interview locked 2026-12-20. Phases 1–6 can run any time after promote; phase 7 waits for plan 67 phase 8. Amends plan 67 (unused-real append is a coverage fix, not an experiment).
+- brain: plan 69 [`69-post-sale-label-marketing`](brain/69-post-sale-label-marketing/) is Backlog (Not started). Drafted 2026-12-20 from the owner's brainstorm; promote when marketing becomes relevant. Reuses plan 34's test engine; plan 59 campaigns later mount on its Marketing page.
 - brain: plan 52 [`52-listing-create-after-receive`](brain/52-listing-create-after-receive/) is Done (2026-12-13; Auto-chain off).
 - brain: plan 53 [`53-bundle-listing-create`](brain/53-bundle-listing-create/) is Done (2026-12-14).
 - brain: plan 54 [`54-price-ads-offer-optimizer`](brain/54-price-ads-offer-optimizer/) is Done (2026-12-13; Auto-chain off).

@@ -1,0 +1,72 @@
+---
+description: Token budget + accuracy — cheapest path to a correct answer; never guess (shared weekly pool)
+alwaysApply: true
+---
+
+# Token efficiency — efficient, not careless
+
+Cursor, Smojo (Grok Bot), and Grok apps share **one weekly usage pool** that does not roll over. Budget and light/heavy split: `docs/plans/brain/01-foundation/USAGE.md`.
+
+**Goal: the cheapest path to a *correct* result.** A wrong answer, a guessed column name, or a redo costs far more than one extra read. Cut waste, never evidence.
+
+## Never guess (non-negotiable)
+
+- Do not state facts about code, schema, data, config, APIs, or plan status that you have not seen **in this chat** (file read, grep hit, query result, command output). If you have not checked, say "unverified" or check.
+- Before using a function, table, column, env var, Edge function, file path, or API field: grep or read to confirm it exists and has that shape. Never invent names.
+- Before calling something "done", "fixed", "deployed", or "passing": show the check that proves it. No check → say what is unproven.
+- External facts (eBay/Amazon/Stripe/Supabase API behavior, limits, fees): use docs or a live read; if you can't, label it as an assumption.
+- When unsure between two readings of the task, ask one short question rather than build the wrong thing.
+- Saving tokens is never a reason to skip a check that the Exit, a money/marketplace write, or a migration depends on.
+
+## Reading — targeted, but enough
+
+- Locate first (Grep/Glob with a narrow `path`), then read the relevant range with a little surrounding context. Read the whole file when you will edit much of it or its structure matters (config, schema, small files).
+- Read the docs the task or PROMPTS block names. Read more only when needed to avoid guessing — and say which file and why in one line. Do not browse other plans, Done plans, or indexes "for context".
+- Don't re-read a file you already have unless it may have changed (your edit failed, a parallel job or the owner touched it, or a command rewrote it).
+- Skip `tmp/`, `scripts/supabase/_tmp-*`, `backups/`, `docs/plans/brain/_listing-snapshots/`, images, and JSON dumps unless the task names them.
+- Prefer one well-aimed search over several broad ones. Batch independent reads/searches in one turn.
+- Subagents: only for genuinely wide searches or when the owner asks. One at a time, narrow prompt, low-effort model; verify what it reports before relying on it.
+
+## Writing output
+
+- Lead with the result. Fewest words that stay clear — no preamble, no recap of the request, no pasting code you just wrote.
+- Do include what the owner needs to act: what changed, what is unverified, what needs them.
+- Do only what was asked. List worthwhile extras as one-line suggestions instead of doing them.
+- Edit with targeted replacements; don't rewrite a whole file to change a few lines.
+- In chat, show only changed lines or a short excerpt — never reprint a file or a long command/query result; give the path instead.
+- Links over pastes: when given a repo or doc URL, fetch only the file(s) needed (README, one rule), not a whole-repo digest.
+
+## Cache stability
+
+- Don't edit `.cursor/rules/`, `AGENTS.md`, or skills mid-task; batch rule changes into their own short chat. Changed rules invalidate cached (cheaper) context for every later turn.
+- Don't switch models mid-chat; start a new chat instead.
+
+## Commands and verification
+
+- Run the cheapest check that actually proves the change (the relevant selftest, lint, query, or dry-run). Widen only if it fails or the change is risky.
+- Don't retry a failing command more than twice without a new hypothesis; then stop and report what you saw.
+- Filter long output (`Select-String`, `--quiet`, `LIMIT`, `| Select -Last N`) — but never hide the error lines you need.
+
+## Stop and ask first
+
+- Before work likely to touch more than ~5 files, run many tool calls, or do open-ended research: state the plan in two lines and wait for go (unless a PROMPTS block already authorizes it).
+- If blocked, report the blocker and the best next step instead of improvising.
+
+## Model and effort
+
+| Work | Use |
+|---|---|
+| Status flips, `mark-phase`, doc edits, small single-file fixes | Composer 2.5 or Grok low |
+| Normal implementation phase | Grok medium |
+| Planning chats, multi-file debugging, migrations, Edge, money/marketplace writes | Grok high |
+| xhigh / max, third-party models (prepaid credit) | Only when the owner asks |
+
+Escalate one level if the cheaper model is guessing, looping, or failed once on the same problem — a stronger model that finishes beats a cheap one that repeats.
+
+## Crew jobs (Smojo / auto-chain)
+
+- One phase per job, then stop (`plans.mdc`). Do not re-dispatch a failed phase in a loop; mark `Blocked (...)` with the reason and stop.
+- Mark a phase Done only with evidence for every Exit condition (`docs/phase-dod.md`).
+- Check weekly usage before heavy work; at **≥ 70%** defer heavy work per `USAGE.md` and tell Justin.
+- No empty digests or "nothing to report" messages.
+- Scratch clones / worktrees (e.g. `%TEMP%\kk-*`): before stopping, confirm the work is pushed (`git status --porcelain` empty and `git log @{u}..` empty), then delete the folder. If anything is unpushed or uncommitted, leave it and name the path in your report. C: is small; never create a full clone when a one-file download or sparse checkout will do.
