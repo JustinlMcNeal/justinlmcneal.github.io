@@ -24,11 +24,13 @@ Everything else stays locked: tight product-type families, packs as their own fa
 
 **Interview status:** Locked (2026-12-16).
 
-**Auto-chain:** off
+**Auto-chain:** on
 
 **Gated phases:** 11, 12, 13 (apply / deploy / live smoke / scoped push). Confirm at promote.
 
 **Auto-run-gated:** off
+
+**Gated-run note (2026-12-20):** Phase 12 writes one adapted title to a live eBay sibling (live marketplace write), so gated phases stay owner-go. Phases 11 and 13 are internal infra; phase 12 needs Justin go.
 
 **Depends (working):** Plans 07, 28, 44, 45, 49, 51, 52, 61, 62 Done. Plan 54 stays the price/ads judge and is not a family-transfer writer. Plan 63 may stay Active; this plan must not rewrite Activity choice rules. Plan 52 / 28 create drafts inherit family patterns.
 
