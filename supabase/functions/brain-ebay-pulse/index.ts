@@ -2408,26 +2408,6 @@ async function runListingPhotoOptimize(
     failures.push("photo_coverage: " + errMsg(e).slice(0, 160));
   }
 
-  // -1) Plan 68 phases 7 & 9: coverage check (read-only on eBay) + queued coverage adds (exempt from plan 66 diagnosis hold).
-  let photoCoverageSummary: Record<string, unknown> | null = null;
-  let photoCoverageQueued: Record<string, unknown> | null = null;
-  try {
-    const covRes = await runPhotoCoverageCheck(service, { dryRun: opts.dryRun }, {
-      callManageListing: (b) => callManageListingReadOnly(opts.supabaseUrl, opts.serviceKey, b),
-    });
-    photoCoverageSummary = {
-      ok: covRes.body.ok,
-      checked: covRes.body.checked_listings ?? 0,
-      needs_image: covRes.body.needs_image_count ?? 0,
-      coverage_written: covRes.body.coverage_written ?? 0,
-    };
-    photoCoverageQueued = await runPhotoCoverageQueuedAdds(service, { dryRun: opts.dryRun }, {
-      callCoverageAdd: (b) => callImageAuto(opts.supabaseUrl, opts.serviceKey, opts.cronSecret, b, PHOTO_CALL_TIMEOUT_MS),
-    }) as unknown as Record<string, unknown>;
-  } catch (e) {
-    failures.push("photo_coverage: " + errMsg(e).slice(0, 160));
-  }
-
   // 0) Plan 66 phase 9: diagnosis gate. Missing today's diagnosis holds the whole photo run (no settle, no pick, no writes).
   const diagDate = photoEasternDate(started);
   const diagRows = await loadTextDiagnoses(service, diagDate);

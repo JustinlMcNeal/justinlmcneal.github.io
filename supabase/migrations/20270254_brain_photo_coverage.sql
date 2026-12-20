@@ -70,7 +70,7 @@ CREATE INDEX IF NOT EXISTS brain_photo_labels_unconfirmed_idx
 
 ALTER TABLE public.brain_photo_labels ENABLE ROW LEVEL SECURITY;
 
-REVOKE ALL ON TABLE public.brain_photo_labels FROM anon, PUBLIC;
+REVOKE ALL ON TABLE public.brain_photo_labels FROM anon, authenticated, PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.brain_photo_labels TO authenticated;
 GRANT ALL ON TABLE public.brain_photo_labels TO service_role;
 
@@ -120,7 +120,7 @@ CREATE INDEX IF NOT EXISTS brain_photo_shot_overrides_product_idx
 
 ALTER TABLE public.brain_photo_shot_overrides ENABLE ROW LEVEL SECURITY;
 
-REVOKE ALL ON TABLE public.brain_photo_shot_overrides FROM anon, PUBLIC;
+REVOKE ALL ON TABLE public.brain_photo_shot_overrides FROM anon, authenticated, PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.brain_photo_shot_overrides TO authenticated;
 GRANT ALL ON TABLE public.brain_photo_shot_overrides TO service_role;
 
@@ -181,7 +181,7 @@ CREATE INDEX IF NOT EXISTS brain_photo_coverage_date_idx
 
 ALTER TABLE public.brain_photo_coverage ENABLE ROW LEVEL SECURITY;
 
-REVOKE ALL ON TABLE public.brain_photo_coverage FROM anon, PUBLIC;
+REVOKE ALL ON TABLE public.brain_photo_coverage FROM anon, authenticated, PUBLIC;
 GRANT SELECT ON TABLE public.brain_photo_coverage TO authenticated;
 GRANT ALL ON TABLE public.brain_photo_coverage TO service_role;
 
