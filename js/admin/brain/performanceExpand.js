@@ -10,6 +10,7 @@ import { invokeSafeAct as clientSafeAct, safeActMessage } from "./client.js";
 import { describe } from "./activityCopy.js";
 import { experimentChangeSummary } from "./performanceRows.js?v=20261216e";
 import { progressHtml } from "./performanceProgress.js?v=20261215s";
+import { activeProgressLine, closedResultLine, activityHoldReason } from "./experimentDataCopy.js?v=20261220ds"; // plan 67 phase 4
 import {
   choiceFor, choiceHtml, confirmBody, loadNotifs, noChoiceHtml, noChoiceReason, notifFor, previewBody, previewOk,
 } from "./activity.js";
@@ -75,9 +76,9 @@ export function pickProposals(rows, notifs, hasConfirm, notifsLoaded = true) {
 
 /** Experiments + proposals for one SKU. Errors become per-section messages, never a throw. */
 export async function loadExpand(sb, sku) {
-  const out = { sku, experiments: [], expError: "", proposals: [], propError: "" };
+  const out = { sku, experiments: [], expError: "", proposals: [], propError: "", closed: [] };
   const [exp, act, hasConfirm] = await Promise.all([
-    sb.from("v_brain_experiments_active").select(EXP_COLS).eq("sku", sku)
+    sb.from("v_brain_experiments_active").select("*").eq("sku", sku)
       .order("window_ends_at", { ascending: true, nullsFirst: false }).limit(20)
       .then((r) => r, (e) => ({ data: null, error: e })),
     sb.from("v_brain_activity").select(ACT_COLS).eq("sku", sku).in("kind", ["proposal", "notice"])
@@ -90,6 +91,11 @@ export async function loadExpand(sb, sku) {
   if (act.error) { out.propError = "Couldn't load proposals right now."; return out; }
   const rows = Array.isArray(act.data) ? act.data : [];
   const notifs = await loadNotifs(sb, rows);
+  // Plan 67: recent closed experiments for the plain-language result line (read-only; errors leave it empty).
+  const hist = await sb.from("brain_experiments").select("*").eq("sku", sku).eq("is_test", false)
+    .in("status", ["kept", "reverted", "inconclusive"]).order("closed_at", { ascending: false }).limit(3)
+    .then((r) => r, () => ({ data: null, error: true }));
+  out.closed = !hist.error && Array.isArray(hist.data) ? hist.data.filter((x) => closedResultLine(x)) : [];
   out.proposals = pickProposals(rows, notifs, hasConfirm, notifs.failed !== true);
   return out;
 }
@@ -105,7 +111,8 @@ function expLine(x, chart) {
   const win = winDays != null
     ? (inDays != null ? "day " + inDays + " of " + winDays : winDays + "-day window")
     : (inDays != null ? "day " + inDays : "");
-  const bits = [
+  const v2 = !proposed ? activeProgressLine(x) : ""; // plan 67: "23 of 40 clicks · day 9 (min 7, cap 30)"
+  const bits = v2 ? ["active", v2] : [
     proposed ? "proposed (not live)" : "active",
     win,
     !proposed && left != null ? Math.max(0, left) + "d left" : "",
@@ -124,10 +131,12 @@ function expLine(x, chart) {
 
 function propLine(p, cs) {
   const d = describe(p.row);
+  const hold67 = activityHoldReason(p.row);
   const meta = [fmtEt(p.row.ts), d.actor, p.row.platform].filter(Boolean).join(" \u00b7 ");
   return '<li class="rounded border border-gray-200 bg-white p-2">' +
     '<p class="text-sm font-semibold text-gray-900 break-words">' + esc(d.title) + "</p>" +
     (d.summary ? '<p class="text-xs text-gray-700 break-words">' + esc(d.summary) + "</p>" : "") +
+    (hold67 && !String(d.summary || '').includes(hold67) ? '<p class="text-xs text-amber-700 break-words">' + esc(hold67) + '</p>' : '') +
     (p.row.rationale ? '<p class="text-xs text-gray-600 break-words"><b>Why:</b> ' + esc(p.row.rationale) + "</p>" : "") +
     (meta ? '<p class="mt-0.5 text-[11px] text-gray-500 break-words">' + esc(meta) + "</p>" : "") +
     (p.choice ? choiceHtml(p.choice, cs) : noChoiceHtml(p.why)) +
@@ -151,7 +160,12 @@ export function expandHtml(data, getCs = () => null, chart = undefined) {
   const props = data.propError ? emptyLine(data.propError)
     : data.proposals.length ? '<ul class="mt-0.5 space-y-1">' + data.proposals.map((p) => propLine(p, p.choice ? getCs(p.choice.nid) : null)).join("") + "</ul>"
       : emptyLine("No pending proposals for this SKU.");
-  return section("Open experiments", exps) + section("Pending proposals", props);
+  const closed = data.closed && data.closed.length
+    ? section('Recent results', '<ul class="mt-0.5 space-y-1">' + data.closed.map((x) =>
+      '<li class="rounded border border-gray-200 bg-white p-2 text-xs text-gray-800 break-words">' +
+      esc((String(x.lever || '').replace(/_/g, ' ') + ': ').replace(/^: /, '') + closedResultLine(x)) + '</li>').join('') + '</ul>')
+    : "";
+  return section("Open experiments", exps) + closed + section("Pending proposals", props);
 }
 
 /**

@@ -20,7 +20,7 @@ Nightly job that improves eBay listing photos one change at a time using only th
 
 - Generating, redrawing, inpainting, recoloring or replacing backgrounds. No image generator is ever called and nothing is spent.
 - Title, price, ads or quantity changes (quantity is only read from `get_item` and sent back unchanged).
-- Frozen coins `KK-0067`, `KK-0069`, `KK-0067-0069B`, `ebay_do_not_list` SKUs, backorder and hack-order SKUs, variation groups.
+- Frozen adult coins `KK-0025`, `KK-0034`, `KK-0034B`, `KK-0054`, `ebay_do_not_list` SKUs, backorder and hack-order SKUs, variation groups.
 
 ## Flow
 
@@ -95,3 +95,7 @@ CTR and gallery coverage move search clicks more than exposure polish, so the ni
 | Thin append | When the live set has fewer than 4 photos, one unused real photo from the same product pool is appended as that run's only change. Provenance must be in the real pool and not already live. |
 | Brighten rest | Brighten-only keep or inconclusive does not rest the champion 14 days. Revert or early harm still records the lost fingerprint. Reorder, crop and append keep the normal image window (`windowFor('image')`) plus 14-day rest. |
 | Unchanged | Real photos only, no generator or spend; frozen coins, do-not-list, backorder / hack-order and variation groups excluded; plan 45 settled-profit judge. |
+
+## Data-based experiment stops (plan 67)
+
+Brighten-only, secondary-photo reorder, and unused-real append are retired as experiments; main-image swap and crop stay. The append helper stays for plan 68 coverage fixes. Photo experiments close on 40 clicks. See [experiment-data-stops.md](experiment-data-stops.md).

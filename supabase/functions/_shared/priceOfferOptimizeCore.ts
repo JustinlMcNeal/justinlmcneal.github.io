@@ -54,8 +54,8 @@ export const SITE_FIXED_FEE_USD = 0.30;
 // where only the coin listings are frozen; other listings in it stay changeable within the caps.
 export const PROTECTED_CAMPAIGN_IDS: readonly string[] = [];
 export const SHARED_COIN_CAMPAIGN_ID = "168415840017";
-export const PROTECTED_COIN_LISTING_IDS: readonly string[] = ["377636106571", "377636107901", "377722042996"];
-export const PROTECTED_COIN_SKUS: readonly string[] = ["KK-0067", "KK-0069", "KK-0067-0069B"];
+export const PROTECTED_COIN_LISTING_IDS: readonly string[] = [];
+export const PROTECTED_COIN_SKUS: readonly string[] = ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"];
 export const PROMOTION_MARKETPLACE_SUFFIX = "@EBAY_US";
 
 /** Promotion ids are compared with the @EBAY_US marketplace suffix (eBay 404s on bare ids). */
@@ -493,3 +493,18 @@ export function healthDedupeKey(easternDate: string): string {
 }
 
 export const FEE_NOTE = { fvfRate: EBAY_FVF_RATE, fixedFeeUsd: EBAY_FIXED_FEE_USD };
+
+// ---------- Plan 67 data-stop closes (phase 4, old 9) ----------
+/**
+ * Settle action for the new closed_reason values, else null (v1 rules).
+ * target_keep -> champion; neutral_keep (e.g. an ads rate cut) -> stay (value stays live, not champion, not lost);
+ * neutral_revert -> restore the previous value, not lost; not_enough_traffic -> stay (neither); the next start
+ * on that listing goes through the start gate like any other start.
+ */
+export function dataStopSettle(closedReason: unknown): "champion" | "stay" | "restore_not_lost" | null {
+  const r = String(closedReason ?? "").trim().toLowerCase();
+  if (r === "target_keep") return "champion";
+  if (r === "neutral_keep" || r === "not_enough_traffic") return "stay";
+  if (r === "neutral_revert") return "restore_not_lost";
+  return null;
+}

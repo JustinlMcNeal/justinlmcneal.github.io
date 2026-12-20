@@ -47,7 +47,7 @@ check("DNL true refused", () => C.checkEligibility({ ...base, ebay_do_not_list: 
 check("DNL null fails closed", () => C.checkEligibility({ ...base, ebay_do_not_list: null }, NOW).reason === "do_not_list_unknown");
 check("deny code refused even if flag false", () => C.checkEligibility({ ...base, code: "KK-0025" }, NOW).reason === "do_not_list_code");
 check("backorder refused", () => C.checkEligibility({ ...base, site_only_backorder: true }, NOW).reason === "site_only_backorder");
-check("group refused", () => C.checkEligibility({ ...base, ebay_item_group_key: "G1" }, NOW).reason === "variation_group");
+check("variation group stays eligible", () => C.checkEligibility({ ...base, ebay_item_group_key: "G1" }, NOW).ok === true);
 check("no stock refused", () => C.checkEligibility({ ...base, sellable_qty: 0 }, NOW).reason === "no_stock");
 check("inactive refused", () => C.checkEligibility({ ...base, ebay_status: "ended" }, NOW).reason === "not_active");
 check("open experiment refused", () => C.checkEligibility({ ...base, has_open_experiment: true }, NOW).reason === "open_experiment");
@@ -150,5 +150,15 @@ check("brand: term already in live title allowed", () => C.findAddedBrand("iPhon
 check("brand: no brand passes", () => C.findAddedBrand("Lucky Koi Fish Gold Brass Coin", "Koi Coin") === null);
 check("brand: description adding brand refused", () => C.validateDraft({ lever: "ebay_description", draft: "<p>Lucky koi gold brass coin, fits AirPods.</p>", liveText: "old", liveTitle: "Koi Coin", facts }).reason === "ip_risk");
 check("brand: description checked against live title, not live description", () => C.findAddedBrand("<p>Lucky koi brass coin fits AirPods</p>", "Koi Coin AirPods case") === null);
+// Plan 67 phase 4 (old 9): settle reads the new closed_reason values.
+check("plan 67 target_keep -> champion", () => { const r = close({ verdict: "keep", isChallenger: false, closedReason: "target_keep", trialProfitPerUnit: 4 }); return r.action === "champion" && r.championText === "NEW"; });
+check("plan 67 target_keep challenger -> champion (data judge already compared)", () => close({ verdict: "keep", isChallenger: true, closedReason: "target_keep", championText: "CHAMP", trialProfitPerUnit: 1, championProfitPerUnit: 9 }).action === "champion");
+check("plan 67 neutral_keep -> stays live, not champion, not lost", () => { const r = close({ verdict: "keep", isChallenger: false, closedReason: "neutral_keep" }); const c = close({ verdict: "keep", isChallenger: true, closedReason: "neutral_keep", championText: "CHAMP", trialProfitPerUnit: 1, championProfitPerUnit: 9 }); return r.action === "stay" && r.recordLost === false && c.action === "stay" && c.recordLost === false; });
+check("plan 67 neutral_revert -> restored to previous / champion, not lost", () => { const r = close({ verdict: "revert", isChallenger: false, closedReason: "neutral_revert" }); const c = close({ verdict: "revert", isChallenger: true, closedReason: "neutral_revert", championText: "CHAMP" }); return r.action === "restore" && r.restoreText === "OLD" && r.recordLost === false && c.action === "restore" && c.restoreText === "CHAMP" && c.recordLost === false; });
+check("plan 67 not_enough_traffic -> neither (stay, not champion, not lost)", () => { const r = close({ verdict: "inconclusive", isChallenger: false, closedReason: "not_enough_traffic" }); return r.action === "stay" && r.recordLost === false; });
+check("plan 67 v1 reasons unchanged (window_keep keep -> champion, sample_below_floor inconclusive -> rest)", () => close({ verdict: "keep", isChallenger: false, closedReason: "window_keep" }).action === "champion" && close({ verdict: "inconclusive", isChallenger: false, closedReason: "sample_below_floor" }).action === "rest" && C.dataStopSettle("window_harm") === null);
+check("plan 67 retry-against-winner still works (v1 challenger keep with higher profit becomes champion)", () => close({ verdict: "keep", isChallenger: true, championText: "CHAMP", trialProfitPerUnit: 5, championProfitPerUnit: 4 }).action === "champion");
+check("plan 67 settle wiring: text settle passes closed_reason and never marks stay / neutral restore as lost", () => { const src = readFileSync(join(ROOT, "supabase", "functions", "_shared", "listingTextOptimize.ts"), "utf8"); return src.includes("closedReason: e.closed_reason") && src.includes('outcome.action === "stay"') && src.includes('outcome.recordLost === false ? "restored"'); });
+
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

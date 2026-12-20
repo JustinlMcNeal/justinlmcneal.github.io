@@ -61,7 +61,8 @@ check("coordination: open experiment (plan 49 title) skipped", () => C.eligibili
 check("coordination: unknown experiment state fails closed", () => C.eligibility({ ...base, openExperiment: null }, true, NOW).reasons.includes("open_experiment"));
 check("coordination: text change 3 days ago skipped", () => C.eligibility({ ...base, lastTextChangeAt: daysAgo(3) }, true, NOW).reasons.includes("recent_text_change"));
 check("text change 8 days ago ok", () => C.eligibility({ ...base, lastTextChangeAt: daysAgo(8) }, true, NOW).eligible);
-check("protected campaign skipped", () => C.eligibility({ ...base, listingId: "377636106571" }, true, NOW).reasons.includes("protected_promo"));
+check("adult coin SKU skipped", () => C.eligibility({ ...base, sku: "KK-0025" }, true, NOW).reasons.includes("protected_promo"));
+check("sellable coin listing not skipped", () => !C.eligibility({ ...base, listingId: "377636106571", sku: "KK-0067" }, true, NOW).reasons.includes("protected_promo"));
 check("protected promotion skipped", () => C.eligibility({ ...base, promotionIds: ["1616568972607"] }, true, NOW).reasons.includes("protected_promo"));
 check("other campaign ok", () => C.eligibility({ ...base, campaignIds: ["999"] }, true, NOW).eligible);
 
@@ -109,7 +110,8 @@ check("ad raise needs traffic evidence", () => ad({ trafficEvidence: false }).re
 check("ad exposure cap holds", () => ad({ exposureSumPct: 270, exposureBaselinePct: 246 }).reason === "exposure_cap" && ad({ exposureSumPct: 268, exposureBaselinePct: 246 }).action === "set");
 check("ad no baseline fails closed", () => ad({ exposureBaselinePct: null }).reason === "no_exposure_baseline");
 check("ad raise refused when floor fails at new rate", () => ad({ priceCents: 1100 }).reason === "floor_at_new_rate");
-check("ad protected campaign never changed", () => ad({ sku: "KK-0069", profitPerUnit90: 0 }).reason === "protected_promo");
+check("ad adult coin never changed", () => ad({ sku: "KK-0034", profitPerUnit90: 0 }).reason === "protected_promo");
+check("ad sellable coin can change", () => ad({ sku: "KK-0069", profitPerUnit90: 0 }).reason !== "protected_promo");
 check("never a 0 bid on set_listing_ad", () => !C.validAdWrite("set_listing_ad", 0) && C.validAdWrite("remove_listing_ad", 0) && C.validAdWrite("set_listing_ad", 4));
 
 // Best Offer
@@ -125,7 +127,7 @@ check("lever: price next", () => C.chooseLever(base, ctx({ adDecision: null, pri
 check("lever: price in churn -> best offer", () => C.chooseLever({ ...base, lastLeverChangeAt: { ebay_price: daysAgo(2) } }, ctx({ priceTarget: PT, bestOfferOk: false })) === "ebay_best_offer");
 check("lever: flag off -> null", () => C.chooseLever(base, ctx({ flags: {}, priceTarget: PT })) === null);
 check("lever: away mode allows only best offer", () => C.chooseLever(base, ctx({ awayMode: true, priceTarget: PT, bestOfferOk: false })) === "ebay_best_offer" && C.chooseLever(base, ctx({ awayMode: true, priceTarget: PT })) === null);
-check("lever: protected never price or ads", () => C.chooseLever({ ...base, listingId: "377722042996" }, ctx({ priceTarget: PT, adDecision: { action: "set", newPct: 4, route: "set_listing_ad", reason: "lower" } })) === null);
+check("lever: protected adult coin never price or ads", () => C.chooseLever({ ...base, sku: "KK-0025" }, ctx({ priceTarget: PT, adDecision: { action: "set", newPct: 4, route: "set_listing_ad", reason: "lower" } })) === null);
 check("lever: site uses site_price only", () => C.chooseLever({ ...base, channel: "site" }, ctx({ priceTarget: PT })) === "site_price");
 check("lever: cap reached -> null", () => C.chooseLever(base, ctx({ caps: { writesTonight: 3, perLeverToday: {} }, priceTarget: PT })) === null);
 
@@ -159,17 +161,27 @@ check("health dedupe key", () => C.healthDedupeKey("2026-12-14") === "price-opti
 
 
 // Post-close hardening: coin listings protected by listing id / SKU; promotion ids normalized; shared campaign not blanket-protected
-check("coin: protected ids are the real ones", () => C.SHARED_COIN_CAMPAIGN_ID === "168415840017" && eq([...C.PROTECTED_COIN_LISTING_IDS], ["377636106571", "377636107901", "377722042996"]));
-check("coin: listing id 377636107901 refused", () => C.eligibility({ ...base, listingId: "377636107901" }, true, NOW).reasons.includes("protected_promo"));
-check("coin: lucky set listing refused", () => C.eligibility({ ...base, listingId: "377722042996" }, true, NOW).reasons.includes("protected_promo"));
-check("coin: SKU KK-0067 refused", () => C.eligibility({ ...base, sku: "KK-0067" }, true, NOW).reasons.includes("protected_promo"));
-check("coin: SKU kk-0067-0069b refused (case)", () => C.isProtectedCoinListing(null, "kk-0067-0069b"));
-check("coin: other listing not protected", () => !C.isProtectedCoinListing("377730091138", "KK-0031"));
+check("coin: adult SKUs protected, sellable coins are not", () => C.SHARED_COIN_CAMPAIGN_ID === "168415840017" && eq([...C.PROTECTED_COIN_SKUS], ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"]) && C.PROTECTED_COIN_LISTING_IDS.length === 0);
+check("coin: adult SKU KK-0025 refused", () => C.eligibility({ ...base, sku: "KK-0025" }, true, NOW).reasons.includes("protected_promo"));
+check("coin: adult pack KK-0034B refused", () => C.isProtectedCoinListing(null, "kk-0034b"));
+check("coin: elephant SKU not protected", () => !C.eligibility({ ...base, sku: "KK-0067" }, true, NOW).reasons.includes("protected_promo"));
+check("coin: lucky set SKU not protected", () => !C.isProtectedCoinListing(null, "kk-0067-0069b"));
+check("coin: other listing not protected", () => !C.isProtectedCoinListing("377730091138", "KK-0031") && !C.isProtectedCoinListing("377636106571", "KK-0067"));
 check("coin: shared campaign id alone does not protect other listings", () => !C.isProtected({ campaignIds: ["168415840017"], promotionIds: [], listingId: "377730091138", sku: "KK-0031" }));
 check("coin: nonexistent old campaign ids protect nothing", () => !C.isProtected({ campaignIds: ["4743005716017"], promotionIds: [] }));
 check("promo: bare id normalizes to @EBAY_US", () => C.normalizePromotionId("1616568917307") === "1616568917307@EBAY_US" && C.normalizePromotionId("1616568917307@EBAY_US") === "1616568917307@EBAY_US");
 check("promo: bare protected promotion still matches", () => C.isProtected({ promotionIds: ["1616568972607"] }) && C.isProtected({ promotionIds: ["1616568917307@EBAY_US"] }));
 check("promo: unrelated promotion not protected", () => !C.isProtected({ promotionIds: ["9999@EBAY_US"] }));
+
+// Plan 67 phase 4 (old 9): settle reads the new closed_reason values (closePlan in priceOfferOptimize.ts).
+const P67 = await import(pathToFileURL(join(ROOT, "supabase", "functions", "_shared", "priceOfferOptimize.ts")).href);
+const cp = (o) => P67.closePlan({ verdict: "keep", isChallenger: false, trialPpu: 3, championPpu: null, nowMs: NOW, ...o });
+check("plan 67 target_keep -> champion", () => cp({ closedReason: "target_keep" }).action === "champion" && cp({ closedReason: "target_keep", isChallenger: true, trialPpu: 1, championPpu: 9 }).action === "champion");
+check("plan 67 neutral_keep -> stays live, not champion, not lost", () => { const r = cp({ closedReason: "neutral_keep" }); return r.action === "stay" && r.recordLost === false; });
+check("plan 67 neutral_revert -> restored (previous, or champion for a challenger), not lost", () => { const r = cp({ verdict: "revert", closedReason: "neutral_revert" }); const c = cp({ verdict: "revert", isChallenger: true, closedReason: "neutral_revert" }); return r.action === "restore" && r.restoreTo === "previous" && r.recordLost === false && c.action === "restore" && c.restoreTo === "champion" && c.recordLost === false; });
+check("plan 67 not_enough_traffic -> neither (stay)", () => { const r = cp({ verdict: "inconclusive", closedReason: "not_enough_traffic" }); return r.action === "stay" && r.recordLost === false; });
+check("plan 67 v1 reasons unchanged + retry-against-winner still works", () => cp({ closedReason: "window_keep" }).action === "champion" && cp({ verdict: "revert", closedReason: "window_harm" }).recordLost === true && cp({ isChallenger: true, trialPpu: 5, championPpu: 4 }).action === "champion" && cp({ isChallenger: true, trialPpu: 2, championPpu: 4 }).action === "restore" && C.dataStopSettle("sample_below_floor") === null);
+check("plan 67 settle wiring: price settle passes closed_reason and handles stay", () => { const src = readFileSync(join(ROOT, "supabase", "functions", "_shared", "priceOfferOptimize.ts"), "utf8"); return src.includes("readbackFails, e.closed_reason)") && src.includes('plan.action === "stay"') && src.includes('plan.recordLost === false ? "restored"'); });
 
 console.log("\n" + passed + " passed, " + failed + " failed");
 if (failed) process.exit(1);

@@ -64,3 +64,7 @@ Hard floor: conservative landed CPI + eBay FVF (13.25% + $0.40) + ad fee + conse
 - [ ] [RISK] Frequent price changes can hurt eBay search: kept to one change per lever per listing per 14 days and 3 writes a night.
 - [ ] [RISK] Ad spend creep: raises need traffic evidence, cap at 10% per listing, and total exposure cannot rise more than 10% above the go-live baseline.
 - [ ] [RISK] Protected coin promos: unreadable campaigns or promotions refuse the write.
+
+## Data-based experiment stops (plan 67)
+
+Price, ads, Best Offer, shipping offer, multi-buy, and bundle experiments close on 40 clicks and are judged on settled profit per impression. Settle reads the new close reasons: target_keep crowns a champion; neutral_revert restores the previous value, not lost; not_enough_traffic leaves the value as is. See [experiment-data-stops.md](experiment-data-stops.md).

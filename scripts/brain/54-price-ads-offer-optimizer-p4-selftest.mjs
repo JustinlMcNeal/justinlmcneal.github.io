@@ -68,7 +68,7 @@ await check("module: no direct fetch, no eBay endpoints, no campaign / listing l
 });
 await check("module: eBay writes only update_offer / set_listing_ad / remove_listing_ad via injected callPriceWrite", () => {
   const actions = [...MOD_SRC.matchAll(/action:\s*"([a-z_]+)"/g)].map((m) => m[1]);
-  const allowed = new Set(["update_offer", "set_listing_ad", "remove_listing_ad", "write", "settle", "judge_site", "restore", "rest", "champion"]);
+  const allowed = new Set(["update_offer", "set_listing_ad", "remove_listing_ad", "write", "settle", "judge_site", "restore", "rest", "champion", "stay"]); // plan 67: neutral_keep / not_enough_traffic settle action
   const bad = actions.filter((a) => !allowed.has(a));
   if (bad.length) throw new Error(bad.join(","));
   return /deps\.callPriceWrite\(/.test(MOD_SRC);
@@ -129,7 +129,7 @@ await check("index: handlePriceAutoApply injects callPriceWrite, read-only offer
   return /"GET"/.test(b);
 });
 await check("index: manual price path untouched (preview / confirm / undo / price_auto / callPriceWrite / listing_auto hashes)", () => {
-  const want = { handlePricePreview: "56ae8bd54b24f50c", handlePriceConfirm: "4a02e303b6b63965" /* plan 45 matching-proposal activation; plan 65 conservative floor */, handlePriceUndo: "6bdb91d8e03e5be5", handlePriceAuto: "0203dae0a0ac797c", callPriceWrite: "836f72e298670dfb", handleListingAuto: "b9eef2cfe35814c7" };
+  const want = { handlePricePreview: "56ae8bd54b24f50c", handlePriceConfirm: "4a02e303b6b63965" /* plan 45 matching-proposal activation; plan 65 conservative floor */, handlePriceUndo: "6bdb91d8e03e5be5", handlePriceAuto: "0203dae0a0ac797c", callPriceWrite: "836f72e298670dfb", handleListingAuto: "e9bd7b38695a7992" };
   for (const [n, h] of Object.entries(want)) {
     const b = fnBody(n);
     if (!b) throw new Error(n + " missing");
@@ -330,7 +330,7 @@ function makeEbay(db, init = {}) {
     const o = s.offers[id];
     if (!o) return { httpStatus: 404, data: null, threw: null };
     const price = s.readbackLie && s.calls.length ? o.price + 1 : o.price;
-    return { httpStatus: 200, threw: null, data: { offerId: id, status: "PUBLISHED", availableQuantity: s.qty, pricingSummary: { price: { value: usd(price), currency: "USD" } }, listingPolicies: { bestOfferTerms: { bestOfferEnabled: o.bo.enabled, ...(o.bo.acc ? { autoAcceptPrice: { value: usd(o.bo.acc) } } : {}), ...(o.bo.dec ? { autoDeclinePrice: { value: usd(o.bo.dec) } } : {}) } }, listing: { listingId: "L1", listingStatus: "ACTIVE" } } };
+    return { httpStatus: 200, threw: null, data: { offerId: id, status: o.status ?? "PUBLISHED", availableQuantity: o.qty ?? s.qty, pricingSummary: { price: { value: usd(price), currency: "USD" } }, listingPolicies: { bestOfferTerms: { bestOfferEnabled: o.bo.enabled, ...(o.bo.acc ? { autoAcceptPrice: { value: usd(o.bo.acc) } } : {}), ...(o.bo.dec ? { autoDeclinePrice: { value: usd(o.bo.dec) } } : {}) } }, listing: { listingId: "L1", listingStatus: o.listingStatus ?? "ACTIVE" } } };
   };
   return s;
 }
@@ -427,11 +427,11 @@ await check("guard: protected coin campaign / promotion listing refuses; unreada
     && a.eb.calls.length + b.eb.calls.length + c.eb.calls.length + d.eb.calls.length === 0;
 });
 await check("hardening: coin listings refused by listing id / SKU even when protected reads return nothing", async () => {
-  for (const [code, lid] of [["KK-0067", "377636106571"], ["KK-0069", "377636107901"], ["KK-0067-0069B", "377722042996"]]) {
+  for (const [code, lid] of [["KK-0025", ""], ["KK-0034", ""], ["KK-0034B", ""], ["KK-0054", ""]]) {
     for (const lever of ["ebay_price", "ebay_ads", "ebay_best_offer"]) {
       const s = setup({ product: { code, ebay_sku: code, ebay_listing_id: lid } }, {}, { readProtected: async () => ({ ok: true, listingIds: [], inventoryRefs: [] }) });
       const r = await run(s.deps, W({ lever, ...(lever === "ebay_price" ? { price_cents: 1900 } : {}), ...(lever === "ebay_ads" ? { ad_pct: 2 } : {}) }));
-      if (r.body.error !== "protected_promo") throw new Error(code + " " + lever + " -> " + JSON.stringify(r.body.error));
+      if (r.body.error !== "protected_promo" && r.body.error !== "do_not_list") throw new Error(code + " " + lever + " -> " + JSON.stringify(r.body.error));
       if (s.eb.calls.length !== 0) throw new Error(code + " wrote");
     }
   }
@@ -467,10 +467,10 @@ await check("guard: 14-day lever churn (optimizer trial or plan 16 manual act) r
   const c = setup({ trials: [tr] }); const rc = await run(c.deps, W({ lever: "ebay_best_offer" }));
   return ra.body.error === "lever_churn" && rb.body.error === "lever_churn" && rc.body.written === true;
 });
-await check("gate: lever daily cap reached refuses; nightly cap (3 non-test forward writes today) refuses", async () => {
-  const acts = [0, 1, 2].map(() => ({ id: uuid(), act_type: "ebay_price_optimize_auto", product_id: "x", status: "applied", created_at: iso(NOW - 3600000) }));
+await check("gate: lever daily cap reached refuses; nightly cap (12 non-test forward writes today) refuses", async () => {
+  const acts = Array.from({ length: 8 }, () => ({ id: uuid(), act_type: "ebay_price_optimize_auto", product_id: "x", status: "applied", created_at: iso(NOW - 3600000) }));
   const a = setup({ acts }); const ra = await run(a.deps, W({ lever: "ebay_price", price_cents: 1900 }));
-  const trials = [0, 1, 2].map((k) => ({ id: uuid(), product_id: "p" + k, sku: "S" + k, channel: "ebay", lever: "ebay_ads", kind: "forward", status: "live", is_test: false, written_at: iso(NOW - 3600000), dedupe_key: "n" + k, created_at: iso(NOW) }));
+  const trials = Array.from({ length: 12 }, (_, k) => ({ id: uuid(), product_id: "p" + k, sku: "S" + k, channel: "ebay", lever: "ebay_ads", kind: "forward", status: "live", is_test: false, written_at: iso(NOW - 3600000), dedupe_key: "n" + k, created_at: iso(NOW) }));
   const b = setup({ trials }); const rb = await run(b.deps, W({ lever: "ebay_price", price_cents: 1900 }));
   return ra.body.error === "daily_cap_reached" && rb.body.error === "nightly_cap_reached" && a.eb.calls.length + b.eb.calls.length === 0;
 });
@@ -609,6 +609,18 @@ await check("price: variant listing with group key is not affected by the Best O
   const { eb, deps } = setup({ product: { ebay_item_group_key: "KK-0101-GROUP" } });
   const r = await run(deps, W({ lever: "ebay_price", price_cents: 1900 }));
   return r.body.error !== "best_offer_unsupported_variation";
+});
+await check("price: stored child offer out of stock still writes when another variant is live", async () => {
+  const cache = [{ product_id: PID, ebay_item_id: "L1", ebay_sku: "KK-0101-BLK", listing_status: "active", raw_payload_json: { offerId: "OF1" } }, { product_id: PID, ebay_item_id: "L1", ebay_sku: "KK-0101-BRN", listing_status: "active", raw_payload_json: { offerId: "OF2" } }];
+  const { eb, deps } = setup({ cache, product: { ebay_item_group_key: "KK-0101-GROUP", ebay_sku: null } }, { offers: { OF1: { price: 2000, qty: 0, listingStatus: "OUT_OF_STOCK", bo: { enabled: false, acc: null, dec: null } }, OF2: { price: 2000, qty: 5, listingStatus: "ACTIVE", bo: { enabled: false, acc: null, dec: null } } } });
+  const r = await run(deps, W({ lever: "ebay_price", price_cents: 1900 }));
+  return r.body.written === true && eb.calls.length === 2 && eb.offers.OF1.price === 1900 && eb.offers.OF2.price === 1900;
+});
+await check("price: every variant out of stock stays inactive and no_stock", async () => {
+  const cache = [{ product_id: PID, ebay_item_id: "L1", ebay_sku: "KK-0101-BLK", listing_status: "active", raw_payload_json: { offerId: "OF1" } }, { product_id: PID, ebay_item_id: "L1", ebay_sku: "KK-0101-BRN", listing_status: "active", raw_payload_json: { offerId: "OF2" } }];
+  const { eb, deps } = setup({ cache, product: { ebay_item_group_key: "KK-0101-GROUP", ebay_sku: null } }, { offers: { OF1: { price: 2000, qty: 0, listingStatus: "OUT_OF_STOCK", bo: { enabled: false, acc: null, dec: null } }, OF2: { price: 2000, qty: 0, listingStatus: "OUT_OF_STOCK", bo: { enabled: false, acc: null, dec: null } } } });
+  const r = await run(deps, W({ lever: "ebay_price", price_cents: 1900 }));
+  return r.body.written !== true && String(r.body.reason || r.body.error || "").includes("inactive") && eb.calls.length === 0;
 });
 await check("ads auth: ebay-manage-ads trusts exact service key / verified service_role JWT / cron secret, not unsigned claims", async () => {
   const { readFileSync } = await import("node:fs");

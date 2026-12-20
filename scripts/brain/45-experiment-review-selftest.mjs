@@ -325,7 +325,7 @@ const seed = () => ({
 }
 {
   const X4 = await import(pathToFileURL(join(ROOT, "supabase", "functions", "_shared", "brainExperiment.ts")).href);
-  const one = (data) => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data, error: null }) }) }) }) });
+  const one = (data) => { const q = { select: () => q, eq: () => q, gte: () => q, lte: () => q, in: () => q, not: () => q, maybeSingle: async () => ({ data, error: null }), then: (res, rej) => Promise.resolve({ data: [], error: null }).then(res, rej) }; return { from: () => q }; }; // plan 67: start gate reads traffic (none here)
   const ok = await X4.proposeOrMatchExperiment(one({ id: "x1", sku: "KK-M", lever: "price", status: "proposed", decision_id: "d1", window_days: 14 }), "x1", { sku: "KK-M", lever: "ebay_price" });
   check("p4 proposeOrMatch: still-proposed matching row is reused", () => ok.ok && ok.experiment_id === "x1" && ok.lever === "price" && ok.window_days === 14);
   const gone = await X4.proposeOrMatchExperiment(one({ id: "x1", sku: "KK-M", lever: "price", status: "cancelled", decision_id: "d1" }), "x1", { sku: "KK-M", lever: "ebay_price" });

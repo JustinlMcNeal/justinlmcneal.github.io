@@ -24,8 +24,10 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   type CanonicalLever,
+  allocatedNetProfitCents,
   canMoveExperiment,
   canonicalLever,
+  eligibleOrders,
   computeStretch,
   CTR_MIN_IMPRESSIONS,
   decisionStatusForOutcome,
@@ -43,6 +45,15 @@ import {
   WINDOW_RANGES,
   windowFor,
 } from "./brainExperimentCore.ts";
+import { loadStopInputs } from "./brainExperimentStopLoad.ts";
+import {
+  VISIBILITY_FIRST,
+  checkStartGate,
+  isV2Row,
+  reviewV2,
+  v2ActivationFields,
+  v2StartFields,
+} from "./brainExperimentStopReview.ts";
 import { insertDecision, recordSnapshot, transitionDecision } from "./brainLog.ts";
 import { canMove, type DecisionStatus, isStatus, LEGAL_MOVES } from "./brainLogCore.ts";
 
@@ -490,7 +501,9 @@ export type RefuseReason =
   | "do_not_list"
   | "stockout"
   | "open_experiment"
-  | "failed_pattern";
+  | "failed_pattern"
+  /** Plan 67 start gate: projected days to target > 30 (click / conversion / money). */
+  | "visibility_first";
 
 export type ProposeExperimentResult =
   | { ok: true; experiment_id: string; decision_id: string; lever: CanonicalLever; window_days: number | null }
@@ -532,7 +545,9 @@ export async function proposeExperiment(sb: SupabaseClient, input: ProposeExperi
   if (!sku) throw new Error("brain_experiment: sku is required");
   const platform = String(input.platform ?? "ebay").trim().toLowerCase() || "ebay";
   const isTest = input.is_test === true;
-  const lever = canonicalLever(input.lever);
+// Plan 67: plan 61 category experiments store lever "category" (a visibility step, not a canonical lever).
+  const categoryLever = ["category", "ebay_category"].includes(String(input.lever ?? "").trim().toLowerCase());
+  const lever = canonicalLever(input.lever) ?? (categoryLever ? ("category" as CanonicalLever) : null);
   const req = { ...input, sku, platform };
   const refuse = async (reason: RefuseReason, detail: string, leverName: string): Promise<ProposeExperimentResult> => ({
     ok: false,
@@ -583,7 +598,20 @@ export async function proposeExperiment(sb: SupabaseClient, input: ProposeExperi
     if (Array.isArray(failed) && failed.length) return refuse("failed_pattern", "prior revert " + String((failed[0] as Row).id), lever);
   }
 
-  const windowDays = input.window_days ?? windowFor(lever);
+  // Plan 67 (old phase 7): start gate before a click / conversion / money proposal opens.
+  const kindHint = (input.policy_flags ?? {}) as Record<string, unknown>;
+  const hint = kindHint.listing_lever ?? kindHint.edit ?? null;
+  const v2Fields = v2StartFields({ lever: input.lever, change_text: input.change_text, change_kind: hint, platform });
+  if (v2Fields) {
+    const g = await checkStartGate(sb as unknown as Parameters<typeof checkStartGate>[0], {
+      sku, lever: input.lever, change_text: input.change_text, change_kind: hint, platform,
+    });
+    if (g.gated && !g.allowed) {
+      return refuse("visibility_first", VISIBILITY_FIRST + ": projected " + String(g.projected_days ?? "inf") + " days to target" + (g.error ? " (" + g.error + ")" : ""), lever);
+    }
+  }
+
+  const windowDays = input.window_days ?? windowFor(lever) ?? (categoryLever ? 30 : null);
   const decision = await insertDecision(sb, {
     actor: input.actor ?? EXPERIMENT_ACTOR,
     lever,
@@ -615,6 +643,7 @@ export async function proposeExperiment(sb: SupabaseClient, input: ProposeExperi
     revive_step: input.revive_step ?? null,
     next_action: input.next_action ?? null,
     policy_flags: input.policy_flags ?? {},
+    ...(v2Fields ?? {}),
   };
   const { data, error } = await sb.from("brain_experiments").insert(row).select("id").single();
   if (error || !data) {
@@ -678,18 +707,20 @@ export async function activateExperiment(
   const now = input.now ?? new Date();
   const { data, error } = await sb
     .from("brain_experiments")
-    .select("id, sku, platform, lever, status, decision_id, window_days, stretch_days, is_test, before_patch, after_patch, act_log_id")
+    .select("id, sku, platform, lever, status, decision_id, window_days, stretch_days, is_test, before_patch, after_patch, act_log_id, change_text, policy_flags")
     .eq("id", input.experiment_id)
     .maybeSingle();
   if (error) throw new Error("brain_experiment: experiment read failed: " + errText(error));
   if (!data) throw new Error("brain_experiment: experiment " + input.experiment_id + " not found");
   const e = data as Row;
-  if (!canMoveExperiment(e.status, "active", e.lever)) {
+  const categoryRow = ["category", "ebay_category"].includes(String(e.lever ?? "").trim().toLowerCase());
+  if (!canMoveExperiment(e.status, "active", categoryRow ? "title" : e.lever)) {
     throw new Error("brain_experiment: cannot activate experiment " + input.experiment_id + " (" + String(e.status) + ", lever " + String(e.lever) + ")");
   }
   const sku = String(e.sku);
   const platform = String(e.platform ?? "ebay");
-  const windowDays = input.window_days ?? num(e.window_days) ?? windowFor(e.lever);
+  const windowDays = input.window_days ?? num(e.window_days) ?? windowFor(e.lever) ??
+    (["category", "ebay_category"].includes(String(e.lever ?? "").trim().toLowerCase()) ? 30 : null);
   if (!windowDays || windowDays <= 0) throw new Error("brain_experiment: lever " + String(e.lever) + " has no window");
 
   let metricsBefore: Record<string, unknown>;
@@ -733,6 +764,10 @@ export async function activateExperiment(
   };
   if (input.before_patch !== undefined) patch.before_patch = input.before_patch;
   if (input.after_patch !== undefined) patch.after_patch = input.after_patch;
+  // Plan 67 (old phase 7): v2 rows start with min = start + 7d, cap = start + 30d, window_ends_at = cap.
+  const actFlags = (e.policy_flags ?? {}) as Record<string, unknown>;
+  const v2Act = v2ActivationFields({ lever: e.lever, change_text: e.change_text, change_kind: actFlags.listing_lever ?? actFlags.edit ?? null, platform }, startedAt);
+  if (v2Act) Object.assign(patch, v2Act);
 
   const { data: moved, error: moveErr } = await sb
     .from("brain_experiments")
@@ -742,7 +777,48 @@ export async function activateExperiment(
     .select("id");
   if (moveErr) throw new Error("brain_experiment: activate failed: " + errText(moveErr));
   if (!Array.isArray(moved) || !moved.length) throw new Error("brain_experiment: experiment " + input.experiment_id + " changed status during activate");
-  return { id: input.experiment_id, started_at: startedAt, window_ends_at: endsAt, revert_eligible: revertEligible, baseline_snapshot_id: snapshotId };
+  return { id: input.experiment_id, started_at: startedAt, window_ends_at: v2Act ? String(v2Act.window_ends_at) : endsAt, revert_eligible: revertEligible, baseline_snapshot_id: snapshotId };
+}
+
+// ---------------------------------------------------------------------------
+// Plan 67 (old phase 7): start gate for callers, checked BEFORE the channel write.
+// ---------------------------------------------------------------------------
+
+export type StartGateCheck = { allowed: boolean; hold_reason: string | null; step: string | null; projected_days: number | null; decision_id: string | null };
+
+/**
+ * Click / conversion / money starts: refuse when trailing pace projects > 30 days to the target.
+ * A refusal logs one dismissed decision with hold reason visibility_first (unless log = false)
+ * and the caller starts nothing. Visibility steps and v1 levers (relaunch, season, supplier, site) pass.
+ */
+export async function startGateForWrite(
+  sb: SupabaseClient,
+  input: { sku: string; lever: unknown; change_text?: unknown; change_kind?: unknown; platform?: unknown; is_test?: boolean; source?: string; log?: boolean },
+): Promise<StartGateCheck> {
+  const g = await checkStartGate(sb as unknown as Parameters<typeof checkStartGate>[0], input);
+  if (!g.gated || g.allowed) return { allowed: true, hold_reason: null, step: g.step, projected_days: g.projected_days, decision_id: null };
+  let decisionId: string | null = null;
+  if (input.log !== false) {
+    try {
+      const { id, created } = await insertDecision(sb, {
+        actor: EXPERIMENT_ACTOR,
+        lever: String(canonicalLever(input.lever) ?? input.lever ?? "other"),
+        usage_class: "light",
+        status: "proposed",
+        sku: input.sku,
+        platform: String(input.platform ?? "ebay"),
+        proposal: "Experiment " + String(input.lever) + " on " + input.sku + " held: visibility first",
+        rationale: "plan 67 start gate: projected " + String(g.projected_days ?? "inf") + " days to target" + (g.error ? " (" + g.error + ")" : ""),
+        policy_flags: { experiment: true, hold_reason: VISIBILITY_FIRST, refused: VISIBILITY_FIRST, source: input.source ?? null, step: g.step, pace_per_day: g.pace_per_day, projected_days: g.projected_days },
+        is_test: input.is_test === true,
+      });
+      decisionId = id;
+      if (created) await transitionDecision(sb, id, "dismissed", "refused:" + VISIBILITY_FIRST);
+    } catch {
+      decisionId = null;
+    }
+  }
+  return { allowed: false, hold_reason: VISIBILITY_FIRST, step: g.step, projected_days: g.projected_days, decision_id: decisionId };
 }
 
 // ---------------------------------------------------------------------------
@@ -851,6 +927,10 @@ export type EvaluatedRow = {
   skipped_restored?: boolean;
   /** Plan 45: the brain_experiments close write succeeded (non-dry). */
   closed_written?: boolean;
+  /** Plan 67: set on rules_version = 2 rows. */
+  rules_version?: number;
+  sample_progress?: number | null;
+  decision_reason?: string | null;
   decision_status?: string | null;
   bell?: "inserted" | "exists" | "skipped" | null;
   error?: string;
@@ -945,6 +1025,148 @@ async function upsertRevertBell(
   return Array.isArray(data) && data.length ? "inserted" : "exists";
 }
 
+
+/**
+ * Plan 67: read the v2 columns when migration 20270253 is applied. Before that the
+ * select fails on the missing column, so the review retries with today's column list
+ * and every row runs exactly as v1.
+ */
+let V2_COLS = "";
+const V2_SELECT = ", rules_version, funnel_step, stop_metric, sample_target, sample_progress, min_ends_at, cap_ends_at, comparison";
+
+async function reviewV2Row(
+  sb: SupabaseClient,
+  e: Row,
+  j: Judgment,
+  ctx: {
+    now: Date; dryRun: boolean; isTest: boolean;
+    flags: { policy_flags: Record<string, unknown>; changed: boolean };
+    sellable: number; orders: WindowOrder[]; scores: Record<string, unknown>; res: EvaluateResult;
+  },
+): Promise<void> {
+  const { now, dryRun, isTest, flags, res } = ctx;
+  const id = String(e.id);
+  const sku = String(e.sku);
+  let loaded: Awaited<ReturnType<typeof loadStopInputs>> | null = null;
+  let loadError: string | null = null;
+  const cls = v2ActivationFields({ lever: e.lever, change_text: e.change_text, platform: e.platform }, String(e.started_at));
+  try {
+    loaded = await loadStopInputs(sb as unknown as Parameters<typeof loadStopInputs>[0], {
+      sku,
+      started_at: String(e.started_at),
+      metric: (str(e.stop_metric) ?? (cls?.stop_metric as string | undefined) ?? "clicks") as "clicks" | "views" | "impression_days",
+      target: Number(e.sample_target ?? cls?.sample_target ?? 40),
+    });
+  } catch (err) {
+    loadError = errText(err);
+    res.errors.push("v2 load " + id + ": " + loadError);
+  }
+  const settled = eligibleOrders(ctx.orders, sku, null, null, { mixedCarts: true })
+    .filter((o) => isSettledFinanceStatus(o.finance_status))
+    .map((o) => ({ ordered_at: o.ordered_at, finance_status: o.finance_status, profit_cents: allocatedNetProfitCents(o, sku) }));
+  const v = reviewV2({
+    row: e as unknown as Parameters<typeof reviewV2>[0]["row"],
+    now,
+    v1: {
+      harm: j.harm, harm_reason: j.harm_reason, contamination_reason: j.contamination_reason,
+      closed_reason: j.closed_reason, outcome: j.outcome, metrics_after: j.metrics_after,
+    },
+    loaded,
+    load_error: loadError,
+    settled_orders: settled,
+  });
+  const out: EvaluatedRow = {
+    experiment_id: id, sku, lever: String(e.lever), is_test: isTest,
+    action: v.action, outcome: v.outcome, closed_reason: v.closed_reason,
+    contamination_reason: v.contamination_reason, settlement_grace_until: v.settlement_grace_until,
+    rules_version: 2, sample_progress: v.sample_progress, decision_reason: v.decision_reason,
+  };
+  res.rows.push(out);
+
+  if (v.action === "hold") {
+    res.held++;
+    if (dryRun) return;
+    // Nightly progress write (sample_progress + comparison), plus first entry into settlement grace / new stockout.
+    const patch: Record<string, unknown> = {};
+    if (v.sample_progress != null) {
+      patch.sample_progress = v.sample_progress;
+      patch.comparison = v.comparison;
+    }
+    if (v.settlement_grace_until && !e.settlement_grace_until) {
+      res.grace_marked++;
+      patch.settlement_grace_until = v.settlement_grace_until;
+      patch.status_note = "settlement_grace";
+    }
+    if (flags.changed) patch.policy_flags = flags.policy_flags;
+    if (!Object.keys(patch).length) return;
+    const { error } = await sb.from("brain_experiments").update(patch).eq("id", id).eq("status", "active");
+    if (error) res.errors.push("v2 progress " + id + ": " + errText(error));
+    else res.writes++;
+    return;
+  }
+
+  const outcome = v.outcome as ExperimentOutcome;
+  res.closed++;
+  if (outcome === "keep") res.kept++;
+  else if (outcome === "revert") res.reverted++;
+  else res.inconclusive++;
+  if (!isTest) res.real_closed++;
+  if (dryRun) return;
+
+  const metricsAfter: Record<string, unknown> = {
+    ...j.metrics_after, ...ctx.scores, sellable_qty: ctx.sellable, evaluated_at: now.toISOString(),
+    rules_version: 2, comparison: v.comparison,
+  };
+  const note = closeNote(outcome, { ...j, closed_reason: v.closed_reason, contamination_reason: v.contamination_reason });
+  const { data: closed, error: closeErr } = await sb
+    .from("brain_experiments")
+    .update({
+      status: v.status, outcome, status_note: note, closed_reason: v.closed_reason,
+      harm: v.harm, harm_reason: v.harm_reason, contamination_reason: v.contamination_reason,
+      settlement_grace_until: v.settlement_grace_until ?? e.settlement_grace_until ?? null,
+      metrics_after: metricsAfter, policy_flags: flags.policy_flags,
+      ...(v.sample_progress != null ? { sample_progress: v.sample_progress, comparison: v.comparison } : {}),
+    })
+    .eq("id", id).eq("status", "active").select("id");
+  if (closeErr) { out.error = "close: " + errText(closeErr); res.errors.push(id + " " + out.error); return; }
+  if (!Array.isArray(closed) || !closed.length) { out.error = "close: row no longer active"; res.errors.push(id + " " + out.error); return; }
+  res.writes++;
+  out.closed_written = true;
+  const decisionId = str(e.decision_id);
+  if (!decisionId) {
+    out.error = "no decision_id: snapshot, decision and bell skipped";
+    res.errors.push(id + " " + out.error);
+    out.bell = outcome === "revert" && !isTest ? "skipped" : null;
+    return;
+  }
+  try {
+    const snapId = await recordSnapshot(sb, decisionId, "experiment_after", metricsAfter, "experiment_eval", { sku, platform: String(e.platform ?? "ebay") });
+    res.writes++;
+    const { error } = await sb.from("brain_experiments").update({ after_snapshot_id: snapId }).eq("id", id);
+    if (error) res.errors.push(id + " after_snapshot_id: " + errText(error));
+    else res.writes++;
+  } catch (err) {
+    res.errors.push(id + " snapshot: " + errText(err));
+  }
+  try {
+    const st = await settleDecisionForOutcome(sb, decisionId, outcome, note, metricsAfter);
+    out.decision_status = st.to;
+    res.writes += Math.max(1, st.steps.length);
+  } catch (err) {
+    out.decision_status = null;
+    res.errors.push(id + " decision: " + errText(err));
+  }
+  if (outcome === "revert" && !isTest) {
+    try {
+      out.bell = await upsertRevertBell(sb, e, decisionId, { ...j, closed_reason: v.closed_reason, harm_reason: v.harm_reason }, now);
+      if (out.bell === "inserted") { res.bells++; res.writes++; }
+    } catch (err) {
+      out.bell = null;
+      res.errors.push(id + " bell: " + errText(err));
+    }
+  }
+}
+
 /**
  * Nightly evaluator. Judges every active experiment with the pure core and,
  * unless dryRun: closes the brain_experiments row first (guarded on
@@ -981,22 +1203,44 @@ export async function evaluateActiveExperiments(sb: SupabaseClient, opts: Evalua
     errors: [],
   };
 
+  V2_COLS = V2_SELECT;
+
   let active: Row[];
   try {
     active = await readAllPages("brain_experiments active", () => {
       let q = sb
         .from("brain_experiments")
         .select(
-          "id, sku, platform, lever, status, decision_id, started_at, window_ends_at, settlement_grace_until, metrics_before, change_text, before_patch, after_patch, revert_eligible, act_log_id, is_test, policy_flags, reverted_on_channel_at",
+          "id, sku, platform, lever, status, decision_id, started_at, window_ends_at, settlement_grace_until, metrics_before, change_text, before_patch, after_patch, revert_eligible, act_log_id, is_test, policy_flags, reverted_on_channel_at" + V2_COLS,
         )
         .eq("status", "active");
       if (!includeTest) q = q.eq("is_test", false);
       return q.order("id", { ascending: true });
     });
   } catch (e) {
-    res.ok = false;
-    res.errors.push(errText(e));
-    return res;
+    if (!V2_COLS || !/rules_version|column|schema cache/i.test(errText(e))) {
+      res.ok = false;
+      res.errors.push(errText(e));
+      return res;
+    }
+    // Migration 20270253 not applied yet: read today's columns; every row stays v1.
+    V2_COLS = "";
+    try {
+      active = await readAllPages("brain_experiments active", () => {
+        let q = sb
+          .from("brain_experiments")
+          .select(
+            "id, sku, platform, lever, status, decision_id, started_at, window_ends_at, settlement_grace_until, metrics_before, change_text, before_patch, after_patch, revert_eligible, act_log_id, is_test, policy_flags, reverted_on_channel_at",
+          )
+          .eq("status", "active");
+        if (!includeTest) q = q.eq("is_test", false);
+        return q.order("id", { ascending: true });
+      });
+    } catch (e2) {
+      res.ok = false;
+      res.errors.push(errText(e2));
+      return res;
+    }
   }
   if (!active.length) return res;
 
@@ -1066,6 +1310,12 @@ export async function evaluateActiveExperiments(sb: SupabaseClient, opts: Evalua
     } catch (err) {
       res.errors.push("judge " + id + ": " + errText(err));
       res.rows.push({ experiment_id: id, sku, lever: String(e.lever), is_test: isTest, action: "hold", outcome: null, closed_reason: null, contamination_reason: null, settlement_grace_until: null, error: errText(err) });
+      continue;
+    }
+
+    // Plan 67 (old phase 6): rules_version = 2 rows are judged by the stop core + loader.
+    if (V2_COLS && isV2Row(e)) {
+      await reviewV2Row(sb, e, j, { now, dryRun, isTest, flags, sellable, orders: ordersBySku.get(sku) ?? [], scores: scores.get(sku) ?? {}, res });
       continue;
     }
 
@@ -1406,6 +1656,16 @@ export async function proposeOrMatchExperiment(
   input: ProposeExperimentInput,
 ): Promise<ProposeExperimentResult> {
   if (!matchedId) return proposeExperiment(sb, input);
+  // Plan 67 start gate for a matched (waiting) proposal: a refusal logs visibility_first and starts nothing.
+  {
+    const mf = (input.policy_flags ?? {}) as Record<string, unknown>;
+    const sg = await startGateForWrite(sb, {
+      sku: String(input.sku ?? "").trim(), lever: input.lever, change_text: input.change_text,
+      change_kind: mf.listing_lever ?? mf.edit ?? null, platform: input.platform ?? "ebay", is_test: input.is_test === true,
+      source: "matched_proposal",
+    });
+    if (!sg.allowed) return { ok: false, refused: "visibility_first", decision_id: sg.decision_id, detail: VISIBILITY_FIRST };
+  }
   const want = canonicalLever(input.lever);
   const { data, error } = await sb
     .from("brain_experiments")

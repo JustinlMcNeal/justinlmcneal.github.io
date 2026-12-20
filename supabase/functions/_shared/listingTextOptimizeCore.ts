@@ -183,7 +183,6 @@ export function checkEligibility(c: Candidate | null | undefined, nowMs: number)
   if (DENY_CODES.includes(str(c.code).toUpperCase())) return { ok: false, reason: "do_not_list_code" };
   if (c.ebay_do_not_list !== false) return { ok: false, reason: c.ebay_do_not_list === true ? "ebay_do_not_list" : "do_not_list_unknown" };
   if (c.site_only_backorder !== false && c.site_only_backorder !== null && c.site_only_backorder !== undefined) return { ok: false, reason: "site_only_backorder" };
-  if (str(c.ebay_item_group_key)) return { ok: false, reason: "variation_group" };
   const q = num(c.sellable_qty);
   if (q === null || q <= 0) return { ok: false, reason: "no_stock" };
   if (c.has_open_experiment) return { ok: false, reason: "open_experiment" };
@@ -476,11 +475,14 @@ export interface CloseInput {
   championText?: unknown;
   championProfitPerUnit?: number | string | null;
   nowMs: number;
+  /** Plan 67: brain_experiments.closed_reason; the new v2 reasons change the settle action. */
+  closedReason?: unknown;
 }
 
 export type CloseOutcome =
-  | { action: "restore"; restoreText: string; recordLost: true; autoRevert: true; nextChallengeAtMs: number }
-  | { action: "skip_restore"; reason: "edited_elsewhere"; recordLost: true }
+  | { action: "restore"; restoreText: string; recordLost: boolean; autoRevert: true; nextChallengeAtMs: number }
+  | { action: "skip_restore"; reason: "edited_elsewhere"; recordLost: boolean }
+  | { action: "stay"; recordLost: false; nextChallengeAtMs: number }
   | { action: "champion"; championText: string; profitPerUnit: number | null; nextChallengeAtMs: number }
   | { action: "rest"; nextChallengeAtMs: number };
 
@@ -498,8 +500,31 @@ export function championDue(nextChallengeAt: unknown, nowMs: number): boolean {
  * Decide what happens when a pipeline experiment closes.
  * Restores happen only when live text still equals the text we wrote; otherwise skip (edited_elsewhere).
  */
+/**
+ * Plan 67 (phase 4, old 9): settle action for the new closed_reason values, else null (v1 rules).
+ * target_keep -> champion; neutral_keep -> stay (current text stays live, not champion, not lost);
+ * neutral_revert -> restore the previous text, not lost; not_enough_traffic -> stay (neither), and the
+ * next start on that listing goes through the start gate like any other start.
+ */
+export function dataStopSettle(closedReason: unknown): "champion" | "stay" | "restore_not_lost" | null {
+  const r = str(closedReason).toLowerCase();
+  if (r === "target_keep") return "champion";
+  if (r === "neutral_keep" || r === "not_enough_traffic") return "stay";
+  if (r === "neutral_revert") return "restore_not_lost";
+  return null;
+}
+
 export function decideOnClose(i: CloseInput): CloseOutcome {
   const next = restUntil(i.nowMs);
+  const ds = dataStopSettle(i.closedReason);
+  if (ds === "stay") return { action: "stay", recordLost: false, nextChallengeAtMs: next };
+  if (ds === "restore_not_lost") {
+    const back = i.isChallenger && str(i.championText) ? i.championText : i.beforeText;
+    return sameText(i.liveText, i.afterText)
+      ? { action: "restore", restoreText: str(back), recordLost: false, autoRevert: true, nextChallengeAtMs: next }
+      : { action: "skip_restore", reason: "edited_elsewhere", recordLost: false };
+  }
+  if (ds === "champion") return { action: "champion", championText: str(i.afterText), profitPerUnit: num(i.trialProfitPerUnit), nextChallengeAtMs: next };
   const restore = (text: unknown): CloseOutcome =>
     sameText(i.liveText, i.afterText)
       ? { action: "restore", restoreText: str(text), recordLost: true, autoRevert: true, nextChallengeAtMs: next }

@@ -5,7 +5,7 @@
  * real photo when the live set is thin; settle leaves brighten-only keep / inconclusive challengable.
  *
  * brain-safe-act mode "image_auto" (cron secret or exact service key only; checked in brain-safe-act):
- *   { action: "pick" }                 rank eligible single-SKU eBay listings (cap 3), read only
+ *   { action: "pick" }                 rank eligible eBay listings, including variation groups (cap 3), read only
  *   { action: "write", product_id }    ONE reorder, crop, brighten or append (thin set) of the listing's own real photos
  *   { action: "settle" }               closed image experiments -> champion / rest / restore (+ site restore)
  *   { action: "restore", trial_id }    restore a forward trial's before set (smoke / manual undo)
@@ -14,11 +14,14 @@
  * Real item photos only: every output pixel comes from one real photo of that item (live eBay set or
  * brain_image_originals / site gallery of the same product). Allowed: reorder, crop, brightness, resize,
  * JPEG encode. Never generation, inpainting, background change, recolor, text, logos or watermarks; no
- * image generator is ever called and nothing is spent. Frozen coins KK-0067, KK-0069, KK-0067-0069B,
+ * image generator is ever called and nothing is spent. Frozen adult coins KK-0025, KK-0034, KK-0034B, KK-0054,
  * ebay_do_not_list and backorder / hack-order SKUs are never touched (fail closed).
  *
- * eBay route is injected (brain-safe-act callImageListing: get_item / update_item only). update_item sends
- * exactly { sku, product: { imageUrls, quantity } } with the live quantity read by get_item.
+ * eBay route is injected (brain-safe-act callImageListing). Single SKUs use get_item / update_item and
+ * send exactly { sku, product: { imageUrls, quantity } } with the live quantity read by get_item.
+ * Variation groups read and write the shared group gallery through get_item_group / update_item_group,
+ * keeping the live title, description, aspects, variant SKUs and variesBy. A missing parent ebay_sku
+ * uses the product code as identity. Manual image_confirm stays on single-SKU listings.
  * New JPEG files go to the public "products" bucket under brain-photo-optimizer/<product_id>/; originals
  * are kept. Site copy writes catalog_image_url, primary_image_url, catalog_hover_url (the 2026-12-10 field
  * map; gallery rows untouched) when the product is site-active and image_sync_site_from_ebay is on; site
@@ -60,9 +63,10 @@ import {
   siteCopyAllowed,
 } from "./listingPhotoOptimizeCore.ts";
 import { buildImageUpdateBody, currentUrlsFromDb, readLiveImages } from "./brainImageAct.ts";
-import { checkDoNotList, checkNotGrouped, loadListingGuardRow } from "./brainListingGuard.ts";
+import { checkDoNotList, loadListingGuardRow } from "./brainListingGuard.ts";
 import { checkActGate, countActWritesToday, easternDayStartIso, hasGlobalCap, loadGovernorState } from "./brainGovernor.ts";
-import { activateExperiment, gateOpenExperimentForWrite, loadSellableByProductId, loadSkuScores, proposeOrMatchExperiment, windowFor } from "./brainExperiment.ts";
+import { applyScaledDailyCap, contentDailyCap, countActiveEbayListings } from "./optimizerDailyCap.ts";
+import { activateExperiment, gateOpenExperimentForWrite, loadSellableByProductId, loadSkuScores, proposeOrMatchExperiment, startGateForWrite, windowFor } from "./brainExperiment.ts";
 import { insertDecision } from "./brainLog.ts";
 
 // ---------------------------------------------------------------------------
@@ -98,7 +102,7 @@ export type PhotoEncoder = (src: Uint8Array, edit: EditOp) => Promise<EncodedPho
 export type ImageAutoDeps = {
   // deno-lint-ignore no-explicit-any
   service: any;
-  /** brain-safe-act callImageListing (get_item / update_item only). */
+  /** brain-safe-act callImageListing (image_auto actions). */
   callManageListing: (body: Record<string, unknown>) => Promise<ManageResult>;
   fetchImpl?: typeof fetch;
   encode?: PhotoEncoder;
@@ -223,8 +227,11 @@ export async function loadForwardGate(service: any, isTest: boolean, nowMs: numb
   const c = await countActWritesToday(service, ACT_TYPE, easternDayStartIso(now), hasGlobalCap(state));
   const counts = c.ok ? { used: c.used, globalUsed: c.globalUsed } : null;
   const g = checkActGate(gateState, ACT_TYPE, counts);
-  if (!g.ok) return { ok: false, code: g.code, reason: g.message };
-  return { ok: true, flags, cap: { used: g.used, limit: g.cap, remaining: g.remaining, flag_bypassed_for_test: !flags.ebay && isTest } };
+  const active = await countActiveEbayListings(service);
+  if (active === null) return { ok: false, code: "catalog_count_unavailable", reason: "Could not count active eBay listings, so the write is refused." };
+  const scaled = applyScaledDailyCap(g, state.settings.daily_caps?.[ACT_TYPE], contentDailyCap(active), counts?.used ?? null);
+  if (!scaled.ok) return { ok: false, code: scaled.code, reason: scaled.reason };
+  return { ok: true, flags, cap: { used: scaled.used, limit: scaled.limit, remaining: scaled.remaining, active_listings: active, flag_bypassed_for_test: !flags.ebay && isTest } };
 }
 
 /** Restores protect profit: kill switch only (no flag, cap). */
@@ -240,22 +247,92 @@ async function loadRestoreGate(service: any, nowMs: number): Promise<{ ok: true;
 // eBay read / write
 // ---------------------------------------------------------------------------
 
-type Live = { ok: true; imageUrls: string[]; quantity: number } | { ok: false; code: string; detail: string };
+type GroupPhoto = { key: string; title: string; description: string; aspects: unknown; variantSKUs: string[]; variesBy: unknown };
+type Live = { ok: true; imageUrls: string[]; quantity: number; group?: GroupPhoto } | { ok: false; code: string; detail: string };
 
-async function getLive(deps: ImageAutoDeps, sku: string): Promise<Live> {
+const IMAGE_AUTO_ACTIONS = ["get_item", "update_item", "get_item_group", "update_item_group"] as const;
+
+/** image_auto may read/write a variation group gallery. Manual image_confirm stays on checkImageEbayAction. */
+export function checkImageAutoEbayAction(action: unknown): { ok: true } | { ok: false; reason: string } {
+  const a = str(action);
+  if (!(IMAGE_AUTO_ACTIONS as readonly string[]).includes(a)) return { ok: false, reason: "ebay_action_not_allowed:" + (a || "(none)") };
+  return { ok: true };
+}
+
+function listingIdentity(ebaySku: unknown, code: unknown): string {
+  return str(ebaySku) || str(code);
+}
+
+function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((u): u is string => typeof u === "string" && !!u.trim()).map((u) => u.trim()) : [];
+}
+
+function readGroupLive(resp: unknown, key: string): Live {
+  const r = resp as { success?: unknown; itemGroup?: Record<string, unknown>; error?: unknown } | null;
+  if (!r || r.success !== true || !r.itemGroup || typeof r.itemGroup !== "object") {
+    return { ok: false, code: "get_item_group_failed", detail: clip(r?.error ?? "no item group", 300) };
+  }
+  const g = r.itemGroup;
+  const variantSKUs = stringList(g.variantSKUs);
+  const title = str(g.title);
+  if (!variantSKUs.length || !title) return { ok: false, code: "group_snapshot_incomplete", detail: key };
+  return {
+    ok: true,
+    imageUrls: [...new Set(stringList(g.imageUrls))],
+    quantity: 1,
+    group: {
+      key,
+      title,
+      description: g.description == null ? "" : String(g.description),
+      aspects: g.aspects ?? {},
+      variantSKUs,
+      variesBy: g.variesBy ?? {},
+    },
+  };
+}
+
+async function getLive(deps: ImageAutoDeps, sku: string, groupKey = ""): Promise<Live> {
+  if (groupKey) {
+    const r = await deps.callManageListing({ action: "get_item_group", inventoryItemGroupKey: groupKey });
+    return readGroupLive(r.threw ? { success: false, error: r.threw } : r.data, groupKey);
+  }
   const r = await deps.callManageListing({ action: "get_item", sku });
   const live = readLiveImages(r.threw ? { success: false, error: r.threw } : r.data);
   if (!live.ok) return { ok: false, code: live.code, detail: clip(live.detail ?? live.reason, 300) };
   return live;
 }
 
-async function writeSet(deps: ImageAutoDeps, sku: string, imageUrls: string[], quantity: number): Promise<{ ok: true } | { ok: false; error: string }> {
+async function writeSet(deps: ImageAutoDeps, sku: string, imageUrls: string[], quantity: number, live?: Extract<Live, { ok: true }>): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (live?.group) {
+    const g = live.group;
+    const body = {
+      action: "update_item_group",
+      inventoryItemGroupKey: g.key,
+      title: g.title,
+      description: g.description,
+      imageUrls,
+      aspects: g.aspects,
+      variantSKUs: g.variantSKUs,
+      variesBy: g.variesBy,
+    };
+    const allowed = checkImageAutoEbayAction(body.action);
+    if (!allowed.ok) return { ok: false, error: allowed.reason };
+    const r = await deps.callManageListing(body);
+    if (r.threw) return { ok: false, error: clip(r.threw, 300) };
+    if (r.httpStatus < 200 || r.httpStatus >= 300 || r.data?.success === false) return { ok: false, error: clip("HTTP " + r.httpStatus + " " + str(r.data?.error), 300) };
+    return { ok: true };
+  }
   const built = buildImageUpdateBody({ sku, imageUrls, quantity });
   if (!built.ok) return { ok: false, error: built.code };
   const r = await deps.callManageListing(built.body as unknown as Record<string, unknown>);
   if (r.threw) return { ok: false, error: clip(r.threw, 300) };
   if (r.httpStatus < 200 || r.httpStatus >= 300 || r.data?.success === false) return { ok: false, error: clip("HTTP " + r.httpStatus + " " + str(r.data?.error), 300) };
   return { ok: true };
+}
+
+async function productGroupKey(service: ImageAutoDeps["service"], productId: string): Promise<{ sku: string; groupKey: string }> {
+  const pr = await service.from("products").select("code, ebay_sku, ebay_item_group_key").eq("id", productId).maybeSingle();
+  return { sku: listingIdentity(pr.data?.ebay_sku, pr.data?.code), groupKey: str(pr.data?.ebay_item_group_key) };
 }
 
 // ---------------------------------------------------------------------------
@@ -585,7 +662,7 @@ export async function runImageAutoPick(deps: ImageAutoDeps, b: Record<string, un
   const products = (pr.data ?? []) as any[];
   const ids = products.map((p) => str(p.id));
   const stock = await loadSellableByProductId(service, ids);
-  const skus = products.map((p) => str(p.ebay_sku)).filter(Boolean);
+  const skus = [...new Set(products.flatMap((p) => [str(p.ebay_sku), str(p.code)]).filter(Boolean))];
   const [open, gal, champs, scores, impact] = await Promise.all([
     service.from("brain_experiments").select("id, sku, lever, status").in("status", ["proposed", "active"]).eq("is_test", false).in("sku", skus.length ? skus : ["-"]),
     service.from("product_gallery_images").select("product_id, url, position, is_active").in("product_id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]),
@@ -617,17 +694,20 @@ export async function runImageAutoPick(deps: ImageAutoDeps, b: Record<string, un
     const e = ebayEligible(row, effective);
     if (!e.ok) { skipped[e.reason] = (skipped[e.reason] ?? 0) + 1; continue; }
     if (!canChallenge(champBy.get(str(p.id)) ?? null, nowMs)) { skipped.champion_resting = (skipped.champion_resting ?? 0) + 1; continue; }
-    const sc = (scores as Map<string, Record<string, unknown>>).get(str(p.ebay_sku)) ?? {};
+    const ident = listingIdentity(p.ebay_sku, p.code);
+    const sc = (scores as Map<string, Record<string, unknown>>).get(str(p.ebay_sku)) ?? (scores as Map<string, Record<string, unknown>>).get(str(p.code)) ?? {};
     const tk = impact.traffic.get(normSku(p.code)) ?? impact.traffic.get(normSku(p.ebay_sku)) ?? null;
     rows.push({
-      product_id: p.id, sku: p.ebay_sku, ebay_score: sc.score_ebay ?? sc.score_overall ?? null, trailing_profit_per_unit: null,
+      product_id: p.id, sku: ident, ebay_score: sc.score_ebay ?? sc.score_overall ?? null, trailing_profit_per_unit: null,
       // Plan 62 rank inputs: 30d traffic (null = unmeasured), DB live photo count, plan 61 photo cause.
       impressions: tk ? tk.impressions : null, views: tk ? tk.views : null,
       live_photo_count: Array.isArray(row.photo_urls) ? row.photo_urls.length : null,
       photo_cause: impact.cause.has(normSku(p.code)) || impact.cause.has(normSku(p.ebay_sku)),
     });
   }
-  const cap = Math.min(MAX_WRITES_PER_NIGHT, Math.max(0, Math.floor(num(b.limit) ?? MAX_WRITES_PER_NIGHT)));
+  const scaledCap = contentDailyCap(products.length);
+  const requested = Math.floor(num(b.limit) ?? scaledCap);
+  const cap = Math.min(scaledCap, Math.max(0, requested));
   const picks = rankAndCap(rows, cap, { impressionFloor: IMPRESSION_FLOOR }).map((r) => ({ ...r, ctr: ctrOf(r, IMPRESSION_FLOOR) }));
   return { status: 200, body: { ok: true, mode: IMAGE_AUTO_MODE, action: "pick", flag_ebay: flags.ebay, considered: products.length, eligible: rows.length, picks, skipped, rank: "plan62_ctr_thin_cause_score", ...(impact.notes.length ? { impact_notes: impact.notes } : {}) } };
 }
@@ -655,15 +735,16 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
   const guard = await loadListingGuardRow(service, productId);
   const dnl = checkDoNotList(guard);
   if (!dnl.ok) return refusal("write", "do_not_list", "On the eBay do-not-list or the flag is unreadable; nothing changed.", { ...base, detail: dnl.reason });
-  const grp = checkNotGrouped(guard.row);
-  if (!grp.ok) return refusal("write", "variation_group", "Variation-group listings are skipped.", base);
   const pr = await service.from("products")
     .select("id, code, ebay_sku, ebay_status, ebay_do_not_list, ebay_item_group_key, site_only_backorder, catalog_image_url, primary_image_url, catalog_hover_url")
     .eq("id", productId).maybeSingle();
   if (pr.error || !pr.data) return refusal("write", "product_lookup_failed", "Could not read the product.", base);
   const product = pr.data;
-  const sku = str(product.ebay_sku);
+  const sku = listingIdentity(product.ebay_sku, product.code);
+  const groupKey = str(product.ebay_item_group_key);
   base.sku = sku;
+  if (!sku) return refusal("write", "no_ebay_sku", "This product has no eBay SKU or product code.", base);
+  if (groupKey) base.ebay_item_group_key = groupKey;
   if (isFrozenCoin(product.code) || isFrozenCoin(sku)) return refusal("write", "frozen_coin", "Frozen coin listings are never touched.", base);
 
   // 3) Context: stock, open experiments, lost fingerprints, real photo pool.
@@ -682,7 +763,7 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
   if (!canChallenge(champ.data ?? null, nowMs)) return refusal("write", "champion_resting", "The champion photo set is resting.", base);
 
   // 4) get_item (live set + quantity) before anything is built or written.
-  const live = await getLive(deps, sku);
+  const live = await getLive(deps, sku, groupKey);
   if (!live.ok) return refusal("write", "get_item_failed", "Could not read the live eBay listing; nothing changed.", { ...base, detail: live.code });
   const elig = ebayEligible({
     sku: product.code, ebay_sku: sku, ebay_status: product.ebay_status, ebay_do_not_list: product.ebay_do_not_list,
@@ -723,8 +804,15 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
   if (Object.keys(cropGuard).length) base.crop_guard = cropGuard;
   const role = champ.data ? "challenger" : "initial";
   const editList = editListFor(plan.edit);
-  const dedupeKey = "photo:fwd:" + productId + ":" + plan.fingerprint + (isTest ? ":test:" + nowMs : "");
-  base.edit = plan.edit;
+  // Plan 67 start gate (click): refuse before any trial or write.
+  {
+    const sg = await startGateForWrite(deps.service, {
+      sku: expSku, lever: EXPERIMENT_LEVER, change_kind: str(plan.edit.op), platform: "ebay", is_test: isTest,
+      source: IMAGE_AUTO_MODE, log: !dryRun,
+    });
+    if (!sg.allowed) return refusal("write", "visibility_first", "Start gate: this listing is too quiet to reach the data target within 30 days; routed to visibility first. Nothing changed.", { ...base, hold_reason: "visibility_first", projected_days: sg.projected_days, written: false });
+  }
+  const dedupeKey = "photo:fwd:" + productId + ":" + plan.fingerprint + (isTest ? ":test:" + nowMs : "");  base.edit = plan.edit;
   base.role = role;
   if (dryRun) return { status: 200, body: { ok: true, mode: IMAGE_AUTO_MODE, action: "write", written: false, preview: true, ...base, source_url: plan.source_url, before_urls: live.imageUrls } };
 
@@ -787,7 +875,7 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
   const afterFp = setFingerprint(afterUrls);
 
   // 8) ONE update_item: new image set + live quantity only.
-  const w = await writeSet(deps, sku, afterUrls, live.quantity);
+  const w = await writeSet(deps, sku, afterUrls, live.quantity, live);
   if (!w.ok) {
     await service.from("brain_act_log").insert({ act_type: ACT_TYPE, product_id: productId, sku, lever: EXPERIMENT_LEVER, status: "failed", error: w.error, created_by: null });
     await patchTrial(service, trialId, { status: "failed", output_format: (op === "reorder" || op === "append") ? null : OUTPUT_FORMAT, after_urls: afterUrls, last_error: w.error, attempt_count: 1 }, errors);
@@ -796,7 +884,7 @@ export async function runImageAutoWrite(deps: ImageAutoDeps, b: Record<string, u
   const writtenAt = isoAt((deps.now ?? Date.now)());
 
   // 9) Read back, before/after log, experiment, site copy.
-  const back = await getLive(deps, sku);
+  const back = await getLive(deps, sku, groupKey);
   const readBackOk = back.ok && setFingerprint(back.imageUrls) === afterFp;
   const { data: actRow, error: actErr } = await service.from("brain_act_log").insert({
     act_type: ACT_TYPE, product_id: productId, sku, lever: EXPERIMENT_LEVER, status: "applied", error: null, created_by: null,
@@ -866,14 +954,15 @@ async function restoreTrial(
   errors: string[],
 ): Promise<Record<string, unknown>> {
   const service = deps.service;
-  const sku = str(t.sku);
+  const target = await productGroupKey(service, str(t.product_id));
+  const sku = listingIdentity(t.sku, target.sku);
   if (isFrozenCoin(sku)) return { restored: false, code: "frozen_coin" };
-  const live = await getLive(deps, sku);
+  const live = await getLive(deps, sku, target.groupKey);
   if (!live.ok) return { restored: false, code: "get_item_failed" };
   const can = canRestore(live.imageUrls, t.after_urls, restoreUrls);
   if (!can.ok) return { restored: false, code: can.reason };
   if (dryRun) return { restored: false, would_restore: restoreUrls };
-  const w = await writeSet(deps, sku, restoreUrls, live.quantity);
+  const w = await writeSet(deps, sku, restoreUrls, live.quantity, live);
   const nowMs = (deps.now ?? Date.now)();
   await service.from("brain_act_log").insert({
     act_type: RESTORE_ACT_TYPE, product_id: t.product_id, sku, lever: EXPERIMENT_LEVER, status: w.ok ? "applied" : "failed",
@@ -881,7 +970,7 @@ async function restoreTrial(
     before_text: JSON.stringify(live.imageUrls), after_text: JSON.stringify(restoreUrls),
   });
   if (!w.ok) return { restored: false, code: "restore_write_failed", detail: w.error };
-  const back = await getLive(deps, sku);
+  const back = await getLive(deps, sku, target.groupKey);
   const readBack = back.ok && setFingerprint(back.imageUrls) === setFingerprint(restoreUrls);
   const rt = await service.from(TRIALS_TABLE).insert({
     product_id: t.product_id, sku, channel: "ebay", kind: "restore", role: "restore", status: readBack ? "restored" : "readback_failed",

@@ -10,7 +10,8 @@
 // (same path as the p6 live proof). Logged as ebay_bundle_discount lever multi_buy with undo + a plan 45 experiment.
 // deno-lint-ignore-file no-explicit-any
 import { loadGovernorState } from "./brainGovernor.ts";
-import { loadSellableByProductId } from "./brainExperiment.ts";
+import { loadSellableByProductId, startGateForWrite } from "./brainExperiment.ts";
+import { v2ActivationFields } from "./brainExperimentStopReview.ts";
 import { conservativeLabelUsd, conservativeLandedUsd } from "./brainPriceFloor.ts";
 import { loadPaidLabelBySku, paidLabelForSku } from "./brainPaidLabel.ts";
 import { isFrozenCoin } from "./brainReviveCore.ts";
@@ -227,7 +228,11 @@ export async function runQtyMultiBuyAuto(sb: Sb, opts: {
       if (opts.cronSecret) headers["x-cron-secret"] = opts.cronSecret;
       for (const { p, plan } of plans) {
         if (plan.status !== "plan" || plan.floor_ok !== true) continue;
-        const tiers = volumeTiers(plan);
+        // Plan 67 start gate (money): refuse before the volume discount is created; log visibility_first.
+        {
+          const sg = await startGateForWrite(sb, { sku: p.code, lever: "multi_buy", platform: "ebay", source: "multi_buy_auto" });
+          if (!sg.allowed) { M.skip_reasons.visibility_first = (M.skip_reasons.visibility_first ?? 0) + 1; continue; }
+        }        const tiers = volumeTiers(plan);
         try {
           const res = await fetch(opts.supabaseUrl + "/functions/v1/ebay-manage-listing", { method: "POST", headers,
             body: JSON.stringify({ action: "create_volume_discount", listingId: p.ebay_listing_id, productCode: p.code, tiers }) });
@@ -257,7 +262,8 @@ export async function runQtyMultiBuyAuto(sb: Sb, opts: {
               before_patch: { multi_buy: null }, after_patch: { tier, pct, promotion_id: promoId }, status: "active", act_log_id: actId,
               started_at: now.toISOString(), window_days: MULTI_BUY_WINDOW_DAYS,
               window_ends_at: new Date(now.getTime() + MULTI_BUY_WINDOW_DAYS * 86400000).toISOString(),
-              policy_flags: { plan: "brain/58", source: "multi_buy_auto", channel: "ebay", fingerprint: p.code + "|multi_buy|" + tier + "|" + pct, undo }, is_test: false });
+              policy_flags: { plan: "brain/58", source: "multi_buy_auto", channel: "ebay", fingerprint: p.code + "|multi_buy|" + tier + "|" + pct, undo }, is_test: false,
+                ...(v2ActivationFields({ lever: "multi_buy", platform: "ebay" }, now.toISOString()) ?? {}) });
           } catch (e) { M.errors.push(p.code + ": " + errText(e)); }
           M.written.push({ sku: p.code, promotion_id: promoId, tier, pct, act_log_id: actId, experiment_id: expId });
         } catch (e) { M.errors.push(p.code + ": " + errText(e)); }

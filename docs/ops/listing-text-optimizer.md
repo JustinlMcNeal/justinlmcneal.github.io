@@ -66,3 +66,7 @@ The manual `ebay_listing_text` flag, cap and the plan 14 preview, Confirm and Un
 
 - [ ] [RISK] eBay may penalize frequent revisions: kept to one forward revision per listing per 14 days and 3 writes a night.
 - [ ] [RISK] A model draft can be wrong: validation refuses unsafe or inaccurate text and there is no template fallback.
+
+## Data-based experiment stops (plan 67)
+
+Text experiments close on data (40 clicks for titles, 200 views for descriptions). Settle reads the new close reasons: target_keep crowns a champion; neutral_keep and not_enough_traffic leave the text live, not champion, not lost. See [experiment-data-stops.md](experiment-data-stops.md).

@@ -46,7 +46,8 @@ check("ebay allowed when armed, off when seed", () => C.channelAllowed("ebay", A
 check("unknown channel refused", () => rej(C.channelAllowed("tiktok", ALL_ON), "unknown_channel"));
 
 // Frozen coins
-check("frozen coin SKUs", () => C.isFrozenCoin("KK-0067") && C.isFrozenCoin("kk-0069") && C.isFrozenCoin(" KK-0067-0069B ") && C.isFrozenCoin("KK-0069-RED"));
+check("frozen adult coin SKUs", () => C.isFrozenCoin("KK-0025") && C.isFrozenCoin("kk-0034") && C.isFrozenCoin(" KK-0034B ") && C.isFrozenCoin("KK-0054"));
+check("sellable coins not frozen", () => !C.isFrozenCoin("KK-0067") && !C.isFrozenCoin("KK-0069") && !C.isFrozenCoin("KK-0067-0069B"));
 check("frozen by listing id", () => C.isFrozenCoin("KK-0100", "123456", ["123456"]));
 check("empty SKU fails closed", () => C.isFrozenCoin("") && C.isFrozenCoin(null));
 check("normal SKU not frozen", () => !C.isFrozenCoin("KK-0100") && !C.isFrozenCoin("KK-00670"));
@@ -56,13 +57,15 @@ const P = ["https://x.supabase.co/storage/v1/object/public/products/a/1.jpg", "h
 const ROW = { sku: "KK-0100", ebay_sku: "KK-0100", ebay_item_id: "999", ebay_status: "active", ebay_do_not_list: false, ebay_item_group_key: null, sellable_qty: 2, open_experiment: false, photo_urls: P };
 check("eligible baseline", () => C.ebayEligible(ROW, ARMED).ok);
 check("flag off", () => rej(C.ebayEligible(ROW, SEED), "flag_off_ebay"));
-check("coin refused", () => rej(C.ebayEligible({ ...ROW, sku: "KK-0067", ebay_sku: "KK-0067" }, ARMED), "frozen_coin") && rej(C.ebayEligible({ ...ROW, sku: "KK-0067-0069B" }, ARMED), "frozen_coin"));
+check("adult coin refused", () => rej(C.ebayEligible({ ...ROW, sku: "KK-0025", ebay_sku: "KK-0025" }, ARMED), "frozen_coin") && rej(C.ebayEligible({ ...ROW, sku: "KK-0034B" }, ARMED), "frozen_coin"));
+check("sellable coin eligible", () => C.ebayEligible({ ...ROW, sku: "KK-0067", ebay_sku: "KK-0067" }, ARMED).ok);
 check("coin refused by item id", () => rej(C.ebayEligible(ROW, ARMED, ["999"]), "frozen_coin"));
 check("not active", () => rej(C.ebayEligible({ ...ROW, ebay_status: "ended" }, ARMED), "not_active"));
-check("no ebay_sku", () => rej(C.ebayEligible({ ...ROW, ebay_sku: "" }, ARMED), "no_ebay_sku"));
+check("no ebay_sku and no sku", () => rej(C.ebayEligible({ ...ROW, ebay_sku: "", sku: "" }, ARMED), "no_ebay_sku"));
+check("group with product code and no parent ebay_sku stays eligible", () => C.ebayEligible({ ...ROW, ebay_sku: "", sku: "KK-0016", ebay_item_group_key: "KK-0016-GROUP" }, ARMED).ok);
 check("DO-NOT-LIST true or null refused", () => rej(C.ebayEligible({ ...ROW, ebay_do_not_list: true }, ARMED), "do_not_list") && rej(C.ebayEligible({ ...ROW, ebay_do_not_list: null }, ARMED), "do_not_list"));
 check("backorder / hack-order refused", () => rej(C.ebayEligible({ ...ROW, is_backorder: true }, ARMED), "backorder_site_only") && rej(C.ebayEligible({ ...ROW, fulfillment_type: "hack_order" }, ARMED), "backorder_site_only"));
-check("variation group refused", () => rej(C.ebayEligible({ ...ROW, ebay_item_group_key: "G1" }, ARMED), "variation_group"));
+check("variation group stays eligible", () => C.ebayEligible({ ...ROW, ebay_item_group_key: "G1" }, ARMED).ok);
 check("no stock refused", () => rej(C.ebayEligible({ ...ROW, sellable_qty: 0 }, ARMED), "no_stock") && rej(C.ebayEligible({ ...ROW, sellable_qty: null }, ARMED), "no_stock"));
 check("open experiment refused", () => rej(C.ebayEligible({ ...ROW, open_experiment: true }, ARMED), "open_experiment"));
 check("no photos refused", () => rej(C.ebayEligible({ ...ROW, photo_urls: [] }, ARMED), "no_photos"));
@@ -107,8 +110,8 @@ check("repeat of live set rejected", () => rej(C.checkCandidate({ ...CAND, after
 check("set fingerprint is order-sensitive and query-insensitive", () => C.setFingerprint(P) === C.setFingerprint(P.map((u) => u + "?v=2")) && C.setFingerprint(P) !== C.setFingerprint([P[1], P[0], P[2]]));
 check("edit fingerprint differs by op/params/source", () => { const a = C.editFingerprint({ op: "brighten", params: { factor: 1.12 } }, P[0]); return a === C.editFingerprint({ op: "brighten", params: { factor: 1.12 } }, P[0]) && a !== C.editFingerprint({ op: "brighten", params: { factor: 1.2 } }, P[0]) && a !== C.editFingerprint({ op: "brighten", params: { factor: 1.12 } }, P[1]); });
 check("chooseEdit returns exactly one change (plan 62: reorder first)", () => { const c = C.chooseEdit(P); return c && c.edit.op === "reorder" && c.source_url === P[1] && eq(C.applyReorder(P, c.edit.params.order), [P[1], P[0], P[2]]) && C.validateEditList([c.edit], 3).ok; });
-check("chooseEdit skips lost fingerprints", () => { const a = C.chooseEdit(P); const b = C.chooseEdit(P, [a.fingerprint]); const d = C.chooseEdit(P, [a.fingerprint, b.fingerprint]); return b.edit.op === "crop" && d.edit.op === "brighten" && d.source_url === P[0]; });
-check("chooseEdit null when all lost or no photos", () => { const a = C.chooseEdit([P[0]]); const b = C.chooseEdit([P[0]], [a.fingerprint]); return C.chooseEdit([P[0]], [a.fingerprint, b.fingerprint]) === null && C.chooseEdit([]) === null; });
+check("chooseEdit skips lost fingerprints", () => { const a = C.chooseEdit(P); const b = C.chooseEdit(P, [a.fingerprint]); const d = C.chooseEdit(P, [a.fingerprint, b.fingerprint]); return b.edit.op === "crop" && d === null; }); // plan 67: brighten retired
+check("chooseEdit null when all lost or no photos", () => { const a = C.chooseEdit([P[0]]); const b = C.chooseEdit([P[0]], [a.fingerprint]); return a.edit.op === "crop" && b === null && C.chooseEdit([]) === null; }); // plan 67: single photo offers only the crop (brighten retired)
 
 // Restore
 const AFTER = [OUT, P[1], P[2]];
@@ -128,7 +131,7 @@ check("isLost", () => C.isLost("a", ["a", "b"]) && !C.isLost("c", ["a"]));
 
 // Site copy
 check("site copy when sync on and site-active", () => C.siteCopyAllowed(SEED, { sku: "KK-0100", site_active: true }).ok);
-check("site copy refused when off / inactive / coin", () => rej(C.siteCopyAllowed({ ...SEED, siteFromEbay: false }, { sku: "KK-0100", site_active: true }), "site_sync_off") && rej(C.siteCopyAllowed(SEED, { sku: "KK-0100", site_active: false }), "not_site_active") && rej(C.siteCopyAllowed(SEED, { sku: "KK-0069", site_active: true }), "frozen_coin"));
+check("site copy refused when off / inactive / adult coin", () => rej(C.siteCopyAllowed({ ...SEED, siteFromEbay: false }, { sku: "KK-0100", site_active: true }), "site_sync_off") && rej(C.siteCopyAllowed(SEED, { sku: "KK-0100", site_active: false }), "not_site_active") && rej(C.siteCopyAllowed(SEED, { sku: "KK-0025", site_active: true }), "frozen_coin"));
 
 // Cap and ranking
 const ROWS = [
@@ -139,7 +142,7 @@ const ROWS = [
   { sku: "E", ebay_score: 10, trailing_profit_per_unit: null },
 ];
 check("rank lowest score then lowest profit, cap 3", () => eq(C.rankAndCap(ROWS).map((r) => r.sku), ["E", "C", "B"]));
-check("cap never exceeds 3", () => C.rankAndCap(ROWS, 10).length === 3 && C.rankAndCap(ROWS, 1).length === 1 && C.rankAndCap(ROWS, 0).length === 0);
+check("requested cap is honored up to the scaled ceiling", () => C.rankAndCap(ROWS, 10).length === ROWS.length && C.rankAndCap(ROWS, 1).length === 1 && C.rankAndCap(ROWS, 0).length === 0);
 
 // Health
 check("health dedupe key", () => C.healthDedupeKey("2026-12-14") === "listing-photo-optimize-fail:2026-12-14");
@@ -200,5 +203,25 @@ check("crop guard: blind 5% crop that crosses the subject is rejected by cropKee
   const r = C.safeBorderCrop(synth(W, H, [255, 255, 255], [8, 8, 139, 149]), W, H);
   return !C.cropKeepsContent({ x: 0.05, y: 0.05, w: 0.9, h: 0.9 }, { left: 8, top: 8, right: 139, bottom: 149 }, W, H) && (r.ok === false || C.cropKeepsContent(r.crop, r.content, W, H));
 });
+
+// Plan 67 phase 4 (old 8): brighten-only, secondary-photo reorder and unused-real append are retired as experiments.
+check("plan 67: proposed experiment edits are reorder (main-image swap) and crop only", () => eq([...C.PROPOSED_EXPERIMENT_EDITS], ["reorder", "crop"]) && eq([...C.RETIRED_EXPERIMENT_EDITS], ["brighten", "append"]));
+check("plan 67: chooseEdit never produces brighten, append or secondary reorder (all lost-set combinations, thin set, unused reals)", () => {
+  const U = "https://x.supabase.co/storage/v1/object/public/products/a/unused.jpg";
+  const seen = [];
+  for (const urls of [P, [P[0]], [P[0], P[1]], [P[0], P[1], P[2], OUT, U]]) {
+    let lost = [];
+    for (let k = 0; k < 8; k++) {
+      const c = C.chooseEdit(urls, lost, { unusedReals: [U, OUT], thinBar: 4 });
+      if (!c) break;
+      seen.push(c);
+      lost = [...lost, c.fingerprint];
+    }
+  }
+  return seen.length > 0 && seen.every((c) => (c.edit.op === "crop") || (c.edit.op === "reorder" && C.isMainImageSwap(c.edit.params.order)));
+});
+check("plan 67: isMainImageSwap false for a secondary-only reorder", () => C.isMainImageSwap([0, 2, 1]) === false && C.isMainImageSwap([1, 0, 2]) === true);
+check("plan 67: append stays valid for the coverage plan to reuse (validation + candidate check unchanged)", () => C.validateEditList([{ op: "append", params: { url: OUT } }], 3).ok && C.ALLOWED_OPS.includes("append"));
+
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

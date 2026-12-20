@@ -6,7 +6,8 @@
  * the read back, the trial / act / decision / experiment bookkeeping, and the restore + champion updates
  * when a pipeline experiment closes. No Deno, no node: imports, no URL imports (type-only SupabaseClient is
  * not needed: the client is passed in as `any`). Secrets (OpenAI key) and the eBay route
- * (callManageListing -> ebay-manage-listing get_item / update_item only) are injected by brain-safe-act.
+ * (callManageListing -> ebay-manage-listing get_item / update_item, or get_item_group /
+ * update_item_group for variation groups) are injected by brain-safe-act.
  *
  * Actions (body.action):
  *   write   (default) { product_id, lever?, after_text?, is_test?, dry_run? }
@@ -19,9 +20,11 @@
  *           text still equals after_text; cancels its still-active experiment.
  *
  * Hard rules kept here: do-not-list fails closed (products flag + brainListingGuard deny codes), no
- * site-only backorder, no variation group, no end/delete action, one text field per write (quantity is the
- * live quantity from get_item, never changed), never price / ads / images / aspects, never invent counts
- * (brief carries only data we hold; comps and traffic marked absent), no buyer names anywhere.
+ * site-only backorder, no end/delete action, one text field per write (quantity is the live quantity
+ * from get_item on a single SKU, never changed; group writes keep the live group fields and only
+ * replace the one text field), never price / ads, never invent counts (brief carries only data we
+ * hold; comps and traffic marked absent), no buyer names anywhere. Variation groups write through
+ * the inventory item group; a missing parent ebay_sku uses the product code as identity.
  */
 
 import {
@@ -46,16 +49,17 @@ import {
   type Verdict,
   writeDedupeKey,
 } from "./listingTextOptimizeCore.ts";
-import { checkDoNotList, checkEbayAction, checkNotGrouped, loadListingGuardRow } from "./brainListingGuard.ts";
+import { checkDoNotList, loadListingGuardRow } from "./brainListingGuard.ts";
 import { buildUpdateItemBody, readLiveListing } from "./brainListingAct.ts";
 import { checkActGate, countActWritesToday, easternDayStartIso, hasGlobalCap, loadGovernorState } from "./brainGovernor.ts";
+import { applyScaledDailyCap, contentDailyCap, countActiveEbayListings } from "./optimizerDailyCap.ts";
 import {
   activateExperiment,
   baselineFromOrders,
   loadSellableByProductId,
   loadSkuScores,
   loadWindowOrders,
-  gateOpenExperimentForWrite, proposeOrMatchExperiment,
+  gateOpenExperimentForWrite, proposeOrMatchExperiment, startGateForWrite,
   windowFor,
 } from "./brainExperiment.ts";
 import { insertDecision, transitionDecision } from "./brainLog.ts";
@@ -91,7 +95,7 @@ export type PolicyCheck = (i: { productId: string; sku: string; text: string; is
 export type ListingAutoDeps = {
   // deno-lint-ignore no-explicit-any
   service: any;
-  /** brain-safe-act callManageListing (guard-checked: get_item / update_item only). */
+  /** brain-safe-act callManageListing (guard-checked: listing_auto actions). */
   callManageListing: (body: Record<string, unknown>) => Promise<ManageResult>;
   /** Plan 27 policy guard on the drafted text (fail closed in the caller). Optional. */
   policyCheck?: PolicyCheck;
@@ -131,7 +135,66 @@ function defaultSleep(ms: number): Promise<void> {
 // Live listing read (both text fields + aspects + qty)
 // ---------------------------------------------------------------------------
 
-export type LiveText = { ok: true; title: string | null; description: string | null; aspects: unknown; quantity: number } | { ok: false; code: string; detail: string };
+export type GroupSnap = {
+  key: string;
+  title: string;
+  description: string;
+  imageUrls: string[];
+  aspects: unknown;
+  variantSKUs: string[];
+  variesBy: unknown;
+};
+
+export type LiveText =
+  | { ok: true; title: string | null; description: string | null; aspects: unknown; quantity: number; group?: GroupSnap }
+  | { ok: false; code: string; detail: string };
+
+const LISTING_AUTO_EBAY_ACTIONS = ["get_item", "update_item", "get_item_group", "update_item_group"] as const;
+
+/** listing_auto may read/write a variation group. Manual listing_confirm stays on checkEbayAction. */
+export function checkListingAutoEbayAction(action: unknown): { ok: true } | { ok: false; reason: string } {
+  const a = str(action);
+  if (!a) return { ok: false, reason: "ebay_action_missing" };
+  if (!(LISTING_AUTO_EBAY_ACTIONS as readonly string[]).includes(a)) return { ok: false, reason: "ebay_action_not_allowed:" + a };
+  return { ok: true };
+}
+
+export function listingIdentity(ebaySku: unknown, code: unknown): string {
+  return str(ebaySku) || str(code);
+}
+
+function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.map((x) => str(x)).filter(Boolean) : [];
+}
+
+function readLiveGroup(resp: unknown, key: string): LiveText {
+  const r = resp as { success?: unknown; itemGroup?: Record<string, unknown>; error?: unknown } | null;
+  if (!r || r.success !== true || !r.itemGroup || typeof r.itemGroup !== "object") {
+    return { ok: false, code: "get_item_group_failed", detail: clip(r?.error ?? "no item group", 300) };
+  }
+  const g = r.itemGroup;
+  const variantSKUs = stringList(g.variantSKUs);
+  if (!variantSKUs.length) return { ok: false, code: "group_variants_missing", detail: key };
+  const imageUrls = stringList(g.imageUrls);
+  const title = g.title == null ? null : String(g.title);
+  const description = g.description == null ? null : String(g.description);
+  return {
+    ok: true,
+    title,
+    description,
+    aspects: g.aspects ?? null,
+    quantity: 1,
+    group: {
+      key,
+      title: str(title),
+      description: description == null ? "" : description,
+      imageUrls,
+      aspects: g.aspects ?? {},
+      variantSKUs,
+      variesBy: g.variesBy ?? {},
+    },
+  };
+}
 
 export function readLiveText(resp: unknown): LiveText {
   const t = readLiveListing(resp, "ebay_title");
@@ -189,7 +252,7 @@ export async function writeFieldWithRetry(
   for (;;) {
     const built = buildUpdateItemBody({ sku: i.sku, lever: i.lever, afterText: i.afterText, quantity });
     if (!built.ok) return { ok: false, attempts: attempt, error: "unsafe_update_body: " + built.code };
-    const allowed = checkEbayAction(built.body.action);
+    const allowed = checkListingAutoEbayAction(built.body.action);
     if (!allowed.ok) return { ok: false, attempts: attempt, error: allowed.reason };
     const put = await deps.callManageListing(built.body as unknown as Record<string, unknown>);
     if (manageOk(put)) return { ok: true, attempts: attempt + 1, alreadyLive: false };
@@ -203,6 +266,72 @@ export async function writeFieldWithRetry(
     if (sameText(liveFieldText(re.live, i.lever), i.afterText)) return { ok: true, attempts: attempt, alreadyLive: true };
     quantity = re.live.quantity;
   }
+}
+
+/** get_item, or get_item_group when the product is a variation group. */
+export async function getListingLive(deps: ListingAutoDeps, sku: string, groupKey: string): Promise<{ live: LiveText; attempts: number }> {
+  if (!groupKey) return getItemWithRetry(deps, sku);
+  const sleep = deps.sleep ?? defaultSleep;
+  let attempt = 0;
+  for (;;) {
+    const r = await deps.callManageListing({ action: "get_item_group", inventoryItemGroupKey: groupKey });
+    if (manageOk(r)) return { live: readLiveGroup(r.data, groupKey), attempts: attempt + 1 };
+    const delay = retryDelayMs(failureStatus(r), attempt);
+    if (delay === null) {
+      return { live: { ok: false, code: "get_item_group_failed", detail: clip(r.threw ?? `HTTP ${r.httpStatus} ${str(r.data?.error)}`, 300) }, attempts: attempt + 1 };
+    }
+    await sleep(delay);
+    attempt++;
+  }
+}
+
+export async function writeGroupFieldWithRetry(
+  deps: ListingAutoDeps,
+  i: { lever: TextLever; afterText: string; live: Extract<LiveText, { ok: true }> },
+): Promise<{ ok: true; attempts: number; alreadyLive: boolean } | { ok: false; attempts: number; error: string }> {
+  const group = i.live.group;
+  if (!group || !group.title || !group.variantSKUs.length) return { ok: false, attempts: 0, error: "group_snapshot_incomplete" };
+  const sleep = deps.sleep ?? defaultSleep;
+  let attempt = 0;
+  for (;;) {
+    const body = {
+      action: "update_item_group",
+      inventoryItemGroupKey: group.key,
+      title: i.lever === "ebay_title" ? i.afterText : group.title,
+      description: i.lever === "ebay_description" ? i.afterText : group.description,
+      imageUrls: group.imageUrls,
+      aspects: group.aspects,
+      variantSKUs: group.variantSKUs,
+      variesBy: group.variesBy,
+    };
+    const allowed = checkListingAutoEbayAction(body.action);
+    if (!allowed.ok) return { ok: false, attempts: attempt, error: allowed.reason };
+    const put = await deps.callManageListing(body);
+    if (manageOk(put)) return { ok: true, attempts: attempt + 1, alreadyLive: false };
+    const delay = retryDelayMs(failureStatus(put), attempt);
+    const error = clip("update_failed: " + (put.threw ?? `HTTP ${put.httpStatus} ${str(put.data?.error)}`), 500);
+    if (delay === null) return { ok: false, attempts: attempt + 1, error };
+    await sleep(delay);
+    attempt++;
+    const re = await getListingLive(deps, "", group.key);
+    if (!re.live.ok) return { ok: false, attempts: attempt, error: error + "; reread_failed: " + re.live.code };
+    if (sameText(liveFieldText(re.live, i.lever), i.afterText)) return { ok: true, attempts: attempt, alreadyLive: true };
+    if (re.live.group) group.title = re.live.group.title, group.description = re.live.group.description, group.imageUrls = re.live.group.imageUrls, group.aspects = re.live.group.aspects, group.variantSKUs = re.live.group.variantSKUs, group.variesBy = re.live.group.variesBy;
+  }
+}
+
+async function writeListingField(
+  deps: ListingAutoDeps,
+  i: { sku: string; lever: TextLever; afterText: string; quantity: number; live: Extract<LiveText, { ok: true }> },
+): Promise<{ ok: true; attempts: number; alreadyLive: boolean } | { ok: false; attempts: number; error: string }> {
+  if (i.live.group) return writeGroupFieldWithRetry(deps, { lever: i.lever, afterText: i.afterText, live: i.live });
+  return writeFieldWithRetry(deps, { sku: i.sku, lever: i.lever, afterText: i.afterText, quantity: i.quantity });
+}
+
+async function productGroupKey(service: ListingAutoDeps["service"], productId: string): Promise<string> {
+  if (!productId) return "";
+  const pr = await service.from("products").select("ebay_item_group_key, code, ebay_sku").eq("id", productId).maybeSingle();
+  return str(pr.data?.ebay_item_group_key);
 }
 
 // ---------------------------------------------------------------------------
@@ -424,11 +553,14 @@ export async function loadForwardGate(service: any, isTest: boolean, nowMs: numb
     if (c.ok) counts = { used: c.used, globalUsed: c.globalUsed };
   }
   const g = checkActGate(gateState, ACT_TYPE, counts);
-  if (!g.ok) return { ok: false, code: g.code, reason: g.message };
+  const active = await countActiveEbayListings(service);
+  if (active === null) return { ok: false, code: "catalog_count_unavailable", reason: "Could not count active eBay listings, so the write is refused." };
+  const scaled = applyScaledDailyCap(g, state.settings?.daily_caps?.[ACT_TYPE], contentDailyCap(active), counts?.used ?? null);
+  if (!scaled.ok) return { ok: false, code: scaled.code, reason: scaled.reason };
   return {
     ok: true,
     usageWeekPct: state.settings?.usage_week_pct ?? null,
-    cap: { used: g.used, limit: g.cap, remaining: g.remaining, flag_bypassed_for_test: gateState !== state },
+    cap: { used: scaled.used, limit: scaled.limit, remaining: scaled.remaining, active_listings: active, flag_bypassed_for_test: gateState !== state },
   };
 }
 
@@ -528,17 +660,17 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
   const guard = await loadListingGuardRow(service, productId);
   const dnl = checkDoNotList(guard);
   if (!dnl.ok) return refusal("do_not_list", "This SKU is on the eBay do-not-list or its flag could not be read; nothing was changed.", { ...base, detail: dnl.reason });
-  const grp = checkNotGrouped(guard.row);
-  if (!grp.ok) return refusal("variation_group", "Variation-group listings are skipped.", { ...base, detail: grp.reason });
   const pr = await service.from("products").select(PRODUCT_COLUMNS).eq("id", productId).maybeSingle();
   if (pr.error || !pr.data) return refusal("product_lookup_failed", "Could not read the product, so nothing was changed.", { ...base, detail: pr.error ? errMsg(pr.error) : "missing" });
   const product = pr.data;
   if (product.site_only_backorder !== false) {
     return refusal("site_only_backorder", "Site-only backorder SKUs (or an unreadable flag) never go to eBay.", base);
   }
-  const sku = str(product.ebay_sku);
-  if (!sku) return refusal("no_ebay_sku", "This product has no eBay SKU.", base);
+  const sku = listingIdentity(product.ebay_sku, product.code);
+  const groupKey = str(product.ebay_item_group_key);
+  if (!sku) return refusal("no_ebay_sku", "This product has no eBay SKU or product code.", base);
   base.sku = sku;
+  if (groupKey) base.ebay_item_group_key = groupKey;
 
   // 3) Context reads (each fails closed).
   const stock = await loadSellableByProductId(service, [productId]).catch((e: unknown) => ({ error: errMsg(e) }));
@@ -555,8 +687,8 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
   if (champs.error) return refusal("champions_unavailable", "Could not read brain_listing_text_champions.", { ...base, detail: champs.error });
   const champOf = (f: TextLever) => champs.rows.find((c) => c.field === f) ?? null;
 
-  // 4) get_item before anything is drafted or written.
-  const got = await getItemWithRetry(deps, sku);
+  // 4) Live listing read before anything is drafted or written.
+  const got = await getListingLive(deps, sku, groupKey);
   if (!got.live.ok) return refusal("get_item_failed", "Could not read the live eBay listing, so nothing was changed.", { ...base, detail: got.live.code + " " + got.live.detail });
   const live = got.live;
 
@@ -677,7 +809,14 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
   }
   const afterText = v.text;
   const fp = v.fingerprint;
-  if (deps.policyCheck) {
+  // Plan 67 start gate (click / conversion): refuse before any trial, decision or write.
+  {
+    const sg = await startGateForWrite(service, {
+      sku: expSku, lever: EXPERIMENT_LEVER, change_kind: lever, platform: "ebay", is_test: isTest,
+      source: LISTING_AUTO_MODE, log: !dryRun,
+    });
+    if (!sg.allowed) return refusal("visibility_first", "Start gate: this listing is too quiet to reach the data target within 30 days; routed to visibility first. Nothing was changed.", { ...base, hold_reason: "visibility_first", projected_days: sg.projected_days, written: false });
+  }  if (deps.policyCheck) {
     const pc = await deps.policyCheck({ productId, sku, text: afterText, isTest });
     if (!pc.ok) return refusal(pc.code, pc.reason, { ...base, detail: pc.detail ?? null, draft_failed: true });
   }
@@ -736,16 +875,16 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
     return refusal("decision_log_failed", "Could not record the decision, so nothing was changed.", { ...base, detail: errMsg(e) });
   }
 
-  let w: Awaited<ReturnType<typeof writeFieldWithRetry>>;
+  let w: Awaited<ReturnType<typeof writeListingField>>;
   if (pre.existing) {
-    // Retry of an unfinished trial: re-read get_item first (a previous call may already have written it).
-    const re = await getItemWithRetry(deps, sku);
+    // Retry of an unfinished trial: re-read first (a previous call may already have written it).
+    const re = await getListingLive(deps, sku, groupKey);
     if (!re.live.ok) return refusal("get_item_failed", "Could not re-read the live listing before a retry.", { ...base, detail: re.live.code });
     w = sameText(liveFieldText(re.live, lever), afterText)
       ? { ok: true, attempts: 0, alreadyLive: true }
-      : await writeFieldWithRetry(deps, { sku, lever, afterText, quantity: re.live.quantity });
+      : await writeListingField(deps, { sku, lever, afterText, quantity: re.live.quantity, live: re.live });
   } else {
-    w = await writeFieldWithRetry(deps, { sku, lever, afterText, quantity: live.quantity });
+    w = await writeListingField(deps, { sku, lever, afterText, quantity: live.quantity, live });
   }
   const attempts = priorAttempts + w.attempts;
 
@@ -766,7 +905,7 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
 
   // 10) Written. Read back, log after, experiment. Bookkeeping errors are reported, never undo the write.
   const writtenAt = isoAt((deps.now ?? Date.now)());
-  const back = await getItemWithRetry(deps, sku);
+  const back = await getListingLive(deps, sku, groupKey);
   const readBackOk = back.live.ok && sameText(liveFieldText(back.live, lever), afterText);
   const { data: actRow, error: actErr } = await service.from("brain_act_log").insert({
     act_type: ACT_TYPE, product_id: productId, sku, lever, before_text: beforeText, after_text: afterText,
@@ -822,7 +961,7 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
   }, errors);
   try {
     await transitionDecision(service, decisionId as string, "acted", "listing_auto: " + lever + " on " + sku, {
-      metrics_after: { field: lever, after_text: clip(afterText, 1000), act_log_id: actLogId, experiment_id: experimentId, read_back: readBackOk, write: "update_item" },
+      metrics_after: { field: lever, after_text: clip(afterText, 1000), act_log_id: actLogId, experiment_id: experimentId, read_back: readBackOk, write: groupKey ? "update_item_group" : "update_item" },
     });
   } catch (e) {
     errors.push("decision_transition_failed: " + errMsg(e));
@@ -878,8 +1017,10 @@ async function restoreField(
 ): Promise<RestoreOutcome> {
   const service = deps.service;
   const lever = trial.field as TextLever;
-  const sku = str(trial.sku);
-  const got = await getItemWithRetry(deps, sku);
+  const target = await service.from("products").select("code, ebay_sku, ebay_item_group_key").eq("id", str(trial.product_id)).maybeSingle();
+  const sku = listingIdentity(trial.sku, listingIdentity(target.data?.ebay_sku, target.data?.code));
+  const groupKey = str(target.data?.ebay_item_group_key);
+  const got = await getListingLive(deps, sku, groupKey);
   if (!got.live.ok) return { ok: false, code: "get_item_failed", detail: got.live.code + " " + got.live.detail };
   const liveNow = liveFieldText(got.live, lever);
   if (!sameText(liveNow, trial.after_text)) return { ok: true, restored: false, skipped: "edited_elsewhere", restoreTrialId: null, readBack: false, actLogId: null };
@@ -900,7 +1041,7 @@ async function restoreField(
   if (pre.error || !pre.id) return { ok: false, code: "trial_log_failed", detail: str(pre.error) };
   if (pre.existing && str(pre.existing.status) === "restored") return { ok: true, restored: false, skipped: "already_restored", restoreTrialId: pre.id, readBack: true, actLogId: null };
 
-  const w = await writeFieldWithRetry(deps, { sku, lever, afterText: restoreText, quantity: got.live.quantity });
+  const w = await writeListingField(deps, { sku, lever, afterText: restoreText, quantity: got.live.quantity, live: got.live });
   if (!w.ok) {
     await service.from("brain_act_log").insert({
       act_type: RESTORE_ACT_TYPE, product_id: trial.product_id, sku, lever, before_text: liveNow, after_text: restoreText,
@@ -910,7 +1051,7 @@ async function restoreField(
     return { ok: false, code: "restore_write_failed", detail: w.error };
   }
   const writtenAt = isoAt((deps.now ?? Date.now)());
-  const back = await getItemWithRetry(deps, sku);
+  const back = await getListingLive(deps, sku, groupKey);
   const readBack = back.live.ok && sameText(liveFieldText(back.live, lever), restoreText);
   const { data: actRow, error: actErr } = await service.from("brain_act_log").insert({
     act_type: RESTORE_ACT_TYPE, product_id: trial.product_id, sku, lever, before_text: liveNow, after_text: restoreText,
@@ -1023,7 +1164,8 @@ export async function runListingAutoSettle(deps: ListingAutoDeps, b: Record<stri
       if (!dryRun) await patchTrial(service, t.id, { status: "inconclusive", experiment_outcome: "cancelled", decided_at: isoAt(nowMs), profit_per_unit_after: trialPpu }, errors);
       continue;
     }
-    const got = await getItemWithRetry(deps, str(t.sku));
+    const groupKey = await productGroupKey(service, str(t.product_id));
+    const got = await getListingLive(deps, str(t.sku), groupKey);
     if (!got.live.ok) {
       item.result = "get_item_failed";
       errors.push(str(t.id) + " get_item: " + got.live.code);
@@ -1039,11 +1181,12 @@ export async function runListingAutoSettle(deps: ListingAutoDeps, b: Record<stri
       championText: champ?.champion_text ?? null,
       championProfitPerUnit: champ ? num(champ.profit_per_unit) : null,
       nowMs,
+      closedReason: e.closed_reason, // plan 67: v2 close reasons
     });
     item.action = outcome.action;
     if (dryRun) continue;
     const decided = { experiment_outcome: verdict, decided_at: isoAt(nowMs), profit_per_unit_after: trialPpu, champion_profit_per_unit: champ ? num(champ.profit_per_unit) : null };
-    const lostStatus = isChallenger ? "lost" : "reverted";
+    const lostStatus = outcome.recordLost === false ? "restored" : isChallenger ? "lost" : "reverted"; // plan 67: neutral_revert is restored, not lost
 
     if (outcome.action === "restore") {
       if (!restoreGate.ok) {
@@ -1063,7 +1206,7 @@ export async function runListingAutoSettle(deps: ListingAutoDeps, b: Record<stri
       await patchTrial(service, t.id, { ...decided, status: lostStatus, restored_at: r.restored ? isoAt(nowMs) : null, skip_reason: r.skipped ?? null }, errors);
       if (r.restored) await markAutoRevertExecuted(service, str(e.id), r.restoreTrialId, errors);
       item.auto_revert_executed = r.restored;
-      if (isChallenger && champ) {
+      if (isChallenger && champ && outcome.recordLost !== false) {
         const { error } = await service.from(CHAMPIONS_TABLE).update({
           challenges_lost: (num(champ.challenges_lost) ?? 0) + 1,
           last_challenge_at: isoAt(nowMs),
@@ -1074,6 +1217,10 @@ export async function runListingAutoSettle(deps: ListingAutoDeps, b: Record<stri
     } else if (outcome.action === "skip_restore") {
       item.result = "edited_elsewhere";
       await patchTrial(service, t.id, { ...decided, status: lostStatus, skip_reason: "edited_elsewhere" }, errors);
+    } else if (outcome.action === "stay") {
+      // Plan 67: neutral_keep / not_enough_traffic. The current text stays live; no champion row, no lost fingerprint.
+      item.result = str(e.closed_reason) === "not_enough_traffic" ? "not_enough_traffic_stay" : "neutral_stay";
+      await patchTrial(service, t.id, { ...decided, status: "inconclusive" }, errors);
     } else if (outcome.action === "champion" || outcome.action === "rest") {
       const isKeep = outcome.action === "champion";
       const row: Record<string, unknown> = {

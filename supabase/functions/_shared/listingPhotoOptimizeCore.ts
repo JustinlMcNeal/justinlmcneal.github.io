@@ -12,6 +12,12 @@
  * floor), thin gallery, plan 61 photo cause, then score; edit order reorder -> crop ->
  * brighten -> one append of an unused real photo when thin; brighten-only keep or
  * inconclusive does not start the 14-day champion rest.
+ *
+ * Plan 67 (brain/67-data-based-experiment-stops phase 4, old 8): brighten-only, secondary-photo
+ * reorder, and unused-real append are retired as experiments (locks "Small photo tweaks" and
+ * "Photo coverage"). chooseEdit now proposes only the main-image swap (photo 2 to main) and the
+ * safe border crop. Validation, fingerprints and the append write path stay so the photo coverage
+ * plan (68) can reuse them for a direct coverage fix.
  */
 
 // ---------------------------------------------------------------------------
@@ -36,10 +42,13 @@ export const FLAG_KEYS = {
 } as const;
 
 /** Frozen coins: never touched. Matched by exact SKU and by SKU family prefix (fail closed). */
-export const FROZEN_COIN_SKUS: readonly string[] = ["KK-0067", "KK-0069", "KK-0067-0069B"];
-const FROZEN_COIN_PREFIXES: readonly string[] = ["KK-0067", "KK-0069"];
+export const FROZEN_COIN_SKUS: readonly string[] = ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"];
+const FROZEN_COIN_PREFIXES: readonly string[] = ["KK-0025", "KK-0034", "KK-0054"];
 
 export const PRIMARY_EDITS = ["reorder", "crop", "brighten", "append"] as const;
+/** Plan 67: edits chooseEdit may still propose as experiments. Brighten and append are retired. */
+export const PROPOSED_EXPERIMENT_EDITS: readonly string[] = ["reorder", "crop"];
+export const RETIRED_EXPERIMENT_EDITS: readonly string[] = ["brighten", "append"];
 export type PrimaryEdit = (typeof PRIMARY_EDITS)[number];
 export const ALLOWED_OPS: readonly string[] = ["reorder", "crop", "brighten", "append", "resize", "jpeg_encode"];
 export const FORBIDDEN_OPS: readonly string[] = [
@@ -137,12 +146,11 @@ export function isBackorderOrHack(row: ListingRow): boolean {
 
 export function ebayEligible(row: ListingRow, flags: ChannelFlags, frozenItemIds: readonly string[] = []): Result {
   if (!flags.ebay) return { ok: false, reason: "flag_off_ebay" };
-  if (isFrozenCoin(str(row.sku) || str(row.ebay_sku), row.ebay_item_id, frozenItemIds) || (str(row.ebay_sku) && isFrozenCoin(row.ebay_sku))) return { ok: false, reason: "frozen_coin" };
   if (str(row.ebay_status).toLowerCase() !== "active") return { ok: false, reason: "not_active" };
-  if (!str(row.ebay_sku)) return { ok: false, reason: "no_ebay_sku" };
+  if (!str(row.ebay_sku) && !str(row.sku)) return { ok: false, reason: "no_ebay_sku" };
+  if (isFrozenCoin(str(row.sku) || str(row.ebay_sku), row.ebay_item_id, frozenItemIds) || (str(row.ebay_sku) && isFrozenCoin(row.ebay_sku))) return { ok: false, reason: "frozen_coin" };
   if (row.ebay_do_not_list !== false) return { ok: false, reason: "do_not_list" };
   if (isBackorderOrHack(row)) return { ok: false, reason: "backorder_site_only" };
-  if (str(row.ebay_item_group_key)) return { ok: false, reason: "variation_group" };
   const q = num(row.sellable_qty);
   if (q === null || q <= 0) return { ok: false, reason: "no_stock" };
   if (row.open_experiment === true) return { ok: false, reason: "open_experiment" };
@@ -306,13 +314,23 @@ export function applyReorder(urls: unknown, order: number[]): string[] {
   return order.map((i) => u[i]);
 }
 
+/** Plan 67: a reorder is a main-image swap only when a different photo moves into position 1. */
+export function isMainImageSwap(order: unknown): boolean {
+  if (!Array.isArray(order) || order.length < 2) return false;
+  const first = num(order[0]);
+  return first !== null && first !== 0;
+}
+
 export type ChooseEditOpts = { unusedReals?: unknown; triedFingerprints?: readonly string[]; thinBar?: number };
 
 /**
- * Plan the single change for this run (plan 62 order): (1) promote photo 2 to main when
- * there are 2+ live photos, (2) safe border crop of main, (3) brighten main, (4) when the
- * live set is thin (below thinBar) append one unused real photo from the product pool.
- * Skips any edit whose fingerprint was lost or already tried. Append is its own change.
+ * Plan the single change for this run. Plan 67 order: (1) main-image swap, promote photo 2
+ * to main when there are 2+ live photos, (2) safe border crop of main.
+ * Retired as experiments (plan 67): brighten-only, secondary-photo reorder (a reorder that
+ * leaves the main photo in place), and unused-real append. opts.unusedReals / thinBar are
+ * accepted for callers but no longer produce a candidate; the append validation and write
+ * path stay for the photo coverage plan.
+ * Skips any edit whose fingerprint was lost or already tried.
  */
 export function chooseEdit(urls: unknown, lostFingerprints: readonly string[] = [], opts: ChooseEditOpts = {}): { edit: EditOp; source_url: string; fingerprint: string } | null {
   const u = urlList(urls);
@@ -325,16 +343,9 @@ export function chooseEdit(urls: unknown, lostFingerprints: readonly string[] = 
     options.push({ edit: { op: "reorder", params: { order } }, source_url: u[1] });
   }
   options.push({ edit: { op: "crop", params: { x: 0.05, y: 0.05, w: 0.9, h: 0.9 } }, source_url: u[0] });
-  options.push({ edit: { op: "brighten", params: { factor: 1.12 } }, source_url: u[0] });
-  const bar = Math.floor(num(opts.thinBar) ?? THIN_BAR);
-  if (u.length < bar) {
-    const liveSet = new Set(u.map(normUrl));
-    for (const real of urlList(opts.unusedReals)) {
-      if (liveSet.has(normUrl(real)) || GENERATOR_HINTS.test(real)) continue;
-      options.push({ edit: { op: "append", params: { url: real } }, source_url: real });
-    }
-  }
   for (const o of options) {
+    if (!PROPOSED_EXPERIMENT_EDITS.includes(str(o.edit.op).toLowerCase())) continue; // plan 67: retired edits
+    if (str(o.edit.op).toLowerCase() === "reorder" && !isMainImageSwap(o.edit.params?.order)) continue; // plan 67: no secondary reorder
     const fp = editFingerprint(o.edit, o.source_url);
     if (!lost.has(fp)) return { ...o, fingerprint: fp };
   }
@@ -440,7 +451,7 @@ export function ctrOf(row: RankRow, floor: number = IMPRESSION_FLOOR): number | 
  */
 export function rankAndCap<T extends RankRow>(rows: T[], cap: number = MAX_WRITES_PER_NIGHT, opts: { impressionFloor?: number } = {}): T[] {
   const n = (v: unknown) => { const x = num(v); return x === null ? Number.POSITIVE_INFINITY : x; };
-  const c = Math.max(0, Math.min(MAX_WRITES_PER_NIGHT, Math.floor(num(cap) ?? MAX_WRITES_PER_NIGHT)));
+  const c = Math.max(0, Math.min(100, Math.floor(num(cap) ?? MAX_WRITES_PER_NIGHT)));
   const floor = num(opts.impressionFloor) ?? IMPRESSION_FLOOR;
   const ctr = (r: T) => { const x = ctrOf(r, floor); return x === null ? Number.POSITIVE_INFINITY : x; };
   const cause = (r: T) => (r.photo_cause === true ? 0 : 1);

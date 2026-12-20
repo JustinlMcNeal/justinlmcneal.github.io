@@ -7,6 +7,7 @@
  */
 
 import { activityBucket, experimentTitle, experimentSummary } from "./activityBucket.js"; // plan 63 phase 1
+import { activityExperimentLine } from "./experimentDataCopy.js"; // plan 67 phase 4
 export { activityBucket };
 
 const DEPT_BY_LEVER = {
@@ -220,6 +221,8 @@ export function titleFor(row) {
 
 export function summaryFor(row) {
   const hold = holdInfo(row);
+  const exp67 = hold ? "" : activityExperimentLine(row, row && row.experiment_data); // plan 67: progress / result / visibility_first
+  if (exp67) return exp67;
   if (hold) return hold.summary;
   const expS = experimentSummary(row);
   if (expS) return expS;

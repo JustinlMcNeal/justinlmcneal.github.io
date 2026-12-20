@@ -4,7 +4,7 @@
 
 **Done when:** A plan 67 `target_keep` on one eligible listing writes a family pattern; a real `revert` refuses that pattern on sibling listings in the same tight family and lever; on its next optimizer turn each eligible sibling receives the adapted change under a harm watch, not a new keep test; a harm on a sibling reverts that sibling and demotes the pattern; siblings stay frozen on that lever while a family probe is active; `inconclusive`, `neutral_keep`, and `not_enough_traffic` never transfer; exact title strings are never copied onto another listing; cause-first and near-duplicate holds block transfers as locked; frozen coins, do-not-list, backorder, and IP-risk listings never receive a transfer write; existing plan 49 / 51 / 61 caps and floors still hold; live proofs are in `EVIDENCE.md`; every PHASES row is Done.
 
-**Status:** Paused (waits for plan 67; resumes Active when plan 67 closes)
+**Status:** Active
 
 ## Amendment 2026-12-20 (owner, with plan 67)
 

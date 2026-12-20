@@ -44,11 +44,10 @@ import {
   type Candidate,
   canRestore,
   championDue,
-  championOutcome,
+  championOutcome, dataStopSettle,
   channelSeparated,
   checkFloor,
   chooseLever,
-  DAILY_CAPS,
   eligibility,
   EXPERIMENT_LEVER,
   exposureCapPct,
@@ -63,7 +62,6 @@ import {
   LEVERS,
   maxMoveCents,
   minMarginUsd,
-  NIGHTLY_WRITE_CAP,
   normValue,
   offerTermsValid,
   PROTECTED_CAMPAIGN_IDS,
@@ -72,7 +70,7 @@ import {
   PROTECTED_PROMOTION_IDS,
   priceTarget,
   type PriceTarget,
-  retryDelayMs,
+  retryDelayMs, nextChallengeAt,
   TEXT_CHANGE_SKIP_DAYS,
   LEVER_CHURN_DAYS,
   validAdWrite,
@@ -84,8 +82,9 @@ import { checkDoNotList, loadListingGuardRow } from "./brainListingGuard.ts";
 import { conservativeLabelUsd, conservativeLandedUsd } from "./brainPriceFloor.ts";
 import { loadPaidLabelBySku, paidLabelForSku } from "./brainPaidLabel.ts";
 import { checkActGate, checkAwayGate, countActWritesToday, easternDayStartIso, hasGlobalCap, loadGovernorState } from "./brainGovernor.ts";
+import { applyScaledDailyCap, countActiveEbayListings, liveOptimizerCap, moneyLeverDailyCap, moneyNightlyCap } from "./optimizerDailyCap.ts";
 import { easternDateKey } from "./brainGovernorCore.ts";
-import { activateExperiment, baselineFromOrders, gateOpenExperimentForWrite, loadSellableByProductId, loadSkuScores, loadWindowOrders, proposeOrMatchExperiment } from "./brainExperiment.ts";
+import { activateExperiment, baselineFromOrders, gateOpenExperimentForWrite, loadSellableByProductId, loadSkuScores, loadWindowOrders, proposeOrMatchExperiment, startGateForWrite } from "./brainExperiment.ts";
 import { windowFor } from "./brainExperimentCore.ts";
 import { insertDecision, transitionDecision } from "./brainLog.ts";
 import {
@@ -525,11 +524,13 @@ export async function loadForwardGate(service: any, lever: Lever, isTest: boolea
     if (c.ok) counts = { used: c.used, globalUsed: c.globalUsed };
   }
   const g = checkActGate(gateState, flag, counts);
-  if (!g.ok) return { ok: false, code: g.code, reason: g.message };
+  const active = await countActiveEbayListings(service);
+  if (active === null) return { ok: false, code: "catalog_count_unavailable", reason: "Could not count active eBay listings, so the write is refused." };
+  const leverCap = applyScaledDailyCap(g, state.settings?.daily_caps?.[flag], moneyLeverDailyCap(active), counts?.used ?? null);
+  if (!leverCap.ok) return { ok: false, code: leverCap.code, reason: leverCap.reason };
   const away = awayRefusal(state, lever);
   if (away) return { ok: false, ...away };
-  const capCfg = num(state.settings?.daily_caps?.[NIGHTLY_CAP_KEY]);
-  const nightlyCap = capCfg !== null && capCfg >= 0 ? Math.min(capCfg, NIGHTLY_WRITE_CAP) : NIGHTLY_WRITE_CAP;
+  const nightlyCap = liveOptimizerCap(state.settings?.daily_caps?.[NIGHTLY_CAP_KEY], moneyNightlyCap(active));
   let nightlyUsed = 0;
   if (!isTest) {
     const r = await service.from(TRIALS_TABLE).select("id, status, is_test, kind, written_at")
@@ -540,7 +541,7 @@ export async function loadForwardGate(service: any, lever: Lever, isTest: boolea
   }
   return {
     ok: true,
-    cap: { lever_used: g.used, lever_limit: g.cap, lever_default: DAILY_CAPS[lever], remaining: g.remaining, nightly_used: nightlyUsed, nightly_limit: nightlyCap, flag_bypassed_for_test: gateState !== state },
+    cap: { lever_used: leverCap.used, lever_limit: leverCap.limit, lever_default: moneyLeverDailyCap(active), remaining: leverCap.remaining, nightly_used: nightlyUsed, nightly_limit: nightlyCap, active_listings: active, flag_bypassed_for_test: gateState !== state },
   };
 }
 
@@ -751,6 +752,43 @@ export async function planVariants(deps: PriceAutoDeps, lever: Lever, product: a
   const picked = res.variants.filter((v) => v.offerId === str(product.ebay_offer_id));
   if (picked.length !== 1) return { ok: false, code: "variation_unresolved", detail: "picked offer not among variants" };
   return { ok: true, variants: picked, fanOut: "picked" };
+}
+
+/**
+ * Variation groups store one child offer on the product. That child can be OUT_OF_STOCK
+ * while other colors on the same listing are still live. Eligibility uses the listing:
+ * active if any variant offer is live, qty is the sum of variant offer quantities.
+ * Single-offer listings return null and keep the stored-offer read.
+ */
+// deno-lint-ignore no-explicit-any
+export async function readGroupListingLive(deps: PriceAutoDeps, product: any): Promise<
+  | null
+  | { ok: true; active: boolean; qty: number }
+  | { ok: false; code: string; detail: string }
+> {
+  const listingId = str(product?.ebay_listing_id) || null;
+  if (!str(product?.ebay_item_group_key) || !listingId) return null;
+  const r = await deps.service.from("ebay_listing_inventory_cache")
+    .select("ebay_item_id, ebay_sku, listing_status, raw_payload_json")
+    .eq("product_id", product.id).eq("ebay_item_id", listingId).limit(100);
+  const res = resolvePriceVariants({
+    productOfferId: product?.ebay_offer_id,
+    listingId,
+    ebaySku: product?.ebay_sku,
+    cacheRows: Array.isArray(r.data) ? r.data : null,
+    cacheError: r.error ?? null,
+  });
+  if (!res.ok) return { ok: false, code: "variation_unresolved", detail: res.code + (res.detail ? ": " + res.detail : "") };
+  if (res.variants.length <= 1) return null;
+  let active = false;
+  let qty = 0;
+  for (const v of res.variants) {
+    const got = await readLiveOfferWithRetry(deps, v.offerId);
+    if (!got.live.ok) return { ok: false, code: "live_read_failed", detail: "variant " + v.sku + " live read: " + got.live.code + " " + got.live.detail };
+    if (got.live.active) active = true;
+    if (got.live.qty != null) qty += Math.max(0, got.live.qty);
+  }
+  return { ok: true, active, qty };
 }
 
 /**
@@ -980,6 +1018,7 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
   let offer: LiveOffer | null = null;
   let sellable = 0;
   let siteStock = 0;
+  let listingActive = str(product.ebay_status) === "active";
   if (channelReq === "ebay") {
     if (!str(product.ebay_offer_id) && !str(product.ebay_listing_id)) return refusal("no_listing", "No active eBay listing or offer id.", base);
     if (str(product.ebay_offer_id)) {
@@ -989,7 +1028,16 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
     }
     const stock = await loadSellableByProductId(service, [productId]).catch((e: unknown) => ({ error: errMsg(e) }));
     if (!(stock instanceof Map)) return refusal("stock_unreadable", "Could not read sellable stock.", { ...base, detail: (stock as { error: string }).error });
-    sellable = Math.min(stock.get(productId) ?? 0, offer?.qty ?? Number.POSITIVE_INFINITY);
+    let offerQty = offer?.qty ?? Number.POSITIVE_INFINITY;
+    listingActive = (offer ? offer.active : str(product.ebay_status) === "active") && str(product.ebay_status) === "active";
+    const groupLive = await readGroupListingLive(deps, product);
+    if (groupLive && !groupLive.ok) return refusal(groupLive.code, "Could not read the live variation offers, so nothing was changed.", { ...base, detail: groupLive.detail });
+    if (groupLive && groupLive.ok) {
+      offerQty = groupLive.qty;
+      listingActive = groupLive.active && str(product.ebay_status) === "active";
+      (base as Record<string, unknown>).group_live = { active: groupLive.active, qty: groupLive.qty };
+    }
+    sellable = Math.min(stock.get(productId) ?? 0, offerQty);
   } else {
     const vr = await service.from("product_variants").select("stock, is_active").eq("product_id", productId);
     if (vr.error) return refusal("stock_unreadable", "Could not read site stock.", { ...base, detail: errMsg(vr.error) });
@@ -1013,7 +1061,7 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
   const cand: Candidate = {
     sku: code || ebaySku,
     channel: channelReq,
-    active: channelReq === "ebay" ? (offer ? offer.active : str(product.ebay_status) === "active") && str(product.ebay_status) === "active" : product.is_active !== false,
+    active: channelReq === "ebay" ? listingActive : product.is_active !== false,
     priceCents: livePriceCents,
     qty: channelReq === "ebay" ? sellable : siteStock,
     doNotList: channelReq === "ebay" ? product.ebay_do_not_list : false,
@@ -1166,8 +1214,15 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
   base.fingerprint = fp;
   base.dedupe_key = dedupeKey;
   const plan = { role, before_value: valueJson(lever, before), after_value: valueJson(lever, target), reason: tv.reason, floor_cents: floorCents, min_margin_cents: marginCents, variant_offers: variants ? variants.length : null, fan_out: fanOut, brief, cap: gate.cap };
+  // Plan 67 start gate (money, eBay only; site trials stay v1): refuse before any trial or write.
+  if (channelReq === "ebay") {
+    const sg = await startGateForWrite(deps.service, {
+      sku: code || ebaySku, lever: EXPERIMENT_LEVER[lever].lever, platform: "ebay", is_test: isTest,
+      source: PRICE_AUTO_APPLY_MODE, log: !dryRun,
+    });
+    if (!sg.allowed) return refusal("visibility_first", "Start gate: this listing is too quiet to reach the data target within 30 days; routed to visibility first. Nothing was changed.", { ...base, hold_reason: "visibility_first", projected_days: sg.projected_days, written: false });
+  }
   if (dryRun) return { status: 200, body: { ok: true, mode: PRICE_AUTO_APPLY_MODE, ...base, written: false, ...plan } };
-
   // 14) Idempotency: one trial per dedupe key. A written one is never written again; an unfinished one
   //     (crash / retry after the write) re-reads the live value before writing.
   const pre = await upsertTrial(service, {
@@ -1513,8 +1568,11 @@ export function verdictOf(e: { outcome?: unknown; closed_reason?: unknown; statu
  * challenges_lost + 1); revert / early harm -> restore (previous value, or the champion for a challenger);
  * inconclusive -> keep the live value and rest it.
  */
-export function closePlan(i: { verdict: CloseVerdict; isChallenger: boolean; trialPpu: number | null; championPpu: number | null; nowMs: number }):
-  { action: "restore" | "champion" | "rest"; restoreTo: "previous" | "champion" | null; recordLost: boolean; nextChallengeAt: string | null } {
+export function closePlan(i: { verdict: CloseVerdict; isChallenger: boolean; trialPpu: number | null; championPpu: number | null; nowMs: number; closedReason?: unknown }):  { action: "restore" | "champion" | "rest" | "stay"; restoreTo: "previous" | "champion" | null; recordLost: boolean; nextChallengeAt: string | null } {
+  const ds = dataStopSettle(i.closedReason); // plan 67 v2 close reasons
+  if (ds === "stay") return { action: "stay", restoreTo: null, recordLost: false, nextChallengeAt: new Date(i.nowMs + 14 * DAY_MS).toISOString() };
+  if (ds === "restore_not_lost") return { action: "restore", restoreTo: i.isChallenger ? "champion" : "previous", recordLost: false, nextChallengeAt: null };
+  if (ds === "champion") return { action: "champion", restoreTo: null, recordLost: false, nextChallengeAt: nextChallengeAt(i.nowMs) };
   if (i.verdict === "inconclusive") return { action: "rest", restoreTo: null, recordLost: false, nextChallengeAt: new Date(i.nowMs + 14 * DAY_MS).toISOString() };
   let v: Verdict = i.verdict === "keep" ? "keep" : "restore";
   if (v === "keep" && i.isChallenger && !(i.trialPpu !== null && (i.championPpu === null || i.trialPpu > i.championPpu))) v = "restore";
@@ -1535,6 +1593,7 @@ async function closeTrial(
   dryRun: boolean,
   errors: string[],
   readbackFails: string[],
+  closedReason: unknown = null,
 ): Promise<Record<string, unknown>> {
   const service = deps.service;
   const lever = t.lever as Lever;
@@ -1547,11 +1606,11 @@ async function closeTrial(
   }
   const champ = ch.data ?? null;
   const isChallenger = str(t.role) === "challenger";
-  const plan = closePlan({ verdict, isChallenger, trialPpu, championPpu: champ ? num(champ.profit_per_unit) : null, nowMs });
+  const plan = closePlan({ verdict, isChallenger, trialPpu, championPpu: champ ? num(champ.profit_per_unit) : null, nowMs, closedReason });
   item.action = plan.action;
   if (dryRun) return item;
   const decided = { experiment_outcome: verdict, decided_at: isoAt(nowMs), profit_per_unit_after: trialPpu, champion_profit_per_unit: champ ? num(champ.profit_per_unit) : null };
-  const lostStatus = isChallenger ? "lost" : "reverted";
+  const lostStatus = plan.recordLost === false ? "restored" : isChallenger ? "lost" : "reverted"; // plan 67: neutral_revert is restored, not lost
 
   if (plan.action === "restore") {
     const gate = await loadRestoreGate(service, lever, nowMs);
@@ -1572,7 +1631,7 @@ async function closeTrial(
     item.restore_trial_id = r.restoreTrialId;
     await patchTrial(service, t.id, { ...decided, status: lostStatus, restored_at: r.restored ? isoAt(nowMs) : null, skip_reason: r.skipped ?? null }, errors);
     if (r.restored) await markAutoRevertExecuted(service, experimentId, r.restoreTrialId, errors);
-    if (isChallenger && champ) {
+    if (isChallenger && champ && plan.recordLost !== false) {
       const { error } = await service.from(CHAMPIONS_TABLE).update({
         challenges_lost: (num(champ.challenges_lost) ?? 0) + 1,
         last_challenge_at: isoAt(nowMs),
@@ -1580,6 +1639,12 @@ async function closeTrial(
       }).eq("id", champ.id);
       if (error) errors.push(str(t.id) + " champion_update: " + errMsg(error));
     }
+    return item;
+  }
+  if (plan.action === "stay") {
+    // Plan 67: neutral_keep / not_enough_traffic. The current value stays live; no champion row, no lost value.
+    item.result = String(closedReason ?? "") === "not_enough_traffic" ? "not_enough_traffic_stay" : "neutral_stay";
+    if (!dryRun) await patchTrial(service, t.id, { ...decided, status: "inconclusive" }, errors);
     return item;
   }
   const isKeep = plan.action === "champion";
@@ -1660,7 +1725,7 @@ export async function runPriceAutoSettle(deps: PriceAutoDeps, b: Record<string, 
       if (!dryRun) await patchTrial(service, t.id, { status: "inconclusive", experiment_outcome: "cancelled", decided_at: isoAt(nowMs), profit_per_unit_after: trialPpu }, errors);
       continue;
     }
-    items.push(await closeTrial(deps, t, verdict, trialPpu, num(e.metrics_after?.window_units), str(e.id), nowMs, dryRun, errors, readbackFails));
+    items.push(await closeTrial(deps, t, verdict, trialPpu, num(e.metrics_after?.window_units), str(e.id), nowMs, dryRun, errors, readbackFails, e.closed_reason));
   }
   let health: unknown = null;
   if (!dryRun && (readbackFails.length || errors.length)) {

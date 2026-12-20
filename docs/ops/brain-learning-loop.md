@@ -230,3 +230,7 @@ Run everything from the repo root on Justin's PC. SQL goes through `node scripts
 - **Guard error `illegal status move` / `terminal and immutable`:** the caller tried a move outside the table above. Fix the caller; never disable the trigger.
 - **Revert alert in the bell:** the change is still live on the channel. Undo it by hand, then the owner Undo (or a later channel-undo stamp) clears `revert_pending`.
 - **No rows written on a night:** expected when nothing is due. No empty digest is sent.
+
+## Data-based experiment stops (plan 67)
+
+Plan 45 review rows with rules_version = 2 stop on data, not fixed windows. Steps, targets, cap, start gate, comparison group, keep bar, neutral table, result lines, and rollback: [experiment-data-stops.md](experiment-data-stops.md).
