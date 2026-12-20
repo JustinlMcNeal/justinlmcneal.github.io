@@ -12,7 +12,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const _scriptRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const ROOT = process.cwd() && process.cwd() !== _scriptRoot ? process.cwd() : _scriptRoot;
 
 function loadEnv() {
   for (const name of [".env", ".env.local"]) {

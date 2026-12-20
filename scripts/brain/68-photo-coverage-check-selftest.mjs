@@ -19,9 +19,10 @@ function makeMockService(state) {
       },
       upsert(rows) {
         if (table === "brain_photo_coverage") writes.coverage.push(...(Array.isArray(rows) ? rows : [rows]));
+        if (table === "brain_decisions") writes.decisions_inserted.push(...(Array.isArray(rows) ? rows : [rows]));
         return Promise.resolve({ data: rows, error: null });
       },
-      insert(row) {
+          insert(row) {
         if (table === "brain_decisions") writes.decisions_inserted.push(row);
         return Promise.resolve({ data: row, error: null });
       },

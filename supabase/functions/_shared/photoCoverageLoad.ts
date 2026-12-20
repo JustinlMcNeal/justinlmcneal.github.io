@@ -52,6 +52,7 @@ export function easternDateString(d: Date = new Date()): string {
 export async function fetchLiveListingForCoverage(
   deps: Pick<CoverageLoadDeps, "callManageListing">,
   product: { ebay_sku?: string | null; ebay_item_group_key?: string | null },
+  prefetchedItems?: Map<string, Record<string, unknown>>,
 ): Promise<LiveListingSnapshot> {
   const isGroup = Boolean(product.ebay_item_group_key);
   try {
@@ -69,9 +70,14 @@ export async function fetchLiveListingForCoverage(
       let condition: string | null = "NEW";
       const vSkus = Array.isArray(g.variantSKUs) ? g.variantSKUs : [];
       if (vSkus.length > 0 && typeof vSkus[0] === "string") {
-        const vr = await deps.callManageListing({ action: "get_item", sku: vSkus[0] });
-        const vi = (vr?.item ?? vr?.data ?? vr) as Record<string, unknown> | null;
-        if (vi && typeof vi.condition === "string") condition = vi.condition;
+        const pre = prefetchedItems?.get(vSkus[0]);
+        if (pre && typeof pre.condition === "string") {
+          condition = pre.condition;
+        } else if (!prefetchedItems || prefetchedItems.size === 0) {
+          const vr = await deps.callManageListing({ action: "get_item", sku: vSkus[0] });
+          const vi = (vr?.item ?? vr?.data ?? vr) as Record<string, unknown> | null;
+          if (vi && typeof vi.condition === "string") condition = vi.condition;
+        }
       }
       return {
         ok: true,
@@ -82,8 +88,9 @@ export async function fetchLiveListingForCoverage(
       };
     }
 
-    const r = await deps.callManageListing({ action: "get_item", sku: product.ebay_sku });
-    const item = (r?.item ?? r?.data ?? r) as Record<string, unknown> | null;
+    const preItem = product.ebay_sku ? prefetchedItems?.get(product.ebay_sku) : undefined;
+    const r = preItem ? null : await deps.callManageListing({ action: "get_item", sku: product.ebay_sku });
+    const item = (preItem ?? r?.item ?? r?.data ?? r) as Record<string, unknown> | null;
     if (!item || r?.ok === false) {
       return { ok: false, imageUrls: [], condition: null, title: null, aspects: null, error: String(r?.error ?? "get_item_failed") };
     }
@@ -196,20 +203,50 @@ export async function runPhotoCoverageCheck(
     }
   }
 
-  // 3) Read live eBay sets (concurrency 4) and compute coverage
+  // 3) Prefetch inventory items in 1-2 bulk list_items calls to avoid Edge rate limits (70 -> ~24 calls)
+  const prefetchedItems = new Map<string, Record<string, unknown>>();
+  try {
+    for (let offset = 0; offset < 500; offset += 100) {
+      const lr = await deps.callManageListing({ action: "list_items", limit: 100, offset });
+      const items = Array.isArray(lr?.inventoryItems) ? (lr.inventoryItems as Array<Record<string, unknown>>) : null;
+      if (!items) break;
+      for (const it of items) {
+        if (typeof it.sku === "string" && it.sku) prefetchedItems.set(it.sku, it);
+      }
+      const total = typeof lr?.total === "number" ? lr.total : items.length;
+      if (offset + items.length >= total || items.length < 100) break;
+    }
+  } catch {
+    // Fallback to per-item get_item calls when list_items is unavailable
+  }
+
+  // Read live eBay sets (concurrency 3) and compute coverage
   const coverageRows: Array<Record<string, unknown>> = [];
   const candidates: Array<NeedsImageCandidate & { name: string; live: LiveListingSnapshot; labels: PhotoLabelRow[] }> = [];
   const fetchErrors: Array<{ sku: string; error: string }> = [];
   const coverageByProd = new Map<string, CoverageResult>();
 
-  for (let i = 0; i < products.length; i += 4) {
-    const batch = products.slice(i, i + 4);
+  const callWithRetry = async (body: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
+    const r = await deps.callManageListing(body);
+    const errStr = typeof r?.error === "string" ? r.error : "";
+    if (/rate limit exceeded/i.test(errStr)) {
+      const m = errStr.match(/Retry after\s+(\d+)ms/i);
+      const waitMs = Math.min(Math.max(Number(m?.[1] ?? 5000) + 500, 1000), 62000);
+      await new Promise((res) => setTimeout(res, waitMs));
+      return await deps.callManageListing(body);
+    }
+    return r;
+  };
+  const retryDeps = { callManageListing: callWithRetry };
+
+  for (let i = 0; i < products.length; i += 3) {
+    const batch = products.slice(i, i + 3);
     const lives = await Promise.all(
       batch.map((p) =>
-        fetchLiveListingForCoverage(deps, {
+        fetchLiveListingForCoverage(retryDeps, {
           ebay_sku: typeof p.ebay_sku === "string" ? p.ebay_sku : null,
           ebay_item_group_key: typeof p.ebay_item_group_key === "string" ? p.ebay_item_group_key : null,
-        }),
+        }, prefetchedItems),
       ),
     );
 
@@ -296,14 +333,23 @@ export async function runPhotoCoverageCheck(
 
   // Decisions to close: open photo-coverage:<pid> whose listing now has complete coverage (missing = 0)
   // OR is no longer in top-5 active eligible set when complete.
+  const topDedupeKeys = new Set(itemsToOpen.map((i) => i.dedupe_key));
   const toCloseIds: string[] = [];
+  let remainingOpenCount = 0;
   for (const [dedupeKey, dec] of openDecisionsByDedupe.entries()) {
     const pid = dedupeKey.replace(/^photo-coverage:/, "");
     const cov = coverageByProd.get(pid);
     if (cov && shouldCloseNeedsImage(cov)) {
       toCloseIds.push(dec.id);
+    } else if (!topDedupeKeys.has(dedupeKey)) {
+      remainingOpenCount++;
     }
   }
+  // Cap total open photo_coverage decisions at MAX_OPEN_NEEDS_IMAGE (5): keep existing top-5 + fill remaining slots only.
+  const allowedNewSlots = Math.max(0, MAX_OPEN_NEEDS_IMAGE - remainingOpenCount);
+  const itemsToUpsert = itemsToOpen.filter((item) => openDecisionsByDedupe.has(item.dedupe_key)).concat(
+    itemsToOpen.filter((item) => !openDecisionsByDedupe.has(item.dedupe_key)).slice(0, allowedNewSlots)
+  ).slice(0, MAX_OPEN_NEEDS_IMAGE);
 
   let coverageWritten = 0;
   let decisionsUpserted = 0;
@@ -327,7 +373,7 @@ export async function runPhotoCoverageCheck(
       if (!cl.error) decisionsClosed++;
     }
 
-    for (const item of itemsToOpen) {
+    for (const item of itemsToUpsert) {
       const proposal = `Needs image (${item.coverage.present}/${item.coverage.required} shots): ${item.sku} — ${item.name}`;
       const rationale = `Missing ${item.coverage.missing.length} required shot(s) (${item.coverage.missing.join(", ")}). ${item.impressions_30d} 30d impressions; ${item.coverage.free_slots} of ${item.coverage.slot_max} photo slots free.`;
       const payload = {
@@ -357,7 +403,7 @@ export async function runPhotoCoverageCheck(
         }).eq("id", existing.id);
         if (!u.error) decisionsUpserted++;
       } else {
-        const ins = await service.from("brain_decisions").insert({
+        const ins = await service.from("brain_decisions").upsert({
           actor: "brain",
           sku: item.sku,
           platform: "ebay",
@@ -370,7 +416,8 @@ export async function runPhotoCoverageCheck(
           issue_key: item.dedupe_key,
           usage_class: "light",
           is_test: false,
-        });
+          updated_at: now.toISOString(),
+        }, { onConflict: "dedupe_key" });
         if (!ins.error) decisionsUpserted++;
       }
     }

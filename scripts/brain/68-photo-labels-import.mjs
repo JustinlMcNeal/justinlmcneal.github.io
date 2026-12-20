@@ -12,7 +12,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isShotType, isPhotoOrigin } from "../../supabase/functions/_shared/photoCoverageCore.ts";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const _scriptRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const ROOT = process.cwd() && process.cwd() !== _scriptRoot ? process.cwd() : _scriptRoot;
 
 export function validateLabelEntries(entries) {
   if (!Array.isArray(entries)) {

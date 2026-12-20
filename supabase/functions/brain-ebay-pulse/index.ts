@@ -2360,7 +2360,7 @@ async function callManageListingReadOnly(
   serviceKey: string,
   body: Record<string, unknown>,
 ): Promise<Record<string, unknown> | null> {
-  if (body.action !== "get_item" && body.action !== "get_item_group") {
+  if (body.action !== "get_item" && body.action !== "get_item_group" && body.action !== "list_items") {
     return { ok: false, error: "read_only_action_required" };
   }
   const r = await fetch(supabaseUrl + "/functions/v1/ebay-manage-listing", {
@@ -3346,6 +3346,8 @@ Deno.serve(async (req) => {
       ? "listing_text_optimize"
       : body?.mode === "listing_photo_optimize"
       ? "listing_photo_optimize"
+      : body?.mode === "photo_coverage_check"
+      ? "photo_coverage_check"
       : body?.mode === "price_offer_optimize"
       ? "price_offer_optimize"
       : body?.mode === "bundle_listing_create"
