@@ -4,7 +4,7 @@
 
 **Done when:** A plan 67 `target_keep` on one eligible listing writes a family pattern; a real `revert` refuses that pattern on sibling listings in the same tight family and lever; on its next optimizer turn each eligible sibling receives the adapted change under a harm watch, not a new keep test; a harm on a sibling reverts that sibling and demotes the pattern; siblings stay frozen on that lever while a family probe is active; `inconclusive`, `neutral_keep`, and `not_enough_traffic` never transfer; exact title strings are never copied onto another listing; cause-first and near-duplicate holds block transfers as locked; frozen coins, do-not-list, backorder, and IP-risk listings never receive a transfer write; existing plan 49 / 51 / 61 caps and floors still hold; live proofs are in `EVIDENCE.md`; every PHASES row is Done.
 
-**Status:** Active
+**Status:** Done (2026-12-20)
 
 ## Amendment 2026-12-20 (owner, with plan 67)
 
@@ -24,13 +24,13 @@ Everything else stays locked: tight product-type families, packs as their own fa
 
 **Interview status:** Locked (2026-12-16).
 
-**Auto-chain:** on
+**Auto-chain:** off
 
 **Gated phases:** 11, 12, 13 (apply / deploy / live smoke / scoped push). Confirm at promote.
 
-**Auto-run-gated:** off
+**Auto-run-gated:** on
 
-**Gated-run note (2026-12-20):** Phase 12 writes one adapted title to a live eBay sibling (live marketplace write), so gated phases stay owner-go. Phases 11 and 13 are internal infra; phase 12 needs Justin go.
+**Gated-run note (2026-12-20):** Phase 12 writes one adapted title to a live eBay sibling (live marketplace write), so gated phases stay owner-go. Phases 11 and 13 are internal infra; phase 12 needs Justin go. Update 2026-12-20: Justin explicitly approved Phase 12 (live eBay smoke write + restore) and Phase 13 (scoped push + close); Auto-run-gated turned on.
 
 **Depends (working):** Plans 07, 28, 44, 45, 49, 51, 52, 61, 62 Done. Plan 54 stays the price/ads judge and is not a family-transfer writer. Plan 63 may stay Active; this plan must not rewrite Activity choice rules. Plan 52 / 28 create drafts inherit family patterns.
 
@@ -220,3 +220,25 @@ Near-duplicates to hold until the owner marks canonical: KK-1012 vs KK-0017; KK-
 **Writers:** Plan 49 text = `listingTextOptimize.ts` / `brain-safe-act` `listing_auto` / pulse `listing_text_optimize`. Plan 49 still refuses `ebay_item_group_key` (`variation_group`). Plan 64 later lifts that skip only for eligible group listings. Plan 51/62 photos = `listingPhotoOptimize.ts` / `image_auto` / pulse `listing_photo_optimize`. Plan 61 category/aspects = pulse `visibility` plus `ebay-manage-listing`. Frozen refuse helpers already exist as `FROZEN_COIN_SKUS` / `PROTECTED_COIN_SKUS`.
 
 **Schema:** Repo migration files include `20270250_brain_activity_choices.sql`. No `20270251*` file yet; plan 65 reserved `20270251`. Plan 64 uses prefix `20270252`. Applied `schema_migrations` versions are older than these repo prefixes; that is expected because Brain SQL is applied with `brain-exec-sql`, not `supabase db push`.
+
+
+## Phase 2 output
+
+Written 2026-12-20. Nothing applied, deployed, or pushed.
+
+- `FAMILY-MAP.md`: tight product-type family map, 48 active listings, 22 variation groups counted as one listing each, packs in their own families, frozen coins KK-0067 / KK-0069 / KK-0067-0069B teach only. KK-0067B (new since phase 1, 0 stock, not named in the frozen lock) is held out pending an owner call.
+- `supabase/migrations/20270252_brain_family_listing_learning.sql`: STATUS NOT APPLIED. Tables `brain_family_members` (seeded map), `brain_family_patterns`, `brain_family_refusals`, `brain_family_transfers`. RLS on; admin SELECT and service_role ALL; anon revoked. Reflects Amendment 2026-12-20.
+- `scripts/supabase/brain-family-listing-learning-check.sql`: SELECT only. Runs before apply (tables read false).
+- `scripts/supabase/brain-family-listing-learning-selftest.sql`: rolled-back selftest for gated phase 11.
+- `scripts/supabase/brain-family-listing-learning-rollback.sql`: drops the four plan 64 tables; owner request only.
+
+
+## Phase 8 output
+
+Written 2026-12-20. Nothing applied, deployed, published, or pushed.
+
+- `supabase/functions/_shared/familyListingLearningCreate.ts`: pure create-time family title prior. New SKU family = brain_family_members, then the family map, then tight name keywords (packs own family, coins never inferred). Proven pattern first, weak observational prior second; refusals / demoted ignored. Title uses only this product's facts plus in-season keywords; group drafts never name one variant; clone of a sibling / teacher refused; DNL, frozen coin, backorder, IP risk refused. Loader returns null when tables are missing (title stays the product name).
+- `brainListingCreateDraft.ts` unchanged (plan 28 import lock). `applyFamilyCreateTitle` sets the title on the builder result only when the draft passed every guard. Price / floor untouched.
+- `brain-safe-act/index.ts`: plan 52 / 28 preview, confirm, and publish apply `loadFamilyCreateContext` + `applyFamilyCreateTitle` (live after gated phases 11 / 13 deploy).
+- Selftest `node scripts/brain/64-family-create-prior-selftest.mjs`: 42 passed, 0 failed. Regression: plan 52 (188), 53 (112), 28 p6 (33), 64 core (26), text (47), cause gate (32) exit 0. Plan 28 p7 (1 fail) and p14 (2 fails) fail the same way with the pre-phase files, so not from this phase.
+

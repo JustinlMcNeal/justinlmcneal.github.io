@@ -8,6 +8,7 @@
 
 import { activityBucket, experimentTitle, experimentSummary } from "./activityBucket.js"; // plan 63 phase 1
 import { activityExperimentLine } from "./experimentDataCopy.js"; // plan 67 phase 4
+import { familyTransferTitle, familyTransferSummary } from "./familyTransferCopy.js"; // plan 64 phase 9
 export { activityBucket };
 
 const DEPT_BY_LEVER = {
@@ -182,6 +183,8 @@ export function autoReason(row) {
 export function titleFor(row) {
   const hold = holdInfo(row);
   if (hold) return hold.title;
+  const fam = familyTransferTitle(row); // plan 64: family transfer = happened event
+  if (fam) return fam;
   const exp = experimentTitle(row); // plan 63: experiment occupancy = happened event
   if (exp) return exp;
   const kind = lc(row?.kind);
@@ -221,6 +224,8 @@ export function titleFor(row) {
 
 export function summaryFor(row) {
   const hold = holdInfo(row);
+  const famS = hold ? "" : familyTransferSummary(row); // plan 64: teacher, family, lever, prior, before → after
+  if (famS) return famS;
   const exp67 = hold ? "" : activityExperimentLine(row, row && row.experiment_data); // plan 67: progress / result / visibility_first
   if (exp67) return exp67;
   if (hold) return hold.summary;

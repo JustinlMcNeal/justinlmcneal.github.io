@@ -63,6 +63,10 @@ import {
   windowFor,
 } from "./brainExperiment.ts";
 import { insertDecision, transitionDecision } from "./brainLog.ts";
+import {
+  familyCloneRefusal, familyPolicyFlags, type FamilyTextPlan, familyTransferRow, isMissingFamilyTable, loadFamilyTextContext,
+  planFamilyText, titleFacts,
+} from "./familyListingLearningText.ts";
 
 // ---------------------------------------------------------------------------
 // Constants and types
@@ -406,6 +410,7 @@ export function buildDraftMessages(brief: Brief, lever: TextLever): Array<{ role
     "No brand names, licensed characters, car makers, military terms, 'genuine'/'authentic' claims, or replica wording.",
     "No promotional claims (best, cheap, L@@K, wow, sale, free shipping, guaranteed, #1), no ALL CAPS words, no URLs, emails, phone numbers or store names.",
     "Write something different from the live text and from any lost fingerprints. If you cannot improve it honestly, return the live text unchanged.",
+    "If the brief has family_prior, use its shape with THIS listing's own facts and live text only. Never copy family_prior.teacher_example or any other listing's title.",
   ].join("\n");
   return [
     { role: "system", content: rules },
@@ -733,6 +738,30 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
   const role = champ ? "challenger" : "initial";
   const beforeText = liveFieldText(live, lever);
 
+  // 6b) Plan 64 phase 5: family prior. Missing plan 64 tables (migration 20270252 not applied) = no family behaviour.
+  const variantRows = (await service.from("product_variants").select("title, option_name, option_value, option_values").eq("product_id", productId)).data ?? [];
+  let fam: FamilyTextPlan = { mode: "none", reason: "not_loaded", family: null };
+  let famSiblingTitles: string[] = [];
+  {
+    const famTarget = {
+      sku: expSku, stock: stock.get(productId) ?? 0, ebay_do_not_list: product.ebay_do_not_list === true,
+      backorder: product.site_only_backorder !== false, is_variation_group: !!groupKey, live_title: live.title ?? null,
+    };
+    const ctx = await loadFamilyTextContext(service, { sku: expSku, lever, target: famTarget });
+    if (ctx && "error" in ctx) return refusal("family_unreadable", "Could not read the family pattern tables, so nothing was changed.", { ...base, detail: ctx.error });
+    if (ctx) {
+      famSiblingTitles = ctx.sibling_titles;
+      fam = planFamilyText({
+        target: ctx.target, lever, patterns: ctx.patterns, refusals: ctx.refusals, probes: ctx.probes,
+        near_duplicate_hold: ctx.near_duplicate_hold, member_excluded: ctx.member_excluded, cap_remaining: Number(gate.cap.remaining ?? 1) > 0 ? 1 : 0,
+        live_title: live.title ?? null, facts: titleFacts({ product, variants: variantRows, live_title: live.title ?? null }),
+        sibling_titles: ctx.sibling_titles, today: easternDate(nowMs),
+      });
+    }
+    base.family = fam.mode === "none" ? { mode: "none", reason: fam.reason } : { mode: fam.mode, family: fam.family, ...(fam.mode === "hold" ? { reason: fam.reason } : { pattern_key: fam.pattern_key }) };
+    if (fam.mode === "hold") return refusal("family_hold", "Family hold on this lever: " + fam.reason + ". Nothing was changed.", { ...base, hold_reason: fam.reason, locked: fam.locked });
+  }
+
   // 7) Brief (no invented counts) and one-field draft.
   let score: Record<string, unknown> | null = null;
   let profit90: { units: number | null; profit_per_unit_cents: number | null; orders: number | null } | null = null;
@@ -754,7 +783,7 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
     lever,
     sku,
     product,
-    variants: (await service.from("product_variants").select("title, option_name, option_value, option_values").eq("product_id", productId)).data ?? [],
+    variants: variantRows,
     live,
     score,
     profit90,
@@ -762,9 +791,15 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
     lostFingerprints: lostFps,
     championText: champ?.champion_text ?? null,
   });
+  if (fam.mode === "apply_watch" || fam.mode === "weak_prior") brief.family_prior = fam.hint;
 
   let draftText: string | null = givenText;
   let model: string | null = givenText !== null ? "provided" : null;
+  // A proven title pattern adapted to this SKU's own facts is the change (no model draft needed).
+  if (draftText === null && fam.mode === "apply_watch" && lever === "ebay_title" && fam.adapted_title) {
+    draftText = fam.adapted_title;
+    model = "family_pattern";
+  }
   if (draftText === null) {
     if (dryRun) {
       return { status: 200, body: { ok: true, mode: LISTING_AUTO_MODE, ...base, written: false, would_draft: draftsAllowed(gate.usageWeekPct), role, before_text: beforeText, brief_keys: Object.keys(brief), cap: gate.cap } };
@@ -809,8 +844,14 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
   }
   const afterText = v.text;
   const fp = v.fingerprint;
-  // Plan 67 start gate (click / conversion): refuse before any trial, decision or write.
+  // Plan 64: never copy a sibling's live title or the teacher's text.
   {
+    const clone = fam.mode === "none" || fam.mode === "hold" ? null : familyCloneRefusal({ lever, text: afterText, sibling_titles: famSiblingTitles, teacher_example: fam.hint.teacher_example });
+    if (clone) return refusal("family_clone", "The draft copies another listing's text (" + clone + "); nothing was changed.", { ...base, refusal_reason: clone, draft_failed: true, title_refused: lever === "ebay_title" });
+  }
+  // Plan 67 start gate (click / conversion): refuse before any trial, decision or write.
+  // Plan 64 amendment: a proven family transfer may land on a quiet listing (harm watch, not a keep test).
+  if (fam.mode !== "apply_watch") {
     const sg = await startGateForWrite(service, {
       sku: expSku, lever: EXPERIMENT_LEVER, change_kind: lever, platform: "ebay", is_test: isTest,
       source: LISTING_AUTO_MODE, log: !dryRun,
@@ -860,7 +901,7 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
       proposal: "Auto " + (lever === "ebay_title" ? "title" : "description") + " revision on " + sku + ": " + clip(afterText, 200),
       rationale: "brain/49 listing_auto (" + role + ")",
       metrics_before: { field: lever, before_text: clip(beforeText, 1000), profit_90d: brief.trailing_90d },
-      policy_flags: { plan: "brain/49", source: LISTING_AUTO_MODE, listing_lever: lever, fingerprint: fp, trial_id: trialId, role },
+      policy_flags: { plan: "brain/49", source: LISTING_AUTO_MODE, listing_lever: lever, fingerprint: fp, trial_id: trialId, role, ...familyPolicyFlags(fam) },
       dedupe_key: "listing-auto:" + dedupeKey,
       is_test: isTest,
     });
@@ -922,7 +963,9 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
         sku: expSku,
         lever: EXPERIMENT_LEVER,
         platform: "ebay",
-        hypothesis: "A clearer eBay " + (lever === "ebay_title" ? "title" : "description") + " lifts settled profit on " + sku,
+        hypothesis: fam.mode === "apply_watch"
+          ? "Family watch: proven " + fam.family + " " + (lever === "ebay_title" ? "title" : "description") + " pattern applied to " + sku + " (harm-only)"
+          : "A clearer eBay " + (lever === "ebay_title" ? "title" : "description") + " lifts settled profit on " + sku,
         change_text: (lever === "ebay_title" ? "title" : "description") + ": " + clip(afterText, 200),
         before_patch: { [lever]: beforeText },
         after_patch: { [lever]: afterText },
@@ -931,7 +974,7 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
         dedupe_key: "experiment:listing-auto:" + trialId,
         is_test: isTest,
         window_days: windowDays,
-        policy_flags: { plan: "brain/49", source: LISTING_AUTO_MODE, listing_lever: lever, trial_id: trialId, role, fingerprint: fp },
+        policy_flags: { plan: "brain/49", source: LISTING_AUTO_MODE, listing_lever: lever, trial_id: trialId, role, fingerprint: fp, ...familyPolicyFlags(fam) },
       });
       if (p.ok) {
         experimentId = p.experiment_id;
@@ -942,6 +985,10 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
           after_patch: { [lever]: afterText },
           window_days: windowDays,
         });
+        if (fam.mode === "apply_watch") {
+          const tr = await service.from("brain_family_transfers").insert(familyTransferRow(fam, { receiver_sku: expSku, experiment_id: p.experiment_id, before_text: beforeText, after_text: afterText, is_test: isTest }));
+          if (tr.error && !isMissingFamilyTable(errMsg(tr.error))) errors.push("family_transfer_log_failed: " + errMsg(tr.error));
+        }
       } else {
         errors.push("experiment_refused: " + p.refused + (p.detail ? " (" + p.detail + ")" : ""));
       }
@@ -1324,3 +1371,4 @@ export async function runListingAuto(deps: ListingAutoDeps, body: unknown): Prom
     return { status: 500, body: { ok: false, mode: LISTING_AUTO_MODE, action, error: "listing_auto_failed", detail: clip(errMsg(e), 500), health } };
   }
 }
+

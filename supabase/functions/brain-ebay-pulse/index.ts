@@ -71,6 +71,7 @@ import {
   loadSkuScores,
   loadWindowOrders,
 } from "../_shared/brainExperiment.ts";
+import { supabaseFamilyStore, writeFamilyCloses } from "../_shared/familyListingLearningClose.ts";
 import { runRevivePass, writeReviveFailHealth, type ReviveAutoFlags, type ReviveHandoff } from "../_shared/brainRevive.ts";
 import { loadGovernorState } from "../_shared/brainGovernor.ts";
 import { createSupportDraft, ingestSupportMessages, isSupportAction, moveSupportDraft, parsePasteBody, SupportError } from "../_shared/brainSupport.ts";
@@ -3840,6 +3841,9 @@ Deno.serve(async (req) => {
       // Plan 45: morning note (one per ET date, real closes only, none on dry/quiet runs) and one
       // health decision per ET date when a non-dry review fails. Both fail-open and never throw.
       const reviewNote = await writeExperimentReviewNote(service, result, evalNow);
+      // Plan 64 (brain/64-family-listing-learning): target_keep teaches a family pattern, a real revert refuses,
+      // a family-watch harm demotes. Real written closes only; dry runs write nothing. Never throws; no-op until tables exist.
+      const familyLearning = await writeFamilyCloses(supabaseFamilyStore(service), result, evalNow);
       const evalHealth = !result.ok && !dryRun
         ? await writeExperimentEvalHealth(service, { dry_run: dryRun, errors: result.errors }, evalNow)
         : null;
@@ -3925,6 +3929,7 @@ Deno.serve(async (req) => {
         auto_revert_executed: false,
         stale_sweep: stale,
         review_note: reviewNote,
+        family_learning: familyLearning,
         eval_health: evalHealth,
         revive,
         revive_skipped: skipRevive,

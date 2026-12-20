@@ -181,6 +181,7 @@ import {
 } from "../_shared/brainGovernor.ts";
 import { canMove, type DecisionInsert, type DecisionStatus, isStatus, leverForTheme } from "../_shared/brainLogCore.ts";
 import { easternDateKey } from "../_shared/brainGovernorCore.ts";
+import { applyFamilyCreateTitle, loadFamilyCreateContext } from "../_shared/familyListingLearningCreate.ts";
 import { decidePreflight, enablingActTypes, type EvalRun } from "../_shared/brainEvalCore.ts";
 import { checkEbayAction, loadListingGuardRow } from "../_shared/brainListingGuard.ts";
 import { activateExperiment, matchOpenExperiments, proposeExperiment, proposeOrMatchExperiment } from "../_shared/brainExperiment.ts";
@@ -2644,6 +2645,12 @@ async function handleListingCreatePreview(
     policy: policy.result,
     backorderBlocked,
   });
+  // brain/64 phase 8: new listing title starts from the family pattern + this product's facts (no context = product name).
+  applyFamilyCreateTitle(built, {
+    product,
+    ctx: await loadFamilyCreateContext(service, { sku: String(product.code ?? ""), name: product.name ?? null, today: easternDateKey(new Date()) }),
+    variation_values: groupValues,
+  });
   const refusals: string[] = [...built.refusals];
   if (!doNotListClear && !refusals.includes("do_not_list")) refusals.unshift("do_not_list");
   if (backorderBlocked && !refusals.includes("backorder_blocked")) refusals.push("backorder_blocked");
@@ -3346,6 +3353,12 @@ async function handleListingCreateConfirm(
     policy: policy.result,
     backorderBlocked,
   });
+  // brain/64 phase 8: new listing title starts from the family pattern + this product's facts (no context = product name).
+  applyFamilyCreateTitle(built, {
+    product,
+    ctx: await loadFamilyCreateContext(service, { sku: String(product.code ?? ""), name: product.name ?? null, today: easternDateKey(new Date()) }),
+    variation_values: groupValues,
+  });
   const floorView = built.floor
     ? { reason: built.floor.reason, price: built.floor.price, profit: built.floor.profit, refused: built.floor.refused, flags: built.floor.flags }
     : null;
@@ -4007,6 +4020,12 @@ async function handleListingCreatePublish(
     label: floorLoad.labelUsd,
     policy: policy.result,
     backorderBlocked,
+  });
+  // brain/64 phase 8: new listing title starts from the family pattern + this product's facts (no context = product name).
+  applyFamilyCreateTitle(built, {
+    product,
+    ctx: await loadFamilyCreateContext(service, { sku: String(product.code ?? ""), name: product.name ?? null, today: easternDateKey(new Date()) }),
+    variation_values: groupValues,
   });
   const floorView = built.floor
     ? { reason: built.floor.reason, price: built.floor.price, profit: built.floor.profit, refused: built.floor.refused, flags: built.floor.flags }

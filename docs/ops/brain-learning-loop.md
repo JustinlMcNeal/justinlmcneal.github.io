@@ -234,3 +234,7 @@ Run everything from the repo root on Justin's PC. SQL goes through `node scripts
 ## Data-based experiment stops (plan 67)
 
 Plan 45 review rows with rules_version = 2 stop on data, not fixed windows. Steps, targets, cap, start gate, comparison group, keep bar, neutral table, result lines, and rollback: [experiment-data-stops.md](experiment-data-stops.md).
+
+## Family listing learning (plan 64)
+
+Plan 45 closes feed family learning: a plan 67 target_keep writes a family pattern, a revert writes a family refusal, and a family-watch harm revert demotes the pattern. See [family-listing-learning.md](family-listing-learning.md).
