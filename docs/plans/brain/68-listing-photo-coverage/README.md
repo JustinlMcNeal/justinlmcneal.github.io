@@ -4,11 +4,11 @@
 
 **Done when:** Every live eBay photo on an active listing (singles and variation-group galleries) carries a shot-type label; each product type has a required and optional shot list with per-listing "not applicable" overrides; a nightly coverage check stores a coverage score per listing from the live eBay set and keeps at most 5 open "Needs image" items, each with an item-specific prompt and reference photos; an uploaded photo is labeled, stored, and added to the live eBay set at its shot position (then copied to the KK site) when the listing has no open experiment, or queued until it does not; used and open-box listings refuse a generated main or condition photo; undo restores the before set; the generic `img-prompt-*` rule files are removed; live proofs are in `EVIDENCE.md`; every PHASES row is Done.
 
-**Status:** Not started
+**Status:** Active
 
 **Interview status:** Locked (2026-12-20).
 
-**Auto-chain:** off
+**Auto-chain:** on
 
 **Gated phases:** 12, 15, 17
 
@@ -81,3 +81,27 @@ See [`../../../parallel-chats.md`](../../../parallel-chats.md).
 2. One phase per chat: `Do KK brain/listing-photo-coverage phase N`.
 3. Gated phases 12, 15, 17 wait for Justin's go in that chat.
 4. Close marks this README, both indexes, and the roadmap Done.
+
+## Phase 1 findings (2026-12-20, read-only)
+
+- **(a) Live eBay picture sets vs DB gallery counts:** Queried all **48 active eBay listings** (`products.ebay_status = 'active'`: 26 singles via `get_item`, 22 variation groups via `get_item_group`), 0 errors, **269 total live photos**. **38 of 48 listings (79%)** differ between live eBay `imageUrls.length` and active `product_gallery_images` row count:
+  - Thin on live eBay despite fuller DB gallery (examples): `KK_0066` (live 1 / DB 5), `KK-0001` (2 / 8), `KK-0002` (1 / 7), `KK-0006` (1 / 6), `KK-0010` (1 / 9), `KK-0013` (1 / 9), `KK-0016` (2 / 6), `KK-0023` (1 / 7), `KK-0070` (1 / 7), `KK-0072` (1 / 6).
+  - More live photos than DB gallery rows (primary/catalog/variant/optimizer URLs included in live set; examples): `KK-0059` (21 / 14), `KK-0017` (20 / 9), `KK-0022` (19 / 13), `KK-0029` (18 / 16), `KK-0020` (13 / 11), `KK-0035` (11 / 7), `KK-0018` (10 / 8), `KK-0008` (9 / 5), `KK-0028` (8 / 4), `KK-0012` (6 / 0), `KK-0039` (6 / 0).
+  - **Note for plan 62 DB-count readers:** DB `product_gallery_images` counts diverge widely from live eBay sets; coverage must read the live eBay set directly.
+- **(b) Live URLs vs stored URLs + perceptual hash:** **100% of live URLs (269/269 across all 48 listings)** are served from `yxdzvzscufkvewecvagq.supabase.co` — eBay Inventory API (`get_item` / `get_item_group`) returns our Supabase Storage URLs verbatim, not rehosted `i.ebayimg.com` URLs. **226/269 (84%)** match `primary_image_url`, `catalog_image_url`, or `product_gallery_images.url` verbatim; the remaining 43 are Supabase Storage URLs from variant images or optimizer outputs. Exact `live_url` matching works today; keep nullable `phash` in `brain_photo_labels` as fallback if a URL is ever rehosted or re-uploaded.
+- **(c) eBay max pictures per listing:** **24** across all 12 live categories (standard eBay non-Motors gallery cap since 2022; none of the 12 active categories are Motors). Highest current live count is 21 (`KK-0059`, 3 free slots) and 20 (`KK-0017`, 4 free slots).
+- **(d) Live eBay categories (12) and draft product types (6):**
+  1. `charms_keychains` (22 listings): `45237` Women's Keychains / Bag Charms (21), `3628` Brass Hardware / D-Rings (1 — `KK-0028`).
+  2. `hats_headwear` (10 listings): `45230` Women's Hats / Beanies / Balaclavas (10).
+  3. `bags_belts` (5 listings): `169291` Women's Bags & Handbags (3), `3003` Women's Belts (2).
+  4. `jewelry_pins` (5 listings): `155101` Necklaces & Pendants (2), `261987` Fashion Bracelets (1), `262003` Men's Bracelets (1), `50677` Novelty Pins (1).
+  5. `coins_collectibles` (4 listings): `175662` Challenge / Good Luck Coins (4 — currently frozen/excluded: `KK-0067`, `KK-0069`, `KK-0067-0069B`, `KK-0067B`).
+  6. `plush_novelty` (2 listings): `230` Plush Toys (1 — `KK-0046`), `234` Fidget / Novelty Toys (1 — `KK-0012`).
+  - Fallback for any unmapped future category: `general` (base shot list only). Confirmed with Justin in phase 2 (`SHOTS.md`).
+- **(e) eBay condition per listing:** **48 of 48 active listings are `NEW`** (0 Used / Open-Box today). Used-item real-only enforcement (main + condition must be `real`) still ships in code and selftests for any future non-New listing.
+- **(f) Needs-me item writing & bucketing:** `brain_decisions` columns: `id, ts, actor, sku, platform, lever, proposal, rationale, status, status_note, metrics_before, metrics_after, policy_flags, usage_class, notification_id, dedupe_key, issue_key, is_test, decided_at, decided_by, updated_at`. In `js/admin/brain/activityBucket.js`, a `kind = 'proposal'` row with `status = 'proposed'` falls through to `needs_me` unless matched by `experimentOccupancy`, `isHold`, or one of the `notes`/`happened` rules; using `lever = 'photo_coverage'`, `status = 'proposed'`, `dedupe_key = 'photo-coverage:<product_id>'`, `issue_key = 'photo-coverage:<product_id>'`, and `metrics_before` JSON carrying `{ kind: 'photo_coverage', product_id, missing_shots, prompts, references, ... }` routes cleanly into `needs_me` without tripping hold or notes filters. Plan 63 snoozes live in `brain_choice_snoozes` (`snooze_key, lever, sku, until, decision_id, note`).
+- **(g) References to `.cursor/rules/img-prompt-*.mdc` (excluding `backups/`):**
+  - The 6 rule files themselves under `.cursor/rules/`: `img-prompt-white-background.mdc`, `img-prompt-close-up.mdc`, `img-prompt-product-detail.mdc`, `img-prompt-scale.mdc`, `img-prompt-lifestyle.mdc`, `img-prompt-infographic.mdc`.
+  - Non-plan-68 references to update in phase 16: `docs/pages/admin/inventory/ops/kk0034b-coin-bundle-listing-copy.md` (lines 85–89), `docs/plans/brain/01b-dispatch-bridge/SMOJO-STANDING.md` (line 89), `docs/todoPersonal.md` (line 335).
+- **(h) Plan 67 phase 8 status:** **Done (2026-12-20)** — old phase 8 (retire brighten-only, secondary-photo reorder, and unused-real append as experiments) was merged into Plan 67 Phase 4 and pushed to `main` (`020418e`). Dependency met.
+- **(i) Migration prefix `20270254`:** **Free** — `supabase/migrations/2027025*` contains `20270250`, `20270252`, `20270253`, and `20270256` (plan 66 claimed `20270256`). `20270254_brain_photo_coverage.sql` is unclaimed.

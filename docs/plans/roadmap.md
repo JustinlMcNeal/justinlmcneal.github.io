@@ -72,7 +72,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 65 | brain | [`65-true-profit-floor`](brain/65-true-profit-floor/) | Done (2026-12-16) | Hard $2 floor on conservative landed cost, fees, ads, and label; auto-raise under-floor listings inside caps; never cut price because profit is thin |
 | 66 | brain | [`66-listing-diagnosis-agent`](brain/66-listing-diagnosis-agent/) | Done (2026-12-20) | Daily listing diagnosis in funnel order; KK Listings reviews; existing optimizers write only the named lever |
 | 67 | brain | [`67-data-based-experiment-stops`](brain/67-data-based-experiment-stops/) | Done (2026-12-20) | End experiments on data instead of days; comparison group; +30% keep bar; visibility first for quiet listings |
-| 68 | brain | [`68-listing-photo-coverage`](brain/68-listing-photo-coverage/) | Not started | Required shots per product type; Needs image items with item-specific prompts; uploaded photos added as a fix, not an experiment |
+| 68 | brain | [`68-listing-photo-coverage`](brain/68-listing-photo-coverage/) | Active | Required shots per product type; Needs image items with item-specific prompts; uploaded photos added as a fix, not an experiment |
 | 69 | brain | [`69-post-sale-label-marketing`](brain/69-post-sale-label-marketing/) | Backlog (Not started) | Post-sale QR label funnel audit and tracking, simple Marketing admin page, one profit-checked offer or label test, review import go/no-go |
 
 ## Active now
@@ -93,7 +93,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 - brain: plan 65 [`65-true-profit-floor`](brain/65-true-profit-floor/) is Done (2026-12-16) (hard $2 floor, conservative costs, auto-raise under-floor listings, label-known scoring).
 - brain: plan 66 [`66-listing-diagnosis-agent`](brain/66-listing-diagnosis-agent/) is Done (2026-12-20; Auto-chain off; closed by phase 28 scoped push). Interview locked 2026-12-16. Plans 67 and 64 are Done. Plan 41 later creates only KK Support.
 - brain: plan 67 [`67-data-based-experiment-stops`](brain/67-data-based-experiment-stops/) is Done (2026-12-20). Data-based stops, comparison group, +30% keep bar, visibility-first start gate; plan 64 resumed Active.
-- brain: plan 68 [`68-listing-photo-coverage`](brain/68-listing-photo-coverage/) is Not started. Interview locked 2026-12-20. Phases 1–6 can run any time after promote; phase 7 waits for plan 67 phase 8. Amends plan 67 (unused-real append is a coverage fix, not an experiment).
+- brain: plan 68 [`68-listing-photo-coverage`](brain/68-listing-photo-coverage/) is Active (promoted 2026-12-20; plan 67 Done). Auto-chain on; Auto-run-gated off (gated phases 12, 15, 17). Amends plan 67 (unused-real append is a coverage fix, not an experiment).
 - brain: plan 69 [`69-post-sale-label-marketing`](brain/69-post-sale-label-marketing/) is Backlog (Not started). Drafted 2026-12-20 from the owner's brainstorm; promote when marketing becomes relevant. Reuses plan 34's test engine; plan 59 campaigns later mount on its Marketing page.
 - brain: plan 52 [`52-listing-create-after-receive`](brain/52-listing-create-after-receive/) is Done (2026-12-13; Auto-chain off).
 - brain: plan 53 [`53-bundle-listing-create`](brain/53-bundle-listing-create/) is Done (2026-12-14).
