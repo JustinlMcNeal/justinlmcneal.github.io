@@ -72,6 +72,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`62-photo-impact-hero-first/`](62-photo-impact-hero-first/) | Done (2026-12-15) | Hero-first photo impact on plan 51: CTR/thin pick, reorder→crop→brighten, unused-real coverage, no 14d rest after brighten-only |
 | [`63-activity-choices/`](63-activity-choices/) | Done (2026-12-16) | Activity stays fully visible; leftover auto-job notes become happened events; remaining suggestions get Approve/Deny, conservative hold fill, 14-day Deny snooze |
 | [`65-true-profit-floor/`](65-true-profit-floor/) | Done (2026-12-16) | Hard $2 floor on conservative landed cost, fees, ads, and label; auto-raise under-floor listings inside caps; never cut price because profit is thin |
+| [`67-data-based-experiment-stops/`](67-data-based-experiment-stops/) | Active | End experiments on data (40 clicks / 200 views / 14 days of impressions, 7-day min, 30-day cap), judge against similar unchanged listings, keep at +30%, visibility first for quiet listings |
 
 **Status** values: `Not started` · `Active` · `Paused` · `Done (YYYY-MM-DD)`. Keep in sync with the top index and each plan README — [`.cursor/rules/plans.mdc`](../../../.cursor/rules/plans.mdc).
 

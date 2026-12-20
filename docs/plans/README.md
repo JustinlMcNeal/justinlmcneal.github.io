@@ -72,6 +72,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/62-photo-impact-hero-first/`](brain/62-photo-impact-hero-first/) | Done (2026-12-15) | Hero-first photo impact on plan 51: CTR/thin pick, reorder→crop→brighten, unused-real coverage, no 14d rest after brighten-only |
 | [`brain/63-activity-choices/`](brain/63-activity-choices/) | Done (2026-12-16) | Activity stays fully visible; leftover auto-job notes become happened events; remaining suggestions get Approve/Deny, conservative hold fill, 14-day Deny snooze |
 | [`brain/65-true-profit-floor/`](brain/65-true-profit-floor/) | Done (2026-12-16) | Hard $2 floor on conservative landed cost, fees, ads, and label; auto-raise under-floor listings inside caps; never cut price because profit is thin |
+| [`brain/67-data-based-experiment-stops/`](brain/67-data-based-experiment-stops/) | Active | End experiments on data instead of days, judge against similar unchanged listings, keep at +30%, visibility first for quiet listings |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 
