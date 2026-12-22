@@ -229,9 +229,11 @@ check("under-2", "row shape: price_draft with product_id, lever, target, floor, 
   if (!(it.payload.expected_profit_cents > it.payload.current_profit_cents)) throw new Error("expected profit not higher");
   return eq(it.payload.snooze_key, "KK-0020|under_2");
 });
-check("under-2", "ad on -> propose cutting ads to 0 (cheapest lever)", () => {
-  const [it] = C.buildUnderTwoItems([weak("KK-0021", { ad_pct: 8 })], [], NOW);
-  return eq([it.payload.lever, it.payload.target.ad_pct, it.payload.expected_profit_cents], ["ebay_ads", 0, 120 + 80]);
+check("under-2", "ad on -> no manual card (nightly auto ad cut handles it); choice itself is still cut ads to 0", () => {
+  const items = C.buildUnderTwoItems([weak("KK-0021", { ad_pct: 8 })], [], NOW);
+  const c = C.underTwoChoice(weak("KK-0021", { ad_pct: 8 }));
+  eq([c.lever, c.target.ad_pct, c.expected_profit_cents], ["ebay_ads", 0, 120 + 80]);
+  return eq(items.length, 0);
 });
 check("under-2", "price raise stays inside the caps (+15% / +$3)", () => {
   const [it] = C.buildUnderTwoItems([weak("KK-0022", { price_cents: 1000, bar_price_cents: 2000 })], [], NOW);

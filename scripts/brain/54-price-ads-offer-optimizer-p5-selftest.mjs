@@ -152,7 +152,7 @@ check("site channel only when site_price open; eBay change never picked for site
   const onlyEbay = N.buildPriceNightlyCandidates(input({ products: prods }), EBAY, NOW);
   return onlySite.picks.every((p) => p.channel === "site" && p.lever === "site_price") && onlySite.picks.length === 2 && onlyEbay.picks.every((p) => p.channel === "ebay") && onlyEbay.picks.length === 1;
 });
-check("site: do-not-list does not block the KK site price", () => N.buildPriceNightlyCandidates(input({ products: [P("p1", "KK-0025", { is_active: true, ebay_do_not_list: true })] }), ALL, NOW).picks.map((p) => p.channel).join() === "site");
+check("site: do-not-list does not block the KK site price", () => N.buildPriceNightlyCandidates(input({ products: [P("p1", "KK-0099", { is_active: true, ebay_do_not_list: true })] }), ALL, NOW).picks.map((p) => p.channel).join() === "site");
 check("site: backorder and no site stock skipped", () => {
   const r = N.buildPriceNightlyCandidates(input({ products: [P("p1", "KK-0001", { is_active: true, site_only_backorder: true, ebay_status: "ended" }), P("p2", "KK-0002", { is_active: true, ebay_status: "ended" })], siteStock: new Map([["p2", 0]]) }), ["site_price"], NOW);
   return r.picks.length === 0 && r.skipped.backorder === 1 && r.skipped.no_stock === 1;

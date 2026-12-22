@@ -1008,7 +1008,7 @@ async function loadGrowthAdsInputs(
     }
     let taperRows: TaperProposalRow[] = [];
     if (cfg.ad_taper_enabled === true && listingId) {
-      const t = await service.from("brain_growth_proposals").select("kind, status, decided_by, dry_run, ebay_listing_id, payload").eq("kind", "ad_taper").eq("ebay_listing_id", listingId).eq("status", "queued").limit(10);
+      const t = await service.from("brain_growth_proposals").select("kind, status, decided_by, dry_run, ebay_listing_id, payload").eq("kind", "ad_taper").eq("ebay_listing_id", listingId).in("status", ["proposed", "queued"]).limit(10);
       taperRows = !t.error && Array.isArray(t.data) ? t.data : [];
     }
     return { cfg, winner, taperRows };
@@ -1474,6 +1474,15 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
   } catch (e) {
     errors.push("decision_transition_failed: " + errMsg(e));
   }
+  // Auto taper: once a Plan 72 ad_taper target was written, mark its open proposal applied so it cannot re-fire later.
+  if (lever === "ebay_ads" && growthTaperTarget !== null && explicitTarget(lever, b) === null) {
+    try {
+      await service.from("brain_growth_proposals").update({ status: "applied", applied_at: writtenAt })
+        .eq("kind", "ad_taper").eq("ebay_listing_id", str(product.ebay_listing_id)).in("status", ["proposed", "queued"]).eq("dry_run", false);
+    } catch (e) {
+      errors.push("taper_mark_failed: " + errMsg(e));
+    }
+  }
   let health: unknown = null;
   if (!readBackOk) health = await writePriceOptimizeHealthNote(service, { reason: "read-back after write did not match", skus: [cand.sku] }, nowMs);
 
@@ -1776,7 +1785,7 @@ export async function runPriceAutoSettle(deps: PriceAutoDeps, b: Record<string, 
     return { status: 500, body: { ok: false, mode: PRICE_AUTO_APPLY_MODE, action: "settle", error: "trials_unavailable", detail: errMsg(tr.error), health } };
   }
   const trials = Array.isArray(tr.data) ? tr.data : [];
-  if (!trials.length) return { status: 200, body: { ok: true, mode: PRICE_AUTO_APPLY_MODE, action: "settle", dry_run: dryRun, closed: 0, items } };
+  if (!trials.length) return { status: 200, body: { ok: true, mode: PRICE_AUTO_APPLY_MODE, action: "settle", dry_run: dryRun, closed: 0, items, ad_cuts: await runAdCutDrafts(deps, dryRun) } };
   const ids = [...new Set(trials.map((t: Record<string, unknown>) => str(t.experiment_id)))];
   const ex = await service.from("brain_experiments").select("id, status, outcome, closed_reason, metrics_after, is_test")
     .in("id", ids).in("status", ["kept", "reverted", "inconclusive", "cancelled"]);
@@ -1809,7 +1818,112 @@ export async function runPriceAutoSettle(deps: PriceAutoDeps, b: Record<string, 
   if (!dryRun && (readbackFails.length || errors.length)) {
     health = await writePriceOptimizeHealthNote(service, { reason: readbackFails.length ? "restore write or read-back failed" : "settle step errors", skus: readbackFails, failures: errors }, nowMs);
   }
-  return { status: 200, body: { ok: errors.length === 0, mode: PRICE_AUTO_APPLY_MODE, action: "settle", dry_run: dryRun, closed: items.length, items, ...(errors.length ? { errors } : {}), ...(health ? { health } : {}) } };
+  return { status: 200, body: { ok: errors.length === 0, mode: PRICE_AUTO_APPLY_MODE, action: "settle", dry_run: dryRun, closed: items.length, items, ad_cuts: await runAdCutDrafts(deps, dryRun), ...(errors.length ? { errors } : {}), ...(health ? { health } : {}) } };
+}
+
+// ---------------------------------------------------------------------------
+// Auto ad cuts (2026-12-22, Justin: automate eBay ad-rate removals). Runs at the end of the nightly settle step.
+// Open Needs Me cards that ask to remove an eBay ad are applied through runPriceAutoWrite (lever ebay_ads, ad_pct 0),
+// which keeps every plan 54 guard: kill switch, ads flag, away mode, do-not-list, backorder, protected coins/promos,
+// open experiment (incl. a plan 49 title test: waits until it closes), 14-day lever churn, caps, lost values.
+//   - price_draft bells from price_preview with lever ebay_ads and target ad_pct 0 ("Ad draft: 10% -> remove ad")
+//   - under_2 bells whose choice is ebay_ads (cut ads to 0)
+// Applied (or ad already off) => the bells get acted_at and their proposed decisions move to acted. Refused => left open.
+// An active under_2 Deny snooze (SKU|under_2) skips that SKU. dry_run: plans only, closes nothing.
+// ---------------------------------------------------------------------------
+
+export const AD_CUT_MAX_PRODUCTS = 6;
+
+export type AdCutBell = {
+  id?: unknown; sku?: unknown; title?: unknown; payload?: unknown; decision_id?: unknown; dismissed_at?: unknown; acted_at?: unknown;
+};
+
+/** Pure: is this open bell an eBay ad removal request? Returns its product id or null. */
+export function adCutRequest(n: AdCutBell | null | undefined): { productId: string; kind: "ad_draft" | "under_2"; sku: string } | null {
+  if (!n || n.dismissed_at || n.acted_at) return null;
+  const p = (n.payload && typeof n.payload === "object" ? n.payload : {}) as Record<string, unknown>;
+  if (p.is_test === true) return null;
+  if (str(p.lever) !== "ebay_ads") return null;
+  const t = (p.target && typeof p.target === "object" ? p.target : {}) as Record<string, unknown>;
+  if (num(t.ad_pct) !== 0) return null;
+  const productId = str(p.product_id);
+  if (!UUID_RE.test(productId)) return null;
+  const underTwo = str(p.choice_kind) === "under_2";
+  if (!underTwo && str(p.kind) !== "price_change") return null;
+  return { productId, kind: underTwo ? "under_2" : "ad_draft", sku: str(n.sku) || str(p.sku) };
+}
+
+async function closeAdCutBells(service: any, bells: AdCutBell[], nowMs: number, note: string): Promise<number> {
+  let closed = 0;
+  const at = isoAt(nowMs);
+  for (const b of bells) {
+    const id = str(b.id);
+    if (!id) continue;
+    const u = await service.from("brain_notifications").update({ acted_at: at }).eq("id", id).is("dismissed_at", null).is("acted_at", null);
+    if (!u.error) closed++;
+    const d = str(b.decision_id);
+    if (!d) continue;
+    try {
+      const cur = await service.from("brain_decisions").select("status").eq("id", d).maybeSingle();
+      const st = str(cur.data?.status);
+      if (st === "proposed") await transitionDecision(service, d, "approved", note);
+      if (st === "proposed" || st === "approved") await transitionDecision(service, d, "acted", note);
+    } catch {
+      // Bell already closed; a decision transition failure is reported by leaving nothing else changed.
+    }
+  }
+  return closed;
+}
+
+export async function runAdCutDrafts(deps: PriceAutoDeps, dryRun: boolean): Promise<Record<string, unknown>> {
+  const service = deps.service;
+  const nowMs = (deps.now ?? Date.now)();
+  const out: Record<string, unknown> = { dry_run: dryRun, open_cards: 0, products: 0, applied: 0, would_apply: 0, closed_cards: 0, items: [] as unknown[] };
+  const items = out.items as Array<Record<string, unknown>>;
+  try {
+    const r = await service.from("brain_notifications").select("id, sku, title, payload, decision_id, dismissed_at, acted_at")
+      .eq("theme", "price_draft").is("dismissed_at", null).is("acted_at", null).limit(500);
+    if (r.error) return { ...out, error: "bells_unreadable" };
+    const byProduct = new Map<string, { sku: string; bells: AdCutBell[] }>();
+    for (const n of (Array.isArray(r.data) ? r.data : []) as AdCutBell[]) {
+      const req = adCutRequest(n);
+      if (!req) continue;
+      out.open_cards = (out.open_cards as number) + 1;
+      const g = byProduct.get(req.productId) ?? { sku: req.sku, bells: [] };
+      g.bells.push(n);
+      byProduct.set(req.productId, g);
+    }
+    out.products = byProduct.size;
+    if (!byProduct.size) return out;
+    let snoozed = new Set<string>();
+    try {
+      const sz = await service.from("brain_choice_snoozes").select("snooze_key, until").gt("until", isoAt(nowMs)).limit(2000);
+      if (!sz.error && Array.isArray(sz.data)) snoozed = new Set(sz.data.map((x: { snooze_key?: unknown }) => str(x.snooze_key).toUpperCase()));
+    } catch { /* no snooze read: continue */ }
+    let n = 0;
+    for (const [productId, g] of byProduct) {
+      if (n >= AD_CUT_MAX_PRODUCTS) { items.push({ sku: g.sku, result: "over_run_limit" }); continue; }
+      if (g.sku && snoozed.has((g.sku + "|under_2").toUpperCase())) { items.push({ sku: g.sku, result: "snoozed" }); continue; }
+      n++;
+      const w = await runPriceAutoWrite(deps, { action: "write", product_id: productId, lever: "ebay_ads", ad_pct: 0, dry_run: dryRun });
+      const body = w.body ?? {};
+      const code = str(body.error) || null;
+      const written = body.written === true;
+      const preview = dryRun && body.ok === true;
+      const alreadyOff = code === "no_change";
+      let closed = 0;
+      if (!dryRun && (written || alreadyOff)) {
+        closed = await closeAdCutBells(service, g.bells, nowMs, written ? "auto ad cut: ad removed by price_auto_apply" : "auto ad cut: ad already off");
+        out.closed_cards = (out.closed_cards as number) + closed;
+      }
+      if (written) out.applied = (out.applied as number) + 1;
+      if (preview) out.would_apply = (out.would_apply as number) + 1;
+      items.push({ sku: g.sku || str(body.sku), cards: g.bells.length, result: written ? "applied" : preview ? "would_apply" : alreadyOff ? "already_off" : "refused", code, closed_cards: closed });
+    }
+    return out;
+  } catch (e) {
+    return { ...out, error: clip(errMsg(e), 300) };
+  }
 }
 
 // ---------------------------------------------------------------------------

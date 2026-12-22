@@ -755,5 +755,65 @@ await check("restore (explicit): bad id 400; live value changed elsewhere -> ski
   return a.status === 400 && b.body.restored === false && b.body.skipped === "edited_elsewhere" && s.eb.calls.length === n;
 });
 
+// ---------------------------------------------------------------------------
+// Auto ad cuts (2026-12-22): open "remove ad" drafts + under-$2 ad cuts applied in the nightly settle step
+// ---------------------------------------------------------------------------
+const adBell = (id, over = {}, pOver = {}) => ({ id, theme: "price_draft", sku: "KK-0101", decision_id: "dec-" + id, dismissed_at: null, acted_at: null, payload: { lever: "ebay_ads", product_id: PID, target: { ad_pct: 0 }, kind: "price_change", ...pOver }, ...over });
+await check("ad cuts: adCutRequest accepts ad drafts and under_2 ad cuts to 0 only", () => {
+  eq(M.adCutRequest(adBell("a")).kind, "ad_draft");
+  eq(M.adCutRequest(adBell("b", {}, { kind: undefined, choice_kind: "under_2" })).kind, "under_2");
+  eq(M.adCutRequest(adBell("c", {}, { target: { ad_pct: 4 } })), null, "lower not remove");
+  eq(M.adCutRequest(adBell("d", {}, { lever: "ebay_price" })), null, "price lever");
+  eq(M.adCutRequest(adBell("e", { dismissed_at: "x" })), null, "dismissed");
+  return eq(M.adCutRequest(adBell("f", {}, { is_test: true })), null, "test");
+});
+await check("ad cuts: settle dry_run plans the removal and closes nothing", async () => {
+  const s = setup();
+  s.db.t.brain_notifications = [adBell("n1")];
+  s.db.t.brain_decisions = [{ id: "dec-n1", status: "proposed" }];
+  const r = await run(s.deps, { action: "settle", dry_run: true });
+  const ac = r.body.ad_cuts;
+  if (!ac) throw new Error("no ad_cuts " + JSON.stringify(r.body).slice(0, 300));
+  eq(ac.open_cards, 1, "open"); eq(ac.would_apply, 1, JSON.stringify(ac));
+  eq(s.eb.calls.length, 0, "no eBay call");
+  return eq(s.db.t.brain_notifications[0].acted_at, null, "bell stays open");
+});
+await check("ad cuts: settle applies removal via price_auto_apply, closes bell, decision proposed -> acted", async () => {
+  const s = setup();
+  s.db.t.brain_notifications = [adBell("n1"), adBell("n2", {}, { kind: undefined, choice_kind: "under_2" })];
+  s.db.t.brain_decisions = [{ id: "dec-n1", status: "proposed" }, { id: "dec-n2", status: "proposed" }];
+  const r = await run(s.deps, { action: "settle" });
+  const ac = r.body.ad_cuts;
+  eq(ac.applied, 1, JSON.stringify(ac)); eq(ac.closed_cards, 2, "closed");
+  eq(s.eb.calls.length, 1, "one eBay call"); eq(s.eb.calls[0].action, "remove_listing_ad");
+  if (!s.db.t.brain_notifications.every((n) => n.acted_at)) throw new Error("bells not closed");
+  return eq(s.db.t.brain_decisions.filter((d) => String(d.id).startsWith("dec-n")).map((d) => d.status).join(), "acted,acted");
+});
+await check("ad cuts: open experiment (e.g. title test) -> refused, card stays open, no eBay call", async () => {
+  const s = setup({ experiments: [{ id: "e1", sku: "KK-0101", lever: "title", status: "active", is_test: false }] });
+  s.db.t.brain_notifications = [adBell("n1")];
+  const r = await run(s.deps, { action: "settle" });
+  const ac = r.body.ad_cuts;
+  eq(ac.applied, 0, JSON.stringify(ac)); eq(ac.items[0].result, "refused"); eq(ac.items[0].code, "open_experiment");
+  eq(s.eb.calls.length, 0, "no eBay call");
+  return eq(s.db.t.brain_notifications[0].acted_at, null, "bell stays open");
+});
+await check("ad cuts: active under_2 Deny snooze skips the SKU", async () => {
+  const s = setup();
+  s.db.t.brain_notifications = [adBell("n1")];
+  s.db.t.brain_choice_snoozes = [{ snooze_key: "KK-0101|under_2", until: new Date(NOW + 5 * DAY).toISOString() }];
+  const r = await run(s.deps, { action: "settle" });
+  eq(r.body.ad_cuts.items[0].result, "snoozed", JSON.stringify(r.body.ad_cuts));
+  return eq(s.eb.calls.length, 0, "no eBay call");
+});
+await check("ad cuts: do-not-list refused, card stays open", async () => {
+  const s = setup({ product: { ebay_do_not_list: true } });
+  s.db.t.brain_notifications = [adBell("n1")];
+  const r = await run(s.deps, { action: "settle" });
+  eq(r.body.ad_cuts.applied, 0, JSON.stringify(r.body.ad_cuts));
+  eq(s.eb.calls.length, 0, "no eBay call");
+  return eq(s.db.t.brain_notifications[0].acted_at, null, "bell stays open");
+});
+
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

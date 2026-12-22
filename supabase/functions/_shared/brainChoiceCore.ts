@@ -385,6 +385,9 @@ export function buildUnderTwoItems(skus: readonly UnderTwoSku[], snoozes: readon
     if (isSnoozed(key, snoozes, nowMs)) continue;
     const c = underTwoChoice(s);
     if (!c) continue;
+    // 2026-12-22 (Justin): under-$2 ad cuts are applied automatically by the nightly price_offer_optimize settle step
+    // (runAdCutDrafts, after any open title/price test closes), so they no longer become manual Needs Me cards.
+    if (c.lever === "ebay_ads") continue;
     const usd = (n: number) => (n < 0 ? "-$" : "$") + (Math.abs(n) / 100).toFixed(2);
     const change = c.lever === "ebay_ads" ? "cut ads " + c.before.ad_pct + "% -> 0%" : "raise price " + usd(c.before.price_cents) + " -> " + usd(c.target.price_cents);
     out.push({

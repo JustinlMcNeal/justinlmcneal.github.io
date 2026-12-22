@@ -165,14 +165,15 @@ export interface TaperProposalRow {
   kind?: unknown; status?: unknown; decided_by?: unknown; dry_run?: unknown; ebay_listing_id?: unknown; payload?: unknown;
 }
 
-/** Justin-approved taper: kind ad_taper, status queued, decided_by set, not dry_run, payload proposes a lower rate. */
+/** Auto taper (2026-12-22, Justin: automate Plan 72 ad boost/taper): kind ad_taper, status proposed or queued, not dry_run,
+ *  payload proposes a lower rate. No decided_by needed; plan 54 guards (open experiment, floor, caps, protected) still apply. */
 export function approvedTaperTarget(rows: readonly TaperProposalRow[] | null | undefined, listingId: string, currentRatePct: number): { target: number; action: string } | null {
   for (const r of rows ?? []) {
     if (String(r.kind ?? "") !== "ad_taper") continue;
     if (String(r.ebay_listing_id ?? "") !== String(listingId)) continue;
-    if (String(r.status ?? "") !== "queued") continue;
+    const st = String(r.status ?? "");
+    if (st !== "queued" && st !== "proposed") continue;
     if (r.dry_run === true) continue;
-    if (typeof r.decided_by !== "string" || r.decided_by.trim() === "") continue;
     const p = (r.payload && typeof r.payload === "object" ? r.payload : {}) as Row;
     const action = String(p.action ?? "");
     if (action !== "lower" && action !== "remove") continue;
@@ -208,7 +209,7 @@ export interface AdsConsumerResult {
  * winner_ad_enabled: an automatic raise needs the winner gate; a held automatic decision may raise only when
  *   the gate passes and plan 54's own raise rules (re-run with the winner as traffic evidence) allow it;
  *   an explicit raise target needs the gate. Lowers / removals untouched.
- * ad_taper_enabled: an approved ad_taper proposal becomes a lower only when plan 54 itself holds (existing
+ * ad_taper_enabled: an open (proposed/queued) ad_taper proposal becomes a lower only when plan 54 itself holds (existing
  *   lowers untouched), routed by the caller through the existing explicit lower path.
  */
 export function applyAdsConsumers(i: AdsConsumerInput, rerunRaise: ((trafficEvidence: boolean) => AdDecision) | null): AdsConsumerResult {

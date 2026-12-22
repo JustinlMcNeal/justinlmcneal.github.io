@@ -145,7 +145,15 @@ for (const [name, a] of [["hold", hold], ["raise", raise], ["lower", lower]]) {
   ok("p54 taper on + approved: taper lower 6 -> 4 via existing lower path", t1.taperTarget === 4 && t1.autoAd === hold, t1);
   const t2 = G.applyAdsConsumers({ ...base, currentPct: 2, cfg: cfgT, taperRows: [taper({ payload: { action: "remove", proposed_rate_pct: 0 } })] }, rerun(2));
   ok("p54 taper on + approved: at 2% -> remove (0) as plan 54 allows", t2.taperTarget === 0, t2);
-  for (const [name, row] of [["proposed (not approved)", taper({ status: "proposed" })], ["queued without decided_by", taper({ decided_by: null })], ["dry_run", taper({ dry_run: true })], ["other listing", taper({ ebay_listing_id: "L9" })], ["margin_recovery_price row", taper({ kind: "margin_recovery_price" })], ["fresh_relist row", taper({ kind: "fresh_relist" })]]) {
+  for (const [name, row] of [["dry_run", taper({ dry_run: true })], ["other listing", taper({ ebay_listing_id: "L9" })], ["margin_recovery_price row", taper({ kind: "margin_recovery_price" })], ["fresh_relist row", taper({ kind: "fresh_relist" })]]) {
+    const t = G.applyAdsConsumers({ ...base, currentPct: 6, cfg: cfgT, taperRows: [row] }, rerun(6));
+    ok("p54 taper on: " + name + " -> no taper", t.taperTarget === null, t);
+  }
+  for (const [name, row] of [["proposed (auto, no approval needed)", taper({ status: "proposed" })], ["queued without decided_by (auto)", taper({ decided_by: null })], ["proposed without decided_by (auto)", taper({ status: "proposed", decided_by: null })]]) {
+    const t = G.applyAdsConsumers({ ...base, currentPct: 6, cfg: cfgT, taperRows: [row] }, rerun(6));
+    ok("p54 taper on: " + name + " -> taper lower 6 -> 4", t.taperTarget === 4, t);
+  }
+  for (const [name, row] of [["applied", taper({ status: "applied" })], ["dismissed", taper({ status: "dismissed" })], ["expired", taper({ status: "expired" })]]) {
     const t = G.applyAdsConsumers({ ...base, currentPct: 6, cfg: cfgT, taperRows: [row] }, rerun(6));
     ok("p54 taper on: " + name + " -> no taper", t.taperTarget === null, t);
   }
@@ -242,7 +250,7 @@ for (const [name, body, po] of scenarios) {
   ok("p54 integration taper on + approved: plans lower to 4 through existing path (dry run, no write)", rd.body.after_value && J(rd.body.after_value).includes("4") && d.calls.length === 0, rd.body);
   const e = setup({ id: 1, winner_ad_enabled: false, ad_taper_enabled: true }, { ebay_ad_rate_pct: 6 }, { brain_growth_proposals: [taper({ status: "proposed", payload: { action: "lower", proposed_rate_pct: 4 } })] });
   const re = await M.runPriceAutoWrite(e.deps, { action: "write", product_id: PID, lever: "ebay_ads", dry_run: true });
-  ok("p54 integration taper on + not approved: no taper", !(re.body.after_value && J(re.body.after_value).includes("4")) || re.body.ok === false, re.body);
+  ok("p54 integration taper on + proposed (auto): plans lower to 4 through existing path (dry run, no write)", re.body.after_value && J(re.body.after_value).includes("4") && e.calls.length === 0, re.body);
 }
 
 // ------------------------------------------------------------------ No consumer for margin_recovery_price / fresh_relist; flags ship off; no writers
