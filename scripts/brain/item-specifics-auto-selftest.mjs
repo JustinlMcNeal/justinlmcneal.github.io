@@ -134,5 +134,29 @@ ok("group: specifications-only variesBy", eq(C.variationAspectNames({ specificat
   ok("no node:* imports in core", !/from\s+["']node:/.test(CORE));
 }
 
+// 9) Character: shape/pattern/motif words from the product name never fill Character
+{
+  const gaps = [
+    { name: "Character", allowed_values: ["Heart", "Bear", "Star", "Butterfly"] },
+    { name: "Theme", allowed_values: ["Heart", "Love"] },
+    { name: "Closure", allowed_values: ["Zipper", "Snap"] },
+  ];
+  const kk2 = C.buildProductFacts(gaps, { name: "Heart Embossed Zipper Wallet" });
+  ok("KK-0002: Heart Embossed does not fill Character=Heart", kk2.facts.Character === undefined, JSON.stringify(kk2));
+  ok("KK-0002: Theme=Heart still filled from product name", kk2.facts.Theme === "Heart", JSON.stringify(kk2));
+  ok("KK-0002: Closure=Zipper still filled", kk2.facts.Closure === "Zipper", JSON.stringify(kk2));
+  const catC = [...cat, { name: "Character", required: false, usage: "RECOMMENDED", mode: "FREE_TEXT", values: ["Heart", "Bear"] }, { name: "Closure", required: false, usage: "RECOMMENDED", mode: "FREE_TEXT", values: ["Zipper"] }];
+  const before = { Brand: ["Unbranded"], Type: ["Wallet"], Department: ["Women"], Color: ["Black"] };
+  const r = C.planItemSpecificsFill({ sku: "KK-0002", isVariationGroup: true, variationAspects: ["Color"], ebay_status: "active", categoryAspects: catC, listingAspects: before, productFacts: kk2.facts, familyValues: { Closure: ["Zipper"] } });
+  ok("KK-0002: plan proposes Closure=Zipper (+ Theme=Heart), never Character", r.ok && r.proposed.some((p) => p.aspect === "Closure" && p.value === "Zipper") && !r.proposed.some((p) => p.aspect === "Character"), JSON.stringify(r.proposed));
+  const bear = C.buildProductFacts(gaps, { name: "Heart Bear Charm" });
+  ok("Character=Bear from product name kept when motif Heart dropped", bear.facts.Character === "Bear", JSON.stringify(bear));
+  const famBear = C.planItemSpecificsFill({ sku: "KK-0045", isVariationGroup: true, variationAspects: ["Color"], ebay_status: "active", categoryAspects: catC, listingAspects: before, productFacts: kk2.facts, familyValues: { Character: ["Bear", "Bear"] } });
+  ok("family-verified Character=Bear still filled", famBear.proposed.some((p) => p.aspect === "Character" && p.value === "Bear" && p.value_source === "family_exact"), JSON.stringify(famBear.proposed));
+  const pat = C.buildProductFacts([{ name: "Pattern", allowed_values: ["Heart", "Plaid"] }], { name: "Plaid Heart Pouch" });
+  ok("Pattern motif words not filtered by Character rule", pat.ambiguous.includes("Pattern"), JSON.stringify(pat));
+  ok("isNonCharacterWord Heart/Butterfly yes, Bear no", C.isNonCharacterWord("Heart") && C.isNonCharacterWord("butterfly") && !C.isNonCharacterWord("Bear"));
+}
+
 console.log("item-specifics-auto selftest: " + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

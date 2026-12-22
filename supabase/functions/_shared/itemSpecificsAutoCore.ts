@@ -106,6 +106,26 @@ export function titleFactValues(name: string, allowed: string[]): string[] {
   return hits;
 }
 
+// Shape / pattern / motif words that are not characters. They may appear in eBay's Character
+// value list, but a product-name match on one of them (e.g. "Heart Embossed") must not fill
+// Character. They stay valid for Theme / Pattern; family-verified Character values are unaffected.
+export const CHARACTER_NON_CHARACTER_WORDS: readonly string[] = [
+  "heart", "hearts", "star", "stars", "flower", "flowers", "daisy", "daisies", "cherry", "cherries",
+  "bow", "bows", "pearl", "pearls", "floral", "checkered", "plaid", "leopard", "butterfly", "butterflies",
+  "strawberry", "strawberries", "moon", "cloud", "clouds", "sun", "rainbow", "leaf", "leaves",
+  "mushroom", "mushrooms", "shell", "rose", "roses", "tulip", "tulips", "dot", "dots", "polka dot",
+  "stripe", "stripes", "striped", "geometric", "animal print", "zebra", "cow print", "marble",
+];
+
+function normWords(s: unknown): string {
+  return String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** True when a Character value is only a shape/pattern/motif word. */
+export function isNonCharacterWord(v: unknown): boolean {
+  return CHARACTER_NON_CHARACTER_WORDS.includes(normWords(v));
+}
+
 export interface FactInput {
   name?: string | null;
   variantOptions?: { option_name?: unknown; option_value?: unknown }[];
@@ -134,7 +154,8 @@ export function buildProductFacts(gapNames: { name: string; allowed_values: stri
       ambiguous.push(g.name);
       continue;
     }
-    const hits = titleFactValues(String(input.name ?? ""), g.allowed_values);
+    let hits = titleFactValues(String(input.name ?? ""), g.allowed_values);
+    if (norm(g.name) === "character") hits = hits.filter((h) => !isNonCharacterWord(h));
     if (hits.length === 1) facts[g.name] = hits[0];
     else if (hits.length > 1) ambiguous.push(g.name);
   }
