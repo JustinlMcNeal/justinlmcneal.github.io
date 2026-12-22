@@ -186,6 +186,17 @@ import { decidePreflight, enablingActTypes, type EvalRun } from "../_shared/brai
 import { checkEbayAction, loadListingGuardRow } from "../_shared/brainListingGuard.ts";
 import { activateExperiment, matchOpenExperiments, proposeExperiment, proposeOrMatchExperiment } from "../_shared/brainExperiment.ts";
 import {
+  buildProductFacts,
+  dailyCap as itemSpecificsDailyCap,
+  ITEM_SPECIFICS_AUTO_ACT_TYPE,
+  ITEM_SPECIFICS_AUTO_MODE,
+  planItemSpecificsFill,
+  selectCandidates as selectItemSpecificsCandidates,
+  variationAspectNames,
+  verifyMerge as verifyItemSpecificsMerge,
+} from "../_shared/itemSpecificsAutoCore.ts";
+import { recommendedGaps } from "../_shared/aspectGapCore.ts";
+import {
   CATEGORY_AUTO_ACT_TYPE,
   CATEGORY_AUTO_DAILY_CAP,
   CATEGORY_AUTO_MODE,
@@ -8630,6 +8641,242 @@ async function handleCategoryAuto(
   }
 }
 
+
+// ---------------------------------------------------------------------------
+// item_specifics_auto: automated merge-only fill of missing RECOMMENDED item specifics
+// for single SKUs and variation groups. Candidates: latest brain_listing_diagnoses
+// (today or yesterday ET) with lever item_specifics, plus visibility_first rows when
+// include_visibility_first=true. Values only from plan 72 aspectGapCore (product facts or one
+// exact same-family value). Never overwrites or deletes an existing aspect; never touches a
+// variation-defining aspect on a group. Skips a listing when ebay-manage-listing would add
+// placeholder defaults (Brand/Type/Department/Color) for aspects still missing.
+// dry_run:true = zero DB writes and zero eBay writes.
+// ---------------------------------------------------------------------------
+// deno-lint-ignore no-explicit-any
+async function handleItemSpecificsAuto(service: any, body: any, ctx: ListingCtx): Promise<Response> {
+  const MODE = ITEM_SPECIFICS_AUTO_MODE;
+  const dryRun = body?.dry_run === true;
+  const includeVf = body?.include_visibility_first === true;
+  const items: Array<Record<string, unknown>> = [];
+  let applied = 0;
+  let wouldApply = 0;
+  let marketplaceWrites = 0;
+  try {
+    const { data: settings, error: setErr } = await service.from("brain_settings").select("acts_enabled").limit(1).maybeSingle();
+    if (setErr || !settings) return json({ ok: false, mode: MODE, dry_run: dryRun, error: "settings_unreadable", detail: setErr?.message ?? null }, 500);
+    const actsEnabled = settings.acts_enabled === true;
+
+    const { data: gcfg, error: gErr } = await service.from("brain_growth_config").select("aspect_fill_daily_cap").limit(1).maybeSingle();
+    if (gErr) return json({ ok: false, mode: MODE, dry_run: dryRun, error: "growth_config_unreadable", detail: gErr.message }, 500);
+    const cap = itemSpecificsDailyCap(gcfg?.aspect_fill_daily_cap);
+
+    const dayStart = easternDayStartIso(new Date());
+    const { data: actRows, error: actErr } = await service.from("brain_act_log").select("sku, created_at")
+      .eq("act_type", ITEM_SPECIFICS_AUTO_ACT_TYPE).eq("status", "applied").gte("created_at", dayStart).limit(500);
+    if (actErr) return json({ ok: false, mode: MODE, dry_run: dryRun, error: "act_log_unreadable", detail: actErr.message }, 500);
+    let usedToday = (Array.isArray(actRows) ? actRows : []).length;
+    const usedAtStart = usedToday; // reported used_today stays the DB count (dry_run simulates the cap in usedToday)
+
+    const etDay = easternDateKey(new Date());
+    const etPrevDay = easternDateKey(new Date(Date.now() - 24 * 60 * 60 * 1000));
+    const { data: latestDiag, error: latestErr } = await service.from("brain_listing_diagnoses").select("diag_date")
+      .gte("diag_date", etPrevDay).lte("diag_date", etDay).order("diag_date", { ascending: false }).limit(1);
+    if (latestErr) return json({ ok: false, mode: MODE, dry_run: dryRun, error: "diagnoses_unreadable", detail: latestErr.message }, 500);
+    const diagDate = (Array.isArray(latestDiag) && latestDiag[0]?.diag_date) ? String(latestDiag[0].diag_date).slice(0, 10) : etDay;
+
+    const { data: diagRows, error: dErr } = await service.from("brain_listing_diagnoses")
+      .select("sku, lever, reviewed_lever, cause, rank, priority_score, is_variation_group, evidence")
+      .eq("diag_date", diagDate).limit(500);
+    if (dErr) return json({ ok: false, mode: MODE, dry_run: dryRun, error: "diagnoses_unreadable", detail: dErr.message }, 500);
+    let candidates = selectItemSpecificsCandidates(Array.isArray(diagRows) ? diagRows : [], includeVf);
+    if (Array.isArray(body?.skus) && body.skus.length) {
+      const want = new Set(body.skus.map((s: unknown) => String(s ?? "").trim().toUpperCase()));
+      candidates = candidates.filter((c) => want.has(c.sku));
+    }
+    const summary = () => ({
+      ok: true, mode: MODE, dry_run: dryRun, diag_date: diagDate, include_visibility_first: includeVf,
+      acts_enabled: actsEnabled, daily_cap: cap, used_today: usedAtStart, remaining_cap: Math.max(0, cap - usedToday),
+      candidates: candidates.length, applied, would_apply: wouldApply, marketplace_writes: marketplaceWrites, items,
+    });
+    if (!candidates.length) return json(summary());
+
+    // Products (all, for candidates + same-family siblings)
+    const { data: prodRows, error: pErr } = await service.from("products")
+      .select("id, code, name, ebay_sku, ebay_category_id, ebay_item_group_key, ebay_status, ebay_do_not_list, site_only_backorder").limit(2000);
+    if (pErr) return json({ ok: false, mode: MODE, dry_run: dryRun, error: "products_unreadable", detail: pErr.message }, 500);
+    // deno-lint-ignore no-explicit-any
+    const prodBySku = new Map<string, any>();
+    for (const p of (Array.isArray(prodRows) ? prodRows : [])) prodBySku.set(String(p.code ?? "").trim().toUpperCase(), p);
+
+    const { data: famRows } = await service.from("brain_family_members").select("sku, family_key, role").limit(2000);
+    const famBySku = new Map<string, { family_key: string; role: string }>();
+    for (const f of (Array.isArray(famRows) ? famRows : [])) {
+      famBySku.set(String(f.sku ?? "").trim().toUpperCase(), { family_key: String(f.family_key ?? ""), role: String(f.role ?? "").toLowerCase() });
+    }
+
+    const candIds = candidates.map((c) => prodBySku.get(c.sku)?.id).filter(Boolean);
+    const variantsByProduct = new Map<string, Array<{ option_name: unknown; option_value: unknown }>>();
+    if (candIds.length) {
+      const { data: vRows } = await service.from("product_variants").select("product_id, option_name, option_value, is_active").in("product_id", candIds).limit(2000);
+      for (const v of (Array.isArray(vRows) ? vRows : [])) {
+        if (v.is_active === false) continue;
+        const k = String(v.product_id);
+        if (!variantsByProduct.has(k)) variantsByProduct.set(k, []);
+        variantsByProduct.get(k)!.push({ option_name: v.option_name, option_value: v.option_value });
+      }
+    }
+
+    const catIds = Array.from(new Set((Array.isArray(prodRows) ? prodRows : []).map((p: any) => String(p.ebay_category_id ?? "").trim()).filter(Boolean)));
+    const aspectsByCat = new Map<string, any[]>();
+    if (catIds.length) {
+      const { data: cacheRows } = await service.from("ebay_category_cache").select("category_id, aspects").in("category_id", catIds);
+      for (const c of (Array.isArray(cacheRows) ? cacheRows : [])) aspectsByCat.set(String(c.category_id), Array.isArray(c.aspects) ? c.aspects : []);
+    }
+
+    // Live read (read-only) of a product's current aspects.
+    // deno-lint-ignore no-explicit-any
+    const readLive = async (p: any): Promise<{ ok: boolean; isGroup: boolean; aspects: Record<string, unknown>; group?: any; error?: string }> => {
+      const gk = String(p?.ebay_item_group_key ?? "").trim();
+      if (gk) {
+        const r = await callListingCreateEbay(ctx, { action: "get_item_group", inventoryItemGroupKey: gk }, ["get_item_group"]);
+        const g = r.data?.itemGroup;
+        if (r.threw || r.httpStatus < 200 || r.httpStatus >= 300 || !g || typeof g !== "object") return { ok: false, isGroup: true, aspects: {}, error: String(r.threw ?? r.data?.error ?? "HTTP " + r.httpStatus).slice(0, 200) };
+        return { ok: true, isGroup: true, aspects: g.aspects && typeof g.aspects === "object" ? g.aspects : {}, group: g };
+      }
+      const sku = String(p?.ebay_sku || p?.code || "").trim();
+      const r = await callListingCreateEbay(ctx, { action: "get_item", sku }, ["get_item"]);
+      const it = r.data?.item;
+      if (r.threw || r.httpStatus < 200 || r.httpStatus >= 300 || !it || typeof it !== "object") return { ok: false, isGroup: false, aspects: {}, error: String(r.threw ?? r.data?.error ?? "HTTP " + r.httpStatus).slice(0, 200) };
+      const a = it.product?.aspects;
+      return { ok: true, isGroup: false, aspects: a && typeof a === "object" ? a : {}, group: it };
+    };
+    const liveCache = new Map<string, Awaited<ReturnType<typeof readLive>>>();
+    const liveOf = async (sku: string) => {
+      if (!liveCache.has(sku)) liveCache.set(sku, await readLive(prodBySku.get(sku)));
+      return liveCache.get(sku)!;
+    };
+
+    for (const c of candidates) {
+      const sku = c.sku;
+      const base = { sku, source: c.source, rank: c.rank, priority_score: c.priority_score };
+      const p = prodBySku.get(sku);
+      if (!p) { items.push({ ...base, result: "skipped", skipped_reason: "product_not_found" }); continue; }
+      const fam = famBySku.get(sku);
+      const roleProtected = !!fam && (fam.role === "teach_only" || fam.role === "excluded");
+      const isGroupHint = !!String(p.ebay_item_group_key ?? "").trim();
+      const common = {
+        ...base, is_variation_group: isGroupHint, category_id: p.ebay_category_id ?? null,
+        ebay_item_group_key: p.ebay_item_group_key ?? null,
+      };
+      if (p.ebay_do_not_list !== false) { items.push({ ...common, result: "skipped", skipped_reason: "do_not_list" }); continue; }
+      if (p.site_only_backorder === true) { items.push({ ...common, result: "skipped", skipped_reason: "backorder" }); continue; }
+      if (String(p.ebay_status ?? "").toLowerCase() !== "active") { items.push({ ...common, result: "skipped", skipped_reason: "not_active" }); continue; }
+      if (roleProtected) { items.push({ ...common, result: "skipped", skipped_reason: "protected_family_role_" + fam!.role }); continue; }
+
+      const live = await liveOf(sku);
+      if (!live.ok) { items.push({ ...common, result: "skipped", skipped_reason: "live_read_failed", detail: live.error }); continue; }
+      const variationAspects = live.isGroup ? variationAspectNames(live.group?.variesBy) : [];
+      const catAspects = aspectsByCat.get(String(p.ebay_category_id ?? "").trim()) ?? [];
+      const gaps = recommendedGaps(catAspects as any, live.aspects as any);
+
+      // Product facts (variant option name match, or one allowed taxonomy value in the product name)
+      const pf = buildProductFacts(gaps.map((g) => ({ name: g.name, allowed_values: g.allowed_values })), {
+        name: p.name, variantOptions: variantsByProduct.get(String(p.id)) ?? [],
+      });
+
+      // Same-family sibling values from live reads (active siblings only)
+      const familyValues: Record<string, string[]> = {};
+      const siblingErrors: string[] = [];
+      if (fam?.family_key) {
+        for (const [sSku, f] of famBySku) {
+          if (sSku === sku || f.family_key !== fam.family_key) continue;
+          const sp = prodBySku.get(sSku);
+          if (!sp || String(sp.ebay_status ?? "").toLowerCase() !== "active") continue;
+          const sl = await liveOf(sSku);
+          if (!sl.ok) { siblingErrors.push(sSku); continue; }
+          for (const [name, v] of Object.entries(sl.aspects)) {
+            const vals = (Array.isArray(v) ? v : [v]).map((x) => String(x ?? "").trim()).filter(Boolean);
+            if (vals.length !== 1) continue;
+            const key = Object.keys(familyValues).find((k) => k.toLowerCase() === name.toLowerCase()) ?? name;
+            (familyValues[key] ??= []).push(vals[0]);
+          }
+        }
+      }
+
+      const plan = planItemSpecificsFill({
+        sku, isVariationGroup: live.isGroup, variationAspects,
+        ebay_do_not_list: p.ebay_do_not_list !== false, backorder: p.site_only_backorder === true,
+        ebay_status: p.ebay_status, categoryAspects: catAspects as any, listingAspects: live.aspects as any,
+        productFacts: pf.facts, familyValues,
+      });
+      const detail = {
+        ...common, is_variation_group: live.isGroup, variation_aspects: variationAspects,
+        before_aspects: live.aspects, recommended_gaps: gaps.map((g) => g.name),
+        proposed_aspects: plan.proposed, unfilled: plan.unfilled, variation_aspects_skipped: plan.variation_aspects_skipped,
+        ambiguous_facts: pf.ambiguous, sibling_read_errors: siblingErrors,
+      };
+      if (!plan.ok) { items.push({ ...detail, result: "skipped", skipped_reason: plan.skipped_reason }); continue; }
+      if (plan.would_invent_defaults.length) {
+        items.push({ ...detail, result: "skipped", skipped_reason: "writer_would_add_placeholder_defaults", would_invent_defaults: plan.would_invent_defaults });
+        continue;
+      }
+      if (live.isGroup) {
+        const g = live.group ?? {};
+        if (!Array.isArray(g.variantSKUs) || !g.variantSKUs.length || !g.variesBy || typeof g.title !== "string") {
+          items.push({ ...detail, result: "skipped", skipped_reason: "group_payload_incomplete" });
+          continue;
+        }
+      }
+      if (usedToday >= cap) { items.push({ ...detail, result: "skipped", skipped_reason: "daily_cap_reached" }); continue; }
+
+      if (dryRun) {
+        wouldApply++;
+        usedToday++;
+        items.push({ ...detail, result: "would_apply", after_aspects: plan.merged_aspects });
+        continue;
+      }
+      if (!actsEnabled) { items.push({ ...detail, result: "skipped", skipped_reason: "acts_disabled" }); continue; }
+
+      let writeBody: Record<string, unknown>;
+      let allowed: string[];
+      if (live.isGroup) {
+        const g = live.group;
+        writeBody = {
+          action: "update_item_group", inventoryItemGroupKey: String(p.ebay_item_group_key).trim(),
+          title: g.title, description: g.description, imageUrls: g.imageUrls, variantSKUs: g.variantSKUs, variesBy: g.variesBy,
+          aspects: plan.merged_aspects,
+        };
+        allowed = ["update_item_group"];
+      } else {
+        writeBody = { action: "update_item", sku: String(p.ebay_sku || p.code).trim(), product: { aspects: plan.merged_aspects } };
+        allowed = ["update_item"];
+      }
+      const w = await callListingCreateEbay(ctx, writeBody, allowed);
+      marketplaceWrites++;
+      const wOk = !w.threw && w.httpStatus >= 200 && w.httpStatus < 300 && w.data?.success !== false;
+      let verified = false;
+      let afterLive: Record<string, unknown> | null = null;
+      if (wOk) {
+        const rb = await readLive(p);
+        afterLive = rb.ok ? rb.aspects : null;
+        verified = rb.ok && verifyItemSpecificsMerge(live.aspects as any, rb.aspects as any, plan.proposed);
+      }
+      const errDetail = wOk ? (verified ? null : "readback_mismatch") : String(w.threw ?? w.data?.error ?? "HTTP " + w.httpStatus).slice(0, 300);
+      const { data: logRow } = await service.from("brain_act_log").insert({
+        act_type: ITEM_SPECIFICS_AUTO_ACT_TYPE, product_id: p.id, sku, lever: "item_specifics",
+        before_text: JSON.stringify(live.aspects), after_text: JSON.stringify(afterLive ?? plan.merged_aspects),
+        status: wOk && verified ? "applied" : "failed", error: errDetail,
+      }).select("id").maybeSingle();
+      if (wOk && verified) { applied++; usedToday++; items.push({ ...detail, result: "applied", after_aspects: afterLive, act_log_id: logRow?.id ?? null }); }
+      else items.push({ ...detail, result: "failed", skipped_reason: errDetail, act_log_id: logRow?.id ?? null });
+    }
+    return json(summary());
+  } catch (e) {
+    console.error(LOG_PREFIX, "item_specifics_auto_failed", errMsg(e));
+    return json({ ok: false, mode: MODE, dry_run: dryRun, error: "item_specifics_auto_failed", detail: errMsg(e), marketplace_writes: marketplaceWrites, items }, 500);
+  }
+}
+
 async function handle(req: Request): Promise<Response> {  if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: corsHeadersJson });
   }
@@ -8678,6 +8925,13 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
         supabaseUrl,
         supabaseAnonKey: supabaseServiceKey, // apikey must match the non-JWT service bearer at the gateway (brain/49 p7)
         authHeader: `Bearer ${supabaseServiceKey}`,
+      });
+    }
+    if (autoBody?.mode === ITEM_SPECIFICS_AUTO_MODE) {
+      return await handleItemSpecificsAuto(createClient(supabaseUrl, supabaseServiceKey), autoBody, {
+        supabaseUrl,
+        supabaseAnonKey: supabaseServiceKey,
+        authHeader: 'Bearer ' + supabaseServiceKey,
       });
     }
     if (autoBody?.mode === CATEGORY_AUTO_MODE) {
@@ -8843,6 +9097,8 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
     ? "image_auto"
     : body?.mode === "category_auto"
     ? "category_auto"
+    : body?.mode === "item_specifics_auto"
+    ? "item_specifics_auto"
     : null;
   if (!mode) return refuse("invalid_mode", 'mode must be "preview", "confirm", "undo", "settings_update", "support_send", "listing_preview", "listing_confirm" or "listing_undo", or a bundle mode ("bundle_preview", "bundle_confirm_discount", "bundle_undo_discount", "bundle_confirm_create"), or a price mode ("price_preview", "price_confirm", "price_undo", "price_auto"), or "policy_paste", or an image mode ("image_decide", "image_preview", "image_confirm", "image_undo"), or a raise mode ("raise_preview", "raise_confirm", "raise_undo", "relist_preview"), or a listing create mode ("listing_create_preview", "listing_create_confirm", "listing_create_undo", "listing_create_publish", "listing_create_auto"), or "listing_auto", or "price_auto_apply", or a seller offer mode ("seller_offer_preview", "seller_offer_confirm", "seller_offer_auto"), or "image_auto".', {}, 400);
   if (mode === "image_auto") {
@@ -8862,6 +9118,9 @@ async function handle(req: Request): Promise<Response> {  if (req.method === "OP
   }
   if (mode === "category_auto") {
     return refuse("unauthorized", "category_auto runs only from the cron secret or the service key.", { mode }, 401);
+  }
+  if (mode === ITEM_SPECIFICS_AUTO_MODE) {
+    return refuse("unauthorized", "item_specifics_auto runs only from the cron secret or the service key.", { mode }, 401);
   }
   if (mode === "price_auto_apply") {
     // brain/54 phase 4: the automatic price / ads / Best Offer / site price write runs only from the cron secret or the exact service key.
