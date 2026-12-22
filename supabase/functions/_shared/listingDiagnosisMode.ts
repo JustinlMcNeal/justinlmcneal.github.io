@@ -125,6 +125,20 @@ function labelKnown(status: unknown, costCents: unknown): boolean {
   return num(costCents) !== null;
 }
 
+/**
+ * Pack/bundle fix: a virtual bundle (pack) variant holds 0 own stock; its sellable qty is the
+ * component-derived makeable packs from plan 48 v_inventory_channel_sync_candidates.available_qty_nonneg
+ * (= GREATEST(get_channel_sync_available_qty, 0)). Only variants listed in bundleVariantIds are overridden.
+ * Pure.
+ */
+export function applyBundleChannelStock(variants: Row[], bundleVariantIds: Iterable<string>, channelRows: Row[]): Row[] {
+  const ids = new Set([...bundleVariantIds].map((x) => str(x)).filter(Boolean));
+  if (!ids.size) return variants;
+  const qty = new Map<string, number>();
+  for (const c of channelRows ?? []) { const k = str(c.variant_id); const n = num(c.available_qty_nonneg); if (k && ids.has(k) && n !== null) qty.set(k, Math.max(0, Math.trunc(n))); }
+  return variants.map((v) => { const k = str(v.id); return k && qty.has(k) ? { ...v, bundle_channel_qty: qty.get(k) } : v; });
+}
+
 /** Build one ListingFacts per active product row from the loaded sources. Pure. */
 export function buildListingFacts(src: DiagnosisSources, now: Date = new Date()): FactExtra[] {
   const cfg = resolveCtrConfig(src.ctr_config ?? null);
@@ -240,7 +254,7 @@ export function buildListingFacts(src: DiagnosisSources, now: Date = new Date())
 
     let kkStock: number | null = null;
     const active = variants.filter((x) => x.is_active !== false);
-    if (active.length) kkStock = active.reduce((s, x) => s + (num(x.stock) ?? 0), 0);
+    if (active.length) kkStock = active.reduce((s, x) => s + (num(x.bundle_channel_qty) ?? num(x.stock) ?? 0), 0);
     else if (v && num(v.site_stock) !== null) kkStock = num(v.site_stock);
     const ebayQty = h ? num(h.cache_available_qty) : null;
 
@@ -484,7 +498,7 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
         scores, label_cost, profit_unit, order_parts, experiments, family_members, family_refusals,
         search_ctr_30d, search_ctr_benchmark, closed_experiments,
       ] = await Promise.all([
-        ids.length ? read(sb, "product_variants", "product_id, is_active, stock, unit_cost_override_cents, weight_g_override", (q) => q.in("product_id", ids)) : Promise.resolve([]),
+        ids.length ? read(sb, "product_variants", "id, product_id, is_active, stock, unit_cost_override_cents, weight_g_override", (q) => q.in("product_id", ids)) : Promise.resolve([]),
         read(sb, "v_brain_listing_health", "sku, ebay_status, ebay_listing_id, cache_available_qty, ebay_units_30d"),
         read(sb, "v_brain_visibility_triage", "sku, listing_id, impressions_30d, views_30d, ctr_30d, transactions_30d, units_30d, cohort, best_quartile_ctr, site_stock"),
         read(sb, "brain_visibility_findings", "sku, cause, status", (q) => q.in("status", ["open", "handed_off"])),
@@ -501,6 +515,17 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
         read(sb, "v_brain_search_ctr_benchmark", "basis, group_key, listing_count, p75_search_ctr, pooled_search_ctr, meets_min"),
         read(sb, "brain_experiments", "id, sku, lever, change_text, platform, policy_flags, status, outcome, is_test, closed_at", (q) => q.in("status", [...CLOSED_EXPERIMENT_STATUSES]).eq("is_test", false)),
       ]);
+      // Pack/bundle fix: replace a virtual bundle variant own 0 stock with its component-derived channel qty.
+      let variantsForFacts = variants;
+      try {
+        const vIds = new Set(variants.map((x) => str(x.id)).filter(Boolean));
+        const rules = await read(sb, "inventory_bundle_rules", "bundle_variant_id", (q) => q.eq("rule_type", "virtual_bundle").eq("is_active", true));
+        const bundleIds = [...new Set(rules.map((r) => str(r.bundle_variant_id)).filter((x) => x && vIds.has(x)))];
+        if (bundleIds.length) {
+          const chan = await read(sb, "v_inventory_channel_sync_candidates", "variant_id, available_qty_nonneg", (q) => q.in("variant_id", bundleIds));
+          variantsForFacts = applyBundleChannelStock(variants, bundleIds, chan);
+        }
+      } catch (_e) { variantsForFacts = variants; }
       // Plan 71: market comps are optional context. If the view or config cannot be read, diagnose without comps.
       let market_comps: Row[] = [], market_comps_config: Row | null = null, market_comps_unavailable: string | null = null;
       try {
@@ -510,7 +535,7 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
       // Plan 72 phase 6: growth proposal flags are optional context.
       const growth = await loadGrowthFlagContext(sb);
       return {
-        products, variants, listing_health, visibility, visibility_findings, traffic_summary, traffic_days,
+        products, variants: variantsForFacts, listing_health, visibility, visibility_findings, traffic_summary, traffic_days,
         scores, label_cost, profit_unit, order_parts, experiments, family_members, family_refusals,
         ctr_config: cfgRows[0] ?? null, search_ctr_30d, search_ctr_benchmark, closed_experiments,
         market_comps, market_comps_config, market_comps_unavailable,

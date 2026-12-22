@@ -12,6 +12,7 @@ const MOD_PATH = join(ROOT, "supabase", "functions", "_shared", "listingDiagnosi
 const SRC = readFileSync(MOD_PATH, "utf8");
 const PULSE = readFileSync(join(ROOT, "supabase", "functions", "brain-ebay-pulse", "index.ts"), "utf8");
 const M = await import(pathToFileURL(MOD_PATH).href);
+const D2 = await import(pathToFileURL(join(ROOT, "supabase", "functions", "_shared", "listingDiagnosisCore.ts")).href);
 
 let failed = 0, passed = 0;
 const out = [];
@@ -177,6 +178,46 @@ await check("pulse: mode listing_diagnose wired before sensors dispatch", () => 
   if (at < 0) throw new Error("dispatch missing");
   const sensors = PULSE.indexOf("runAllSensors(", PULSE.indexOf("const service = createClient"));
   if (sensors > 0 && at > sensors) throw new Error("dispatch after sensors");
+});
+
+
+// Pack/bundle stock false positive: virtual bundle variants hold own stock 0; makeable packs come from channel qty.
+function packSources(ebayQty, channel) {
+  const src = sources();
+  src.products = [prod("pb", "KK-9001B", "LB")];
+  src.variants = [
+    { id: "vb1", product_id: "pb", is_active: true, stock: 0, unit_cost_override_cents: null, weight_g_override: null },
+    { id: "vb2", product_id: "pb", is_active: true, stock: 0, unit_cost_override_cents: null, weight_g_override: null },
+    { id: "vn1", product_id: "other", is_active: true, stock: 4, unit_cost_override_cents: null, weight_g_override: null },
+  ];
+  src.listing_health = [{ sku: "KK-9001B", ebay_status: "active", ebay_listing_id: "LB", cache_available_qty: ebayQty, ebay_units_30d: 0 }];
+  src.visibility = [{ sku: "KK-9001B", listing_id: "LB", impressions_30d: 900, views_30d: 12, ctr_30d: 0.0133, transactions_30d: 2, units_30d: 2, cohort: "A", best_quartile_ctr: 0.012, site_stock: 0 }];
+  const chan = channel.map((q, i) => ({ variant_id: "vb" + (i + 1), available_qty_nonneg: q })).concat([{ variant_id: "vn1", available_qty_nonneg: 99 }]);
+  src.variants = M.applyBundleChannelStock(src.variants, ["vb1", "vb2"], chan);
+  return src;
+}
+const packFact = (src) => M.buildListingFacts(src, NOW).find((f) => f.sku === "KK-9001B");
+
+await check("pack: own stock 0, components make 3 = eBay 3 -> not stock_mismatch", () => {
+  const f = packFact(packSources(3, [1, 2]));
+  eq(f.kk_stock, 3);
+  const d = D2.diagnoseListing(f);
+  if (d.cause === "stock_mismatch") throw new Error("false positive: " + d.cause);
+});
+await check("pack: own stock 0, components make 3 != eBay 5 -> still stock_mismatch", () => {
+  const f = packFact(packSources(5, [1, 2]));
+  eq(f.kk_stock, 3);
+  eq(D2.diagnoseListing(f).cause, "stock_mismatch");
+});
+await check("pack: without channel qty the old own-stock 0 still flags; non-bundle variants untouched", () => {
+  const src = packSources(3, [1, 2]);
+  src.variants = src.variants.map((v) => { const { bundle_channel_qty, ...rest } = v; return rest; });
+  eq(D2.diagnoseListing(packFact(src)).cause, "stock_mismatch");
+  const only = M.applyBundleChannelStock([{ id: "vn1", stock: 4 }], ["vb1"], [{ variant_id: "vn1", available_qty_nonneg: 99 }]);
+  if ("bundle_channel_qty" in only[0]) throw new Error("non-bundle overridden");
+});
+await check("pack: loader reads inventory_bundle_rules + v_inventory_channel_sync_candidates", () => {
+  if (!SRC.includes("inventory_bundle_rules") || !SRC.includes("v_inventory_channel_sync_candidates")) throw new Error("loader missing");
 });
 
 console.log(out.join("\n"));
