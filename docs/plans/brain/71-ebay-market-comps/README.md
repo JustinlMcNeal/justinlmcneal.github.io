@@ -4,7 +4,7 @@
 
 **Done when:** A daily collector stores one active-market snapshot per eligible listing (clean active count, landed-price p25 / median / p75, `top10_median_landed` for the first 10 Best Match comps, free-shipping share, a Top-10 winner teardown, top competitor keywords and Top-10 mobile-first phrases) from the official Browse API using the application token, limited to US-located fixed-price comps and excluding our own seller and junk lots / parts listings; a swappable sold-comps adapter (CompSniper first, Soldgraph second) stores 30-day-cached sold summaries only for market queries that need them (sibling listings that share a normalized market query share one cache row and one call), under a hard monthly cap per provider, and fails closed to "no sold data" when no key is set or the cap is reached; the listing diagnosis carries the market context in its evidence, sets the existing `price_not_best_total` fact from it (against the Top-10 median when there are enough clean rows), exposes `sell_through_rate` and a demand tier, and adds flags only (`priced_above_market`, `priced_below_market`, `title_keyword_gap`, teardown gaps; no new cause, no new lever, no price write); a live proof shows $0 spent, call counts under the caps, and no scraping; selftests, a live-DB dry run, docs, and indexes are done; every PHASES row is Done.
 
-**Status:** Active — promoted 2026-12-21
+**Status:** Done (2026-12-22)
 
 **Auto-chain:** on
 

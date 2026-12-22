@@ -105,6 +105,18 @@ Source: [plan 70 README](../70-smart-ctr-and-nonblocking-multibuy/README.md) **L
 - **Multi-buy.** `label_cost` and `thin_profit_hold` no longer hand off to `multi_buy`; multi-buy is store hygiene outside diagnosis (plan 70 Pillar 3). `pack` hand-off is unchanged.
 - **Rank.** Every row has `priority_score`: `low_ctr` = weight × search impressions × max(0, target − smoothed); `low_conversion` = weight × warm views × unit value; else `expected_profit_usd`. Order: `priority_score DESC`, `expected_profit_usd DESC`, `sku ASC`.
 
+
+## Amendment 2026-12-22 (plan 71)
+
+Source: [plan 71 README](../71-ebay-market-comps/README.md) **Locked decisions**, Integration with listing diagnosis (owner 2026-12-21). Rules version 3 (`RULES_VERSION` in `listingDiagnosisMode.ts`). Proof: [plan 71 EVIDENCE](../71-ebay-market-comps/EVIDENCE.md). Ops: [`docs/ops/market-comps.md`](../../../ops/market-comps.md).
+
+- **Market context in evidence.** The diagnosis reads `v_brain_market_comps_context` (no network call) and writes `evidence.market`: active count and medians, `top10_median_landed`, `price_reference`, sold summary and `sold_source`, keywords, Top-10 mobile phrases, teardown, `comps_age_days`, `thin_market`.
+- **Price signal.** The existing `price_not_best_total` fact is true only when the listing is not `thin_market`, comps are at most `max_comps_age_days` (7) old, and our landed price is at least `price_gap_pct` (10%) above the reference median (`top10_median_landed` when `top10_n` is at least 5, else the clean active median), and above the sold median when sold data exists. This sets flag `priced_above_market`. The `price` lever still goes through the plan 65 / 67 gates unchanged.
+- **Demand.** `sell_through_rate` = sold count / (clean active count + sold count), only with unexpired sold data. Evidence-only `demand_tier`: `high_demand`, `balanced`, or `crowded` (defaults 50 / 20).
+- **Flags only:** `priced_above_market`, evidence-only `priced_below_market` (at least 15% under the Top-10 median, fresh, not thin, `top10_n` 5 or more, not `low_conversion`, recent sales; never together with `priced_above_market`), `title_keyword_gap`, `thin_market`, `saturated`, and teardown gaps (`photo_count_below_top10`, `shipping_paid_vs_top10_free`).
+- **Title order.** On `low_ctr`, `title_keyword_gap` moves `title` ahead of `photos` within the levers `low_ctr` already allows.
+- **No new cause, no new lever, no price write.** The cause table and the allowed lever set above are unchanged. Market context never enters the cause rules; `thin_market`, `saturated`, `demand_tier`, `priced_below_market`, and teardown gaps are evidence only.
+
 ## Verification Steps
 
 - [x] Every README cause is listed: `under_floor`, `ad_cost`, `label_cost`, `fees`, `thin_profit_hold`, `low_ctr`, `low_impressions`, `category_or_specifics`, `stock_mismatch`, `open_experiment`, `label_pending`, `healthy`.

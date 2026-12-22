@@ -61,6 +61,17 @@ At 70% weekly usage or in away mode the review is `skipped`. Diagnosis still run
 - Activity: the named cause and the write or hold.
 - CTR config, `ctr_basis`, exhaustion, `priority_score`, multi-buy hygiene: [`listing-ctr-benchmark.md`](listing-ctr-benchmark.md).
 
+
+## Amendment 2026-12-22 (plan 71 market comps)
+
+Plan 71 adds read-only market context to each diagnosis row. Ops: [`market-comps.md`](market-comps.md). Contract: [`CAUSES.md`](../plans/brain/66-listing-diagnosis-agent/CAUSES.md) Amendment 2026-12-22.
+
+- The collector `market_comps` runs at 2:35 AM ET (`brain-market-comps-daily`), before the 3:15 AM diagnosis.
+- `evidence.market` carries active and Top-10 medians, sold summary and `sold_source`, `sell_through_rate`, `demand_tier`, keywords, Top-10 mobile phrases, and teardown. Rules version is 3.
+- `price_not_best_total` is set from market comps (fresh, not thin, at least 10% above the reference median).
+- Flags only: `priced_above_market`, `priced_below_market`, `title_keyword_gap`, `thin_market`, `saturated`, and teardown gaps. On `low_ctr`, `title_keyword_gap` puts `title` before `photos` within allowed levers.
+- No new cause, no new lever, no price write. Missing or stale comps change nothing.
+
 ## Rollback
 
 Short form (details in [`RUNBOOK.md`](../plans/brain/66-listing-diagnosis-agent/RUNBOOK.md#rollback)):

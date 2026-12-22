@@ -75,7 +75,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 68 | brain | [`68-listing-photo-coverage`](brain/68-listing-photo-coverage/) | Done (2026-12-20) | Required shots per product type; Needs image items with item-specific prompts; uploaded photos added as a fix, not an experiment |
 | 69 | brain | [`69-post-sale-label-marketing`](brain/69-post-sale-label-marketing/) | Backlog (Not started) | Post-sale QR label funnel audit and tracking, simple Marketing admin page, one profit-checked offer or label test, review import go/no-go |
 | 70 | brain | [`70-smart-ctr-and-nonblocking-multibuy`](brain/70-smart-ctr-and-nonblocking-multibuy/) | Done (2026-12-21) | Search-CTR benchmark (category else store, floored), CTR exhaustion cap, multi-buy as hygiene that never holds the experiment slot |
-| 71 | brain | [`71-ebay-market-comps`](brain/71-ebay-market-comps/) | Active | Active competition comps (Browse API) + cached capped sold comps, evidence-only in diagnosis; $0, no scraping |
+| 71 | brain | [`71-ebay-market-comps`](brain/71-ebay-market-comps/) | Done (2026-12-22) | Active competition comps (Browse API) + cached capped sold comps, evidence-only in diagnosis; $0, no scraping |
 | 72 | brain | [`72-winner-cloning-and-impression-growth`](brain/72-winner-cloning-and-impression-growth/) | Draft (not promoted) | Winner clone proposals (plan 64 siblings / category), Recommended item specifics, winner-only ad boosts, offer context from plan 71; proposals first, live writes gated |
 
 ## Active now

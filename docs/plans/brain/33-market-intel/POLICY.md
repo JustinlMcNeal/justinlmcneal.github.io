@@ -33,3 +33,13 @@ No other source key is accepted. The database rejects any other value.
 ## Access
 
 RLS on both tables: admin SELECT, service role ALL, anon denied. Ingest and void run only as modes `comps_ingest` / `comps_void` on `brain-ebay-pulse` (admin or service).
+
+
+## Amendment 2026-12-22 (plan 71)
+
+Source: [plan 71 README](../71-ebay-market-comps/README.md) **Locked decisions**, Policy row (owner promoted plan 71 on 2026-12-21). Ops: [`docs/ops/market-comps.md`](../../../ops/market-comps.md).
+
+- **Allowed for market context only:** the official eBay Browse API (`GET /buy/browse/v1/item_summary/search` with the application token) for active-competition comps, and two named hosted sold-comps providers, **CompSniper** (first) and **Soldgraph** (second), behind a 30-day cache and a hard monthly cap per provider. Calls run only from the `market_comps` collector mode on `brain-ebay-pulse`.
+- **Scope:** read-only market context stored in plan 71's own tables and shown in listing diagnosis `evidence.market` and flags. No price, title, ad, offer, or listing write comes from comps.
+- **Forbidden list unchanged:** scraping eBay pages, Seller Hub or Terapeak HTML, competitor crawls, any HTTP fetch of an eBay web page, both Apify actors, and buyer names in comps rows stay forbidden.
+- **Plan 33 unchanged:** plan 33 tables, constraints, views, source keys, and the paste flow are not changed by this amendment. The allowed source-key table above still governs plan 33 ingest.
