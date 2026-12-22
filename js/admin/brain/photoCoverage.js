@@ -85,7 +85,12 @@ export function photoCoverageDetailHtml(row, stateMap = {}) {
         "</div>" +
         refHtml +
         '<div class="flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2">' +
-          '<input type="file" accept="image/*" data-pc-file class="max-w-[200px] text-xs">' +
+          '<label data-pc-drop class="flex w-full cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-dashed border-gray-400 bg-gray-50 px-3 py-3 text-center text-xs text-gray-600 transition hover:border-black">' +
+            '<span class="font-bold text-gray-800">Drag &amp; drop a photo here</span>' +
+            '<span>or click to choose a file</span>' +
+            '<span data-pc-filename class="font-mono text-[11px] font-semibold text-black"></span>' +
+            '<input type="file" accept="image/*" data-pc-file class="sr-only">' +
+          "</label>" +
           '<select data-pc-origin class="rounded border border-gray-300 bg-white px-1.5 py-1 text-xs font-semibold">' +
             '<option value="real">Real photo</option>' +
             '<option value="generated">Generated</option>' +
@@ -109,9 +114,52 @@ function fileToBase64(file) {
   });
 }
 
+const DROP_ON = ["border-black", "bg-kkpeach"];
+
+function showPicked(zone) {
+  const input = zone?.querySelector("[data-pc-file]");
+  const label = zone?.querySelector("[data-pc-filename]");
+  if (label) label.textContent = input?.files?.[0] ? "Selected: " + input.files[0].name : "";
+}
+
+function bindDropZones(panel) {
+  // Dropping an image anywhere else in the panel must not make the browser open the file.
+  panel.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    const zone = ev.target.closest("[data-pc-drop]");
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = zone ? "copy" : "none";
+    if (zone) zone.classList.add(...DROP_ON);
+  });
+  panel.addEventListener("dragleave", (ev) => {
+    const zone = ev.target.closest("[data-pc-drop]");
+    if (zone && !zone.contains(ev.relatedTarget)) zone.classList.remove(...DROP_ON);
+  });
+  panel.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    const zone = ev.target.closest("[data-pc-drop]");
+    if (!zone) return;
+    zone.classList.remove(...DROP_ON);
+    const file = [...(ev.dataTransfer?.files || [])].find((f) => f.type.startsWith("image/"));
+    const msg = zone.closest("[data-pc-shot]")?.querySelector("[data-pc-msg]");
+    if (!file) {
+      if (msg) msg.innerHTML = '<p class="rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-800">That is not an image file.</p>';
+      return;
+    }
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    zone.querySelector("[data-pc-file]").files = dt.files;
+    if (msg) msg.innerHTML = "";
+    showPicked(zone);
+  });
+  panel.addEventListener("change", (ev) => {
+    if (ev.target.matches?.("[data-pc-file]")) showPicked(ev.target.closest("[data-pc-drop]"));
+  });
+}
+
 export function bindPhotoCoverageHandlers(panel, sb) {
-  if (!panel || panel.dataset.pcBound) return;
+  if (!panel?.dataset || panel.dataset.pcBound) return;
   panel.dataset.pcBound = "1";
+  bindDropZones(panel);
   panel.addEventListener("click", async (ev) => {
     const copyBtn = ev.target.closest("[data-pc-copy]");
     if (copyBtn) {

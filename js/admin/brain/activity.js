@@ -7,9 +7,9 @@
  * Plan 63 phase 2: bucket pills, Needs-me facts, Fix / Leave off, same-lever batch (activityChoices.js); bell helpers in activityBell.js.
  */
 
-import { describe, beforeAfterLines, parseMaybeJson, skuListingUrl, holdInfo } from "./activityCopy.js?v=20261220ds";
+import { describe, beforeAfterLines, parseMaybeJson, skuListingUrl, holdInfo } from "./activityCopy.js?v=20261221bo";
 import { thumbsHtml } from "./activityThumbs.js";
-import { photoCoverageDetailHtml, bindPhotoCoverageHandlers } from "./photoCoverage.js?v=20261220p68";
+import { photoCoverageDetailHtml, bindPhotoCoverageHandlers } from "./photoCoverage.js?v=20261221dd";
 import { renderEmpty, renderWaits } from "./empty.js";
 import { startSoftRefresh } from "./brainSoftRefresh.js";
 import { ACTIVITY_FOCUS_EVENT, focusFilters, takeActivityFocus } from "./brainJump.js";
