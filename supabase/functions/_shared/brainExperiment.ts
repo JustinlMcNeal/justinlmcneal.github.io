@@ -602,7 +602,7 @@ export async function proposeExperiment(sb: SupabaseClient, input: ProposeExperi
   const kindHint = (input.policy_flags ?? {}) as Record<string, unknown>;
   const hint = kindHint.listing_lever ?? kindHint.edit ?? null;
   const v2Fields = v2StartFields({ lever: input.lever, change_text: input.change_text, change_kind: hint, platform });
-  if (v2Fields) {
+  if (v2Fields && kindHint.bypass_visibility_first !== true) {
     const g = await checkStartGate(sb as unknown as Parameters<typeof checkStartGate>[0], {
       sku, lever: input.lever, change_text: input.change_text, change_kind: hint, platform,
     });
@@ -1657,7 +1657,7 @@ export async function proposeOrMatchExperiment(
 ): Promise<ProposeExperimentResult> {
   if (!matchedId) return proposeExperiment(sb, input);
   // Plan 67 start gate for a matched (waiting) proposal: a refusal logs visibility_first and starts nothing.
-  {
+  if (((input.policy_flags ?? {}) as Record<string, unknown>).bypass_visibility_first !== true) {
     const mf = (input.policy_flags ?? {}) as Record<string, unknown>;
     const sg = await startGateForWrite(sb, {
       sku: String(input.sku ?? "").trim(), lever: input.lever, change_text: input.change_text,

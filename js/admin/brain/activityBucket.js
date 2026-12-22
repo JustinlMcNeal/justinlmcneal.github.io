@@ -74,6 +74,7 @@ function proposedBucket(row, b) {
   if (isHold(row, b)) return "blocked";
   if (lever === "health" || lever === "score" || lever === "learning") return "notes";
   if (lever === "visibility_hint" || /^hint for plan/.test(t)) return "notes";
+  if ((lever === "category" || lever === "aspects") && (/^visibility fix:/.test(t) || lc(row.actor_raw) === "brain-ebay-pulse:visibility")) return "notes";
   if (lever === "propose_end") return "needs_me";
   if (lever === "relist") return "happened"; // quiet-listing / revive routing (lock 5)
   if (lever === "season") return /calendar save/.test(t) ? "happened" : "needs_me";

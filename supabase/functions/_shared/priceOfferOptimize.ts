@@ -1293,7 +1293,10 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
   base.dedupe_key = dedupeKey;
   const plan = { role, before_value: valueJson(lever, before), after_value: valueJson(lever, target), reason: tv.reason, floor_cents: floorCents, min_margin_cents: marginCents, variant_offers: variants ? variants.length : null, fan_out: fanOut, brief, cap: gate.cap };
   // Plan 67 start gate (money, eBay only; site trials stay v1): refuse before any trial or write.
-  if (channelReq === "ebay") {
+  // Money-losing ad removals (ebay_ads -> 0% from >0%) bypass visibility_first so margin bleed stops;
+  // ad raises and all other levers still respect visibility_first.
+  const isAdRemoval = lever === "ebay_ads" && target === 0 && (num(before) ?? 0) > 0;
+  if (channelReq === "ebay" && !isAdRemoval) {
     const sg = await startGateForWrite(deps.service, {
       sku: code || ebaySku, lever: EXPERIMENT_LEVER[lever].lever, platform: "ebay", is_test: isTest,
       source: PRICE_AUTO_APPLY_MODE, log: !dryRun,
@@ -1438,7 +1441,7 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
         dedupe_key: "experiment:price-auto:" + trialId,
         is_test: isTest,
         window_days: windowDays,
-        policy_flags: { plan: "brain/54", source: PRICE_AUTO_APPLY_MODE, price_lever: lever, trial_id: trialId, role, fingerprint: fp, channel: channelReq },
+        policy_flags: { plan: "brain/54", source: PRICE_AUTO_APPLY_MODE, price_lever: lever, trial_id: trialId, role, fingerprint: fp, channel: channelReq, ...(isAdRemoval ? { bypass_visibility_first: true } : {}) },
       });
       if (p.ok) {
         experimentId = p.experiment_id;

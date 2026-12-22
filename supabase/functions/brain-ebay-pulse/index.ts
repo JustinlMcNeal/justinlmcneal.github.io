@@ -321,6 +321,40 @@ type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
 
 /** Cron auth: x-cron-secret header or Bearer CRON_SECRET (same contract as other digests). */
+
+/** Invoke brain-safe-act mode:"category_auto" from the nightly visibility pass (service key + cron secret). */
+async function callSafeActCategoryAuto(
+  supabaseUrl: string,
+  serviceKey: string,
+  cronSecret: string | undefined,
+  body: Record<string, unknown>,
+): Promise<{ http: number | null; body: Record<string, unknown> | null; error: string | null }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30000);
+  try {
+    const headers: Record<string, string> = { "content-type": "application/json", authorization: "Bearer " + serviceKey };
+    if (cronSecret) headers["x-cron-secret"] = cronSecret;
+    const res = await fetch(supabaseUrl + "/functions/v1/brain-safe-act", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...body, mode: "category_auto" }),
+      signal: ctrl.signal,
+    });
+    const text = await res.text();
+    let parsed: unknown = null;
+    try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
+    return {
+      http: res.status,
+      body: parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : null,
+      error: res.ok ? null : ("HTTP " + res.status + " " + text.slice(0, 200)).trim(),
+    };
+  } catch (e) {
+    return { http: null, body: null, error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function requireCronSecret(req: Request): boolean {
   const secret = Deno.env.get("CRON_SECRET");
   if (!secret) return false;
@@ -4093,6 +4127,10 @@ Deno.serve(async (req) => {
   if (mode === "visibility") {
     try {
       const res = await runVisibility(service, { dryRun, probe: reqBody.probe === true, dryRunRead: reqBody.dry_run_read === true, insertDecision, getAppToken, fetchFn: fetch, apiBase: EBAY_API });
+      if (res.http === 200) {
+        const catAuto = await callSafeActCategoryAuto(supabaseUrl, supabaseServiceKey, Deno.env.get("CRON_SECRET") ?? undefined, { dry_run: dryRun });
+        (res.body as Record<string, unknown>).category_auto = catAuto.body ?? { ok: false, error: catAuto.error };
+      }
       return json(res.body, res.http);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

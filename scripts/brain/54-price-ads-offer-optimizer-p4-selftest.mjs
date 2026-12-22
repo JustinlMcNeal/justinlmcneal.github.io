@@ -815,5 +815,27 @@ await check("ad cuts: do-not-list refused, card stays open", async () => {
   return eq(s.db.t.brain_notifications[0].acted_at, null, "bell stays open");
 });
 
+
+await check("ad cuts: ad removal (10% -> 0%) bypasses visibility_first while ad raise still gets visibility_first", async () => {
+  const lowTraffic = Array.from({ length: 14 }, (_, i) => {
+    const d = new Date(NOW - (i + 1) * DAY).toISOString().slice(0, 10);
+    return { listing_id: "377000000001", product_code: "KK-0101", metric_date: d, impressions: 2, views: 0, search_impressions: 1, search_views: 0, transactions: 0 };
+  });
+  const s1 = setup({ config: [{ id: 1, ad_exposure_baseline_pct: 40, protected_campaign_ids: [], protected_promotion_ids: [] }] });
+  s1.db.t.brain_ebay_listing_traffic = lowTraffic;
+  const raiseRes = await run(s1.deps, W({ lever: "ebay_ads", ad_pct: 6, dry_run: true }));
+  eq(raiseRes.body.ok, false, "ad raise must be refused");
+  eq(raiseRes.body.error, "visibility_first", "ad raise refused by visibility_first: " + JSON.stringify(raiseRes.body));
+
+  const s2 = setup();
+  s2.db.t.brain_ebay_listing_traffic = lowTraffic;
+  s2.db.t.brain_notifications = [adBell("n_vf")];
+  s2.db.t.brain_decisions = [{ id: "dec-n_vf", status: "proposed" }];
+  const cutRes = await run(s2.deps, { action: "settle" });
+  eq(cutRes.body.ad_cuts.applied, 1, "ad removal bypasses visibility_first: " + JSON.stringify(cutRes.body.ad_cuts));
+  eq(s2.eb.calls.length, 1, "one eBay remove_listing_ad call");
+  return eq(s2.eb.calls[0].action, "remove_listing_ad");
+});
+
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);
