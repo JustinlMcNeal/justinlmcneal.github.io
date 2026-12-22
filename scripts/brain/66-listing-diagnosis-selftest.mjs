@@ -28,8 +28,10 @@ const base = (x = {}) => ({
 });
 const dx = (x) => D.diagnoseListing(base(x));
 
-check("purity: no imports, no node:, no Deno, no fetch", () => {
-  if (/^\s*import\s/m.test(SRC)) throw new Error("has import");
+check("purity: only pure local sibling imports; no node:, no Deno, no fetch", () => {
+  for (const m of SRC.matchAll(/^\s*import\b[\s\S]*?from\s+["']([^"']+)["']/gm)) {
+    if (!m[1].startsWith("./")) throw new Error("non-local import: " + m[1]);
+  }
   if (/node:|Deno\.|\bfetch\(/.test(SRC)) throw new Error("node/Deno/fetch");
 });
 check("every CAUSES.md cause in contract list", () => {
@@ -66,7 +68,7 @@ check("thin profit does not cut price", () => {
   eq(d.cause, "thin_profit_hold"); if (d.lever === "price") throw new Error("price lever on thin profit");
   eq(d.lever, "ads");
   const d2 = dx({ price_usd: 16, floor_usd: 15, profit_per_unit_usd: 1.2, family_frozen_levers: ["ads"] });
-  eq(d2.lever, "multi_buy");
+  eq(d2.lever, "pack"); // plan 70: multi_buy is hygiene, never a diagnosis lever
   const d3 = dx({ price_usd: 16, floor_usd: 15, profit_per_unit_usd: 1.2, family_frozen_levers: ["ads", "multi_buy", "pack"] });
   eq(d3.lever, "none");
 });
@@ -221,9 +223,10 @@ check("hold: group variation SKUs count as diagnosed", () => {
   eq(D.nightGate(true, ["KK-3201", "KK-3202"], r).hold_all, false);
 });
 check("hold: qty sync, revive, seller offers, create not held", () => {
-  const g = D.nightGate(false, [], null); for (const k of ["qty_sync", "revive", "seller_offer", "listing_create"]) eq(D.writeKindHeld(k, g), false, k);
+  const g = D.nightGate(false, [], null); for (const k of ["qty_sync", "revive", "seller_offer", "listing_create", "multi_buy"]) eq(D.writeKindHeld(k, g), false, k);
 });
 
 console.log(out.join("\n"));
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);
+

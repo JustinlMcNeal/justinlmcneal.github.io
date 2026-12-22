@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// KK Brain plan 66 listing diagnosis -- phase 12 selftest (plan 58 multi-buy + plan 53 pack gated by the reviewed lever).
+// KK Brain plan 66 listing diagnosis -- phase 12 selftest (plan 53 pack gated by the reviewed lever; plan 70 phase 6:
+// plan 58 multi-buy is hygiene -- no lever, no diagnosis hold, family freeze and protection still apply).
 // Module: supabase/functions/_shared/listingDiagnosisMultiBuyPackConsumer.ts (+ phase 8 text consumer rules).
 // Fake rows only. No network, eBay, model, or DB. Run: node scripts/brain/66-listing-multibuy-pack-consumer-selftest.mjs
 import { readFileSync } from "node:fs";
@@ -42,10 +43,10 @@ const gate = (c, rows = ROWS(), products = PRODUCTS) => M.gateMultiBuyPackWrites
 await check("consumer module: no Deno, node:, URL imports, fetch", () => !/Deno\.|from "node:|from "https?:|\bfetch\(|jsr:|npm:|require\(/.test(SRC));
 await check("consumer module: sibling .ts imports only", () => !/from "(?!\.\/)[^"]*"/.test(SRC));
 
-await check("named multi-buy lever can proceed", () => {
+await check("named multi-buy lever can proceed (as hygiene)", () => {
   const r = gate(MBC(["KK-1001"]));
   eq(r.held, null);
-  eq(r.writes.map((w) => [w.sku, w.write_kind, w.diagnosis_rank]), [["KK-1001", "multi_buy", 2]]);
+  eq(r.writes.map((w) => [w.sku, w.write_kind, w.diagnosis_rank, w.hygiene]), [["KK-1001", "multi_buy", 2, true]]);
   eq(M.multiBuyPackWriteAllowed({ sku: "KK-1001", kind: "multi_buy" }, ROWS(), PRODUCTS).allow, true);
 });
 
@@ -55,20 +56,24 @@ await check("named pack lever can proceed (by single product id), reviewed chang
   eq(r.writes.map((w) => [w.product_id, w.reviewed_lever, w.diagnosis_rank]), [["p2", "pack", 1], ["p4", "pack", 3]]);
 });
 
-await check("other levers skip (title, pack-vs-multi_buy mismatch)", () => {
+await check("plan 70: multi-buy needs no lever (title / pack rows pass); pack still needs the pack lever", () => {
   const r = gate([...MBC(["KK-1003", "KK-1002"]), ...PKC(["p1"])]);
-  eq(r.writes.length, 0);
-  eq(r.skipped, { lever_title: 1, lever_pack: 1, lever_multi_buy: 1 });
-  eq(M.multiBuyPackWriteAllowed({ sku: "KK-1003", kind: "multi_buy" }, ROWS(), PRODUCTS).reason, "lever_title");
+  eq(r.writes.map((w) => [w.sku, w.write_kind, w.hygiene]), [["KK-1002", "multi_buy", true], ["KK-1003", "multi_buy", true]]);
+  eq(r.skipped, { lever_multi_buy: 1 });
+  eq(M.multiBuyPackWriteAllowed({ sku: "KK-1003", kind: "multi_buy" }, ROWS(), PRODUCTS).allow, true);
+  eq(M.multiBuyPackWriteAllowed({ product_id: "p3", kind: "pack" }, ROWS(), PRODUCTS).reason, "lever_title");
 });
 
-await check("missing diagnosis holds every multi-buy and pack write", () => {
+await check("missing diagnosis holds every pack write; plan 70: multi-buy hygiene is not held", () => {
   const all = [...MBC(["KK-1001"]), ...PKC(["p2"])];
-  eq(gate(all, null).held.reason, "diagnosis_unreadable");
-  eq(gate(all, []).held.reason, "no_diagnosis_today");
+  const kinds = (r) => r.writes.map((w) => w.write_kind);
+  const a = gate(all, null); eq([a.held.reason, kinds(a), a.skipped], ["diagnosis_unreadable", ["multi_buy"], { diagnosis_hold: 1 }]);
+  const b = gate(all, []); eq([b.held.reason, kinds(b)], ["no_diagnosis_today", ["multi_buy"]]);
+  eq(b.writes[0].diagnosis_rank, M.HYGIENE_UNRANKED);
   const r = gate(all, ROWS().filter((x) => x.sku !== "KK-1003"));
-  eq([r.held.reason, r.held.missing, r.writes.length], ["missing_diagnosis", ["KK-1003"], 0]);
-  eq(M.multiBuyPackWriteAllowed({ sku: "KK-1001", kind: "multi_buy" }, null, PRODUCTS).reason, "held:diagnosis_unreadable");
+  eq([r.held.reason, r.held.missing, kinds(r)], ["missing_diagnosis", ["KK-1003"], ["multi_buy"]]);
+  eq(M.multiBuyPackWriteAllowed({ sku: "KK-1001", kind: "multi_buy" }, null, PRODUCTS).allow, true);
+  eq(M.multiBuyPackWriteAllowed({ product_id: "p2", kind: "pack" }, null, PRODUCTS).reason, "held:diagnosis_unreadable");
 });
 
 await check("protected listing is not 'missing' and is refused", () => {
@@ -76,9 +81,23 @@ await check("protected listing is not 'missing' and is refused", () => {
   eq([r.held, r.writes.length, r.skipped.protected], [null, 0, 1]);
 });
 
-await check("family freeze and open experiment still hold", () => {
+await check("family freeze still holds multi-buy; plan 70: open experiment on the row does not (core waits on price/best_offer/ads)", () => {
   const r = gate(MBC(["KK-1005", "KK-1006"]));
-  eq(r.skipped, { family_freeze: 1, open_experiment: 1 });
+  eq(r.skipped, { family_freeze: 1 });
+  eq(r.writes.map((w) => w.sku), ["KK-1006"]);
+});
+
+await check("pack: family freeze and open experiment still hold", () => {
+  const rows = [...ROWS().filter((x) => !["KK-1002", "KK-1004"].includes(x.sku)),
+    D("KK-1002", "label_cost", "pack", 1, { evidence: { open_experiment: true } }),
+    D("KK-1004", "label_cost", "pack", 3, { evidence: { family_frozen_levers: ["pack"] } })];
+  eq(gate(PKC(["p2", "p4"]), rows).skipped, { open_experiment: 1, family_freeze: 1 });
+});
+
+await check("plan 70: frozen coin and do-not-list still refuse multi-buy hygiene", () => {
+  const prods = [...PRODUCTS, P("p8", "KK-0054")];
+  const r = gate(MBC(["KK-0025", "KK-0054"]), ROWS(), prods);
+  eq([r.writes.length, r.skipped.protected, r.skipped.frozen_coin], [0, 1, 1]);
 });
 
 await check("kind mapping", () => {
@@ -101,6 +120,9 @@ await check("multi-buy: gate runs before the live write loop and narrows plan li
   return g > 0 && w > g && /status: "skip" as const, reason: why/.test(mbSection) && /create_volume_discount/.test(mbSection.slice(w));
 });
 await check("multi-buy: floor check and plan 67 start gate still present", () => /plan\.floor_ok !== true/.test(mbSection) && /startGateForWrite\(/.test(mbSection));
+await check("plan 70: multi-buy writes no experiment row; act log is hygiene with source multi_buy_hygiene", () =>
+  !/logExperiment\(/.test(mbSection) && !/brain_experiments"\)\.insert/.test(mbSection) && /hygiene: true, experiment: false/.test(mbSection) && /source: MULTI_BUY_HYGIENE_SOURCE/.test(mbSection));
+await check("plan 70: open experiment levers (not a boolean) feed the core", () => /open_experiment_levers: openLevers\.get\(/.test(mbSection) && !/open_experiment: openExp/.test(mbSection));
 await check("qty sync unchanged: qty lower section has no diagnosis gate", () => qtySection.length > 200 && !/diagnos/i.test(qtySection));
 await check("qty sync unchanged: sync utils, sale-channel sync, revive, seller offers do not import the consumer", () => {
   for (const f of ["inventoryEbaySyncUtils.ts", "inventoryEbayVariationSyncUtils.ts", "saleChannelSyncCore.ts", "brainRevive.ts", "brainReviveCore.ts"]) {

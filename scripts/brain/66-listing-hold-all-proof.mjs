@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // KK Brain plan 66 listing diagnosis -- phase 13 hold-all proof (dry).
 // A failed diagnosis pass (unreadable, none today, or one listing missing) must write zero
-// title, description, photo, price, ads, Best Offer, site price, category, specifics, multi-buy, and pack changes,
-// while the qty sync dry path still runs. Fake rows and a fake client only. No network, eBay, model, or DB.
+// title, description, photo, price, ads, Best Offer, site price, category, specifics, and pack changes,
+// while the qty sync dry path still runs. Plan 70: multi-buy is store hygiene and is not held by a failed pass. Fake rows and a fake client only. No network, eBay, model, or DB.
 // Run: node scripts/brain/66-listing-hold-all-proof.mjs
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -54,10 +54,11 @@ for (const [mode, rows] of Object.entries(FAILED)) {
     if (!r.held) throw new Error("not held"); add("category", r.writes.filter((w) => w.write_kind === "category").length); add("specifics", r.writes.filter((w) => w.write_kind === "item_specifics").length);
     eq(r.writes.length, 0);
   });
-  await check("failed pass '" + mode + "': multi-buy + pack gate writes 0", () => {
+  await check("failed pass '" + mode + "': pack gate writes 0; multi-buy hygiene not held (plan 70)", () => {
     const r = MP.gateMultiBuyPackWrites([{ sku: "KK-1001", kind: "multi_buy" }, { product_id: "p2", sku: "KK-1002", kind: "pack" }], rows, PRODUCTS);
-    if (!r.held) throw new Error("not held"); add("multi_buy", r.writes.filter((w) => w.write_kind === "multi_buy").length); add("pack", r.writes.filter((w) => w.write_kind === "pack").length);
-    eq(r.writes.length, 0);
+    if (!r.held) throw new Error("not held"); add("pack", r.writes.filter((w) => w.write_kind === "pack").length);
+    eq(r.writes.filter((w) => w.write_kind === "pack").length, 0);
+    eq(r.writes.filter((w) => w.write_kind === "multi_buy" && w.hygiene === true).map((w) => w.sku), ["KK-1001"]);
   });
 }
 for (const k of ["title", "description", "photos", "price", "ads", "best_offer", "site_price"]) add(k, 0);

@@ -1,10 +1,9 @@
-// KK Brain plan 66 listing diagnosis -- pulse mode "listing_diagnose" (phase 6).
-// Reads existing listing, score, traffic, floor, label, experiment, visibility, and family facts,
-// runs the phase 4/5 pure rules (listingDiagnosisCore), and writes one row per active eBay listing
-// (variation group = one row) to brain_listing_diagnoses (migration 20270256, NOT APPLIED).
+// KK Brain plan 66 / plan 70 listing diagnosis -- pulse mode "listing_diagnose".
+// Reads listing, score, traffic, search-CTR, benchmark, floor, label, experiment, visibility, and family facts,
+// runs pure rules (listingDiagnosisCore + CTR benchmark/exhaustion/priority cores), and writes one row per
+// active eBay listing (variation group = one row) to brain_listing_diagnoses.
 // Writes diagnosis rows only: no marketplace call, no listing write, no decision, no bell.
-// dry_run writes nothing. DB access is injectable (DiagnosisIo) so a Node selftest can run it with
-// fake facts and a fake writer. No Deno, no node:*, no network imports.
+// dry_run writes nothing. DB access is injectable (DiagnosisIo). No Deno, no node:*, no network imports.
 
 import {
   rankCatalog, protectedReason, CAUSE_LEVERS, normSku,
@@ -14,12 +13,19 @@ import {
   conservativeLandedUsd, conservativeLabelUsd, minPriceForHardFloor, type VariantCostRow,
 } from "./brainPriceFloor.ts";
 import { changeKind, stepForKind, startGate, addDays, etDate, type TrafficDay } from "./brainExperimentStopCore.ts";
+import {
+  resolveCtrConfig, searchCtrFacts, pickBenchmark, effectiveFloor, classifyCtr,
+  type BenchmarkGroup, type SearchCtrFacts,
+} from "./listingCtrBenchmarkCore.ts";
+import { ctrExhaustion, type ExhaustionExperimentRow } from "./listingCtrExhaustionCore.ts";
+import { comparePriority } from "./listingPriorityCore.ts";
 
 export const LISTING_DIAGNOSE_MODE = "listing_diagnose";
 export const DIAGNOSIS_TABLE = "brain_listing_diagnoses";
 export const DIAGNOSIS_CONFLICT = "diag_date,ebay_listing_id";
-export const RULES_VERSION = 1;
+export const RULES_VERSION = 2;
 export const OPEN_EXPERIMENT_STATUSES: readonly string[] = ["proposed", "active"];
+export const CLOSED_EXPERIMENT_STATUSES: readonly string[] = ["reverted", "inconclusive"];
 // Visibility cohort B is impressions_30d < 50 (v_brain_visibility_triage); used as the low band.
 export const IMPRESSIONS_LOW_BAND = 50;
 
@@ -42,6 +48,11 @@ export interface DiagnosisSources {
   experiments: Row[];
   family_members: Row[];
   family_refusals: Row[];
+  // Plan 70 additions (optional for backward compatibility with older fixtures):
+  ctr_config?: Row | null;
+  search_ctr_30d?: Row[];
+  search_ctr_benchmark?: Row[];
+  closed_experiments?: Row[];
 }
 
 export interface DiagnosisIo {
@@ -65,6 +76,7 @@ export interface DiagnosisRow {
   label_status: "labeled" | "pending" | "no_sale";
   rank: number;
   expected_profit: number | null;
+  priority_score: number | null;
   evidence: Record<string, unknown>;
   rules_version: number;
   source: "listing_diagnose";
@@ -96,7 +108,8 @@ const GATE_LEVER: Partial<Record<Lever, string>> = {
   price: "price", ads: "ads", best_offer: "best_offer", title: "title", description: "description",
   photos: "image", category: "category", item_specifics: "specifics", multi_buy: "multi_buy", pack: "bundle",
 };
-const GATE_CANDIDATES: Lever[] = ["price", "ads", "best_offer", "title", "description", "photos", "category", "item_specifics", "multi_buy", "pack"];
+// Plan 70: multi_buy is hygiene, not a diagnosis lever, so it is not a plan 67 gate candidate.
+const GATE_CANDIDATES: Lever[] = ["price", "ads", "best_offer", "title", "description", "photos", "category", "item_specifics", "pack"];
 
 function labelKnown(status: unknown, costCents: unknown): boolean {
   const s = str(status).toLowerCase();
@@ -105,7 +118,8 @@ function labelKnown(status: unknown, costCents: unknown): boolean {
 }
 
 /** Build one ListingFacts per active product row from the loaded sources. Pure. */
-export function buildListingFacts(src: DiagnosisSources): FactExtra[] {
+export function buildListingFacts(src: DiagnosisSources, now: Date = new Date()): FactExtra[] {
+  const cfg = resolveCtrConfig(src.ctr_config ?? null);
   const health = indexBy(src.listing_health, "sku");
   const vis = indexBy(src.visibility, "sku");
   const traffic = new Map<string, Row>();
@@ -119,11 +133,34 @@ export function buildListingFacts(src: DiagnosisSources): FactExtra[] {
   const variantsByProduct = new Map<string, Row[]>();
   for (const v of src.variants ?? []) { const k = str(v.product_id); if (!k) continue; variantsByProduct.set(k, [...(variantsByProduct.get(k) ?? []), v]); }
 
+  // Plan 70: search CTR view, benchmarks, floor, and closed experiments.
+  const searchByLid = new Map<string, Row>();
+  const searchBySku = new Map<string, Row>();
+  for (const sc of src.search_ctr_30d ?? []) {
+    const lid = str(sc.listing_id); if (lid && !searchByLid.has(lid)) searchByLid.set(lid, sc);
+    const k = normSku(sc.product_code); if (k && !searchBySku.has(k)) searchBySku.set(k, sc);
+  }
+  const benchGroups: BenchmarkGroup[] = (src.search_ctr_benchmark ?? []).map((b) => ({
+    basis: str(b.basis) === "category" ? "category" : "store",
+    group_key: str(b.group_key) || null,
+    listing_count: num(b.listing_count),
+    p75_search_ctr: num(b.p75_search_ctr),
+    pooled_search_ctr: num(b.pooled_search_ctr),
+  }));
+  const storeGroup = benchGroups.find((g) => g.basis === "store");
+  const floorCtr = effectiveFloor(storeGroup?.p75_search_ctr ?? null, cfg);
+
   const openExp = new Map<string, Row>();
   for (const e of src.experiments ?? []) {
     if (e.is_test === true || !OPEN_EXPERIMENT_STATUSES.includes(str(e.status))) continue;
     const k = normSku(e.sku); if (k && !openExp.has(k)) openExp.set(k, e);
   }
+  const closedBySku = new Map<string, ExhaustionExperimentRow[]>();
+  for (const e of src.closed_experiments ?? []) {
+    const k = normSku(e.sku); if (!k) continue;
+    closedBySku.set(k, [...(closedBySku.get(k) ?? []), e as ExhaustionExperimentRow]);
+  }
+
   const findings = new Map<string, Set<string>>();
   for (const f of src.visibility_findings ?? []) {
     if (!["open", "handed_off"].includes(str(f.status))) continue;
@@ -214,6 +251,26 @@ export function buildListingFacts(src: DiagnosisSources): FactExtra[] {
       }
     }
 
+    // Plan 70: search CTR verdict + CTR exhaustion.
+    const sc = (lid ? searchByLid.get(lid) : undefined) ?? searchBySku.get(k) ?? (ebaySku ? searchBySku.get(ebaySku) : undefined);
+    const sFacts: SearchCtrFacts = sc
+      ? {
+          search_impressions_30d: num(sc.search_impressions_30d) ?? 0,
+          search_views_30d: num(sc.search_views_30d) ?? 0,
+          search_days: num(sc.search_days) ?? 0,
+          search_ctr: num(sc.search_ctr_30d),
+          usable: sc.usable === true,
+        }
+      : searchCtrFacts(
+          mine.map((d) => ({ day: d.metric_date, search_impressions: (d as Row).search_impressions as number | null, search_views: (d as Row).search_views as number | null })),
+          cfg.search_window_days, cfg, lastImported,
+        );
+    const catId = str(p.ebay_category_id) || (sc ? str(sc.ebay_category_id) : "") || null;
+    const pick = pickBenchmark({ ebay_category_id: catId }, benchGroups, cfg);
+    const verdict = classifyCtr({ facts: sFacts, pick, floor: floorCtr, cfg });
+    const closedRows = [...(closedBySku.get(k) ?? []), ...(ebaySku && ebaySku !== k ? (closedBySku.get(ebaySku) ?? []) : [])];
+    const exh = ctrExhaustion(closedRows, now, cfg);
+
     const fx = findings.get(k) ?? new Set<string>();
     const exp = openExp.get(k) ?? (ebaySku ? openExp.get(ebaySku) : undefined);
     out.push({
@@ -241,6 +298,24 @@ export function buildListingFacts(src: DiagnosisSources): FactExtra[] {
         sales_30d: sales,
         clicks_30d: views,
         min_clicks: null,
+        search_ctr: verdict.search_ctr,
+        smoothed_search_ctr: verdict.smoothed_search_ctr,
+        prior_ctr: verdict.prior_ctr,
+        bayes_prior_impressions: cfg.bayes_prior_impressions,
+        search_impressions_30d: verdict.search_impressions_30d,
+        search_views_30d: verdict.search_views_30d,
+        search_days: verdict.search_days,
+        imported_days: importedDates.size,
+        ctr_benchmark: verdict.benchmark,
+        ctr_floor: verdict.floor,
+        ctr_basis: verdict.ctr_basis,
+        ctr_thin: verdict.ctr_thin,
+        ctr_exhausted: exh.exhausted,
+        failed_ctr_levers: exh.failed_levers,
+        ctr_exhaust_reasons: exh.reasons,
+        ctr_exhaust_experiment_ids: exh.experiment_ids,
+        zero_sales_min_views: cfg.zero_sales_min_views,
+        priority_funnel_weight: cfg.priority_funnel_weight,
       },
       category_weak: fx.has("category"),
       specifics_missing: fx.has("aspects"),
@@ -258,8 +333,7 @@ export function buildDiagnosisRows(facts: ListingFacts[], diagDate: string): { r
   const ranked: RankedDiagnosis[] = rankCatalog(facts);
   const excluded: string[] = [], missing: string[] = [];
   const act = ranked.filter((x) => x.rank !== null);
-  const rest = ranked.filter((x) => x.rank === null && !x.excluded)
-    .sort((a, b) => b.expected_profit_usd - a.expected_profit_usd || a.sku.localeCompare(b.sku));
+  const rest = ranked.filter((x) => x.rank === null && !x.excluded).sort(comparePriority);
   const ordered: { d: RankedDiagnosis; rank: number }[] = [];
   for (const d of act) ordered.push({ d, rank: d.rank as number });
   rest.forEach((d, i) => ordered.push({ d, rank: act.length + i + 1 }));
@@ -289,6 +363,7 @@ export function buildDiagnosisRows(facts: ListingFacts[], diagDate: string): { r
       label_status: labelStatus,
       rank,
       expected_profit: d.expected_profit_usd,
+      priority_score: d.priority_score,
       evidence: {
         ...d.evidence,
         flags: d.flags,
@@ -330,7 +405,7 @@ export async function runListingDiagnose(io: DiagnosisIo, opts: { dryRun: boolea
   let src: DiagnosisSources;
   try { src = await io.loadSources(); }
   catch (e) { return { http: 500, body: { ok: false, ...base, error: "facts_unreadable", detail: String(e instanceof Error ? e.message : e).slice(0, 200), written: 0 } }; }
-  const facts = buildListingFacts(src);
+  const facts = buildListingFacts(src, now);
   const built = buildDiagnosisRows(facts, diagDate);
   const activeListings = new Set(facts.filter((f) => !protectedReason(f)).map((f) => str(f.item_group_key) || str(f.ebay_listing_id) || f.sku)).size;
   const summary = {
@@ -362,11 +437,18 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
   return {
     async loadSources() {
       const since = addDays(etDate(now), -17);
-      const products = await read(sb, "products",
-        "id, code, ebay_sku, ebay_status, ebay_listing_id, ebay_item_group_key, ebay_do_not_list, site_only_backorder, ebay_price_cents, price, ebay_ad_rate_pct, unit_cost, weight_g, is_active",
-        (q) => q.eq("ebay_status", "active").order("code", { ascending: true }));
+      const [products, cfgRows] = await Promise.all([
+        read(sb, "products",
+          "id, code, ebay_sku, ebay_status, ebay_listing_id, ebay_item_group_key, ebay_category_id, ebay_do_not_list, site_only_backorder, ebay_price_cents, price, ebay_ad_rate_pct, unit_cost, weight_g, is_active",
+          (q) => q.eq("ebay_status", "active").order("code", { ascending: true })),
+        read(sb, "brain_ctr_benchmark_config", "*", (q) => q.eq("id", 1)),
+      ]);
       const ids = products.map((p) => str(p.id)).filter(Boolean);
-      const [variants, listing_health, visibility, visibility_findings, traffic_summary, traffic_days, scores, label_cost, profit_unit, order_parts, experiments, family_members, family_refusals] = await Promise.all([
+      const [
+        variants, listing_health, visibility, visibility_findings, traffic_summary, traffic_days,
+        scores, label_cost, profit_unit, order_parts, experiments, family_members, family_refusals,
+        search_ctr_30d, search_ctr_benchmark, closed_experiments,
+      ] = await Promise.all([
         ids.length ? read(sb, "product_variants", "product_id, is_active, stock, unit_cost_override_cents, weight_g_override", (q) => q.in("product_id", ids)) : Promise.resolve([]),
         read(sb, "v_brain_listing_health", "sku, ebay_status, ebay_listing_id, cache_available_qty, ebay_units_30d"),
         read(sb, "v_brain_visibility_triage", "sku, listing_id, impressions_30d, views_30d, ctr_30d, transactions_30d, units_30d, cohort, best_quartile_ctr, site_stock"),
@@ -380,8 +462,15 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
         read(sb, "brain_experiments", "id, sku, lever, status, is_test", (q) => q.in("status", [...OPEN_EXPERIMENT_STATUSES]).eq("is_test", false)),
         read(sb, "brain_family_members", "sku, family_key, role"),
         read(sb, "brain_family_refusals", "family_key, lever, active, is_test", (q) => q.eq("active", true)),
+        read(sb, "v_brain_search_ctr_30d", "listing_id, product_code, ebay_category_id, search_impressions_30d, search_views_30d, search_days, search_ctr_30d, usable"),
+        read(sb, "v_brain_search_ctr_benchmark", "basis, group_key, listing_count, p75_search_ctr, pooled_search_ctr, meets_min"),
+        read(sb, "brain_experiments", "id, sku, lever, change_text, platform, policy_flags, status, outcome, is_test, closed_at", (q) => q.in("status", [...CLOSED_EXPERIMENT_STATUSES]).eq("is_test", false)),
       ]);
-      return { products, variants, listing_health, visibility, visibility_findings, traffic_summary, traffic_days, scores, label_cost, profit_unit, order_parts, experiments, family_members, family_refusals };
+      return {
+        products, variants, listing_health, visibility, visibility_findings, traffic_summary, traffic_days,
+        scores, label_cost, profit_unit, order_parts, experiments, family_members, family_refusals,
+        ctr_config: cfgRows[0] ?? null, search_ctr_30d, search_ctr_benchmark, closed_experiments,
+      };
     },
     async writeDiagnoses(rows) {
       const r = await sb.from(DIAGNOSIS_TABLE).upsert(rows, { onConflict: DIAGNOSIS_CONFLICT });

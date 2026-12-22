@@ -32,7 +32,8 @@ check("core has no raise path", () => !/raise_qty|ebay_qty_raise/.test(SRC.repla
 // holdback
 check("holdback deterministic", () => M.isHoldback("KK-0001") === M.isHoldback("kk-0001"));
 check("holdback ~20% of 1000 synthetic SKUs", () => { let c = 0; for (let i = 0; i < 1000; i++) if (M.isHoldback("KK-" + i)) c++; return c > 150 && c < 250; });
-check("holdback SKU => control, no discount", () => { const p = M.pickMultiBuy(mb({ sku: ins[0] })); return p.status === "control" && p.pct === undefined; });
+// Plan 70 phase 6: multi-buy is hygiene, so a holdback-bucket SKU is planned like any other (no control group).
+check("plan 70: holdback-bucket SKU is planned, not control", () => { const p = M.pickMultiBuy(mb({ sku: ins[0] })); return p.status === "plan" && p.pct >= 5; });
 
 // multi-buy
 check("eligible SKU planned with tier, pct 5..10", () => { const p = M.pickMultiBuy(mb({ sku: outs[0] })); return p.status === "plan" && [2, 3].includes(p.tier) && p.pct >= 5 && p.pct <= 10; });
@@ -45,7 +46,8 @@ check("competitor above-median lifts pct (cap 10)", () => { const p = M.pickMult
 check("no comp data noted", () => M.pickMultiBuy(mb({ sku: outs[0] })).data.comp === "no_comp_data");
 check("tier 3 only deep stock + slow + cheap", () => M.pickMultiBuy(mb({ sku: outs[0], sellable: 8, ebay_price_cents: 1200, cpi_usd: 2 })).tier === 3 && M.pickMultiBuy(mb({ sku: outs[0], sellable: 3 })).tier === 2);
 check("stock <2 skipped", () => M.pickMultiBuy(mb({ sku: outs[0], sellable: 1 })).reason === "stock_below_2");
-for (const s of ["KK-0067", "KK-0069"]) check("frozen coin " + s + " skipped", () => M.pickMultiBuy(mb({ sku: s })).reason === "frozen_coin");
+for (const s of ["KK-0025", "KK-0034"]) check("frozen adult coin " + s + " skipped", () => M.pickMultiBuy(mb({ sku: s })).reason === "frozen_coin");
+check("sellable elephant not frozen for multi-buy", () => M.pickMultiBuy(mb({ sku: "KK-0067" })).reason !== "frozen_coin");
 check("do-not-list / unknown skipped", () => M.pickMultiBuy(mb({ ebay_do_not_list: true })).reason === "ebay_do_not_list" && M.pickMultiBuy(mb({ ebay_do_not_list: null })).reason === "ebay_do_not_list");
 check("backorder skipped", () => M.pickMultiBuy(mb({ site_only_backorder: true })).reason === "backorder_site_only");
 check("multi-variation clean skip", () => M.pickMultiBuy(mb({ is_variation: true })).reason === "multi_variation_skip");
@@ -68,7 +70,7 @@ check("undone group discount still covers its members (prior promotion restored)
 check("dry run reads group discounts for the skip", () => readFileSync(join(ROOT, "scripts/brain/58-qty-multibuy-p3-dry-run.mjs"), "utf8").includes("groupDiscountCoverage(groupActs)"));
 check("cost unknown skipped", () => M.pickMultiBuy(mb({ cpi_usd: null })).reason === "cost_unknown");
 check("volumeTiers shape", () => { const t = M.volumeTiers({ tier: 3, pct: 8 }); return t[0].minQuantity === 3 && t[0].percentOff === 8; });
-check("act record uses plan 15 act + experiment + undo", () => { const r = M.multiBuyActRecord({ sku: "KK-T1", tier: 2, pct: 5 }); return r.act_type === "ebay_bundle_discount" && r.experiment === true && /restores/.test(r.undo); });
+check("act record uses plan 15 act + hygiene (plan 70: no experiment) + undo", () => { const r = M.multiBuyActRecord({ sku: "KK-T1", tier: 2, pct: 5 }); return r.act_type === "ebay_bundle_discount" && r.experiment === false && r.hygiene === true && /restores/.test(r.undo); });
 // wiring facts
 const SAFE = readFileSync(join(ROOT, "supabase/functions/brain-safe-act/index.ts"), "utf8");
 check("existing ebay_qty_lower path + bundle volume actions present", () => SAFE.includes('"ebay_qty_lower"') && readFileSync(join(SH, "brainBundleAct.ts"), "utf8").includes("update_volume_discount"));

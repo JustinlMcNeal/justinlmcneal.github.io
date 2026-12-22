@@ -1,8 +1,13 @@
-// KK Brain plan 66 listing diagnosis -- pure rules (phase 4).
-// Contract: docs/plans/brain/66-listing-diagnosis-agent/CAUSES.md.
-// Pure: no imports, no Deno, no Node builtins, no network, no model, no SQL. Callers pass facts in.
-// Floor numbers come from _shared/brainPriceFloor.ts (plan 65); family freeze from plan 64
-// (familyListingLearningGate.familyFreezeHolds). This module only reads the values passed in.
+// KK Brain plan 66 / plan 70 listing diagnosis -- pure rules.
+// Contracts: docs/plans/brain/66-listing-diagnosis-agent/CAUSES.md,
+//            docs/plans/brain/70-smart-ctr-and-nonblocking-multibuy/README.md.
+// Pure: only pure sibling imports; no Deno, no Node builtins, no network, no model, no SQL.
+// Floor numbers come from _shared/brainPriceFloor.ts (plan 65); family freeze from plan 64.
+
+import {
+  CTR_LOW_FACTOR, CTR_STRONG_FACTOR, DEFAULT_CTR_CONFIG, ctrThreshold,
+} from "./listingCtrBenchmarkCore.ts";
+import { priorityScore, comparePriority, DEFAULT_THIN_MARGIN_USD } from "./listingPriorityCore.ts";
 
 export type Lever =
   | "price" | "ads" | "best_offer" | "title" | "description" | "photos"
@@ -26,22 +31,14 @@ export const CAUSES: readonly Cause[] = [
 
 export const PROFIT_CAUSES: readonly Cause[] = ["under_floor", "ad_cost", "label_cost", "fees", "thin_profit_hold"];
 
-// Levers each cause may name, in preference order (CAUSES.md table).
+// Levers each cause may name, in preference order (CAUSES.md table). Plan 70: multi_buy is store hygiene, never a lever.
 export const CAUSE_LEVERS: Record<Cause, readonly Lever[]> = {
-  under_floor: ["price"],
-  ad_cost: ["ads"],
-  label_cost: ["price", "multi_buy", "pack"],
-  fees: ["price", "best_offer"],
-  thin_profit_hold: ["ads", "multi_buy", "pack"],
-  low_impressions: ["title", "ads"],
-  category_or_specifics: ["category", "item_specifics"],
-  low_ctr: ["photos", "title"],
-  low_conversion: ["description", "photos", "item_specifics", "best_offer", "price"],
+  under_floor: ["price"], ad_cost: ["ads"], label_cost: ["price", "pack"],
+  fees: ["price", "best_offer"], thin_profit_hold: ["ads", "pack"],
+  low_impressions: ["title", "ads"], category_or_specifics: ["category", "item_specifics"],
+  low_ctr: ["photos", "title"], low_conversion: ["description", "photos", "item_specifics", "best_offer", "price"],
   visibility_first: ["category", "item_specifics", "title"],
-  stock_mismatch: [],
-  open_experiment: [],
-  label_pending: [],
-  healthy: [],
+  stock_mismatch: [], open_experiment: [], label_pending: [], healthy: [],
 };
 
 // Operating adult-coin freeze (DO-NOT-LIST.md; brainReviveCore FROZEN_COIN_SKUS).
@@ -52,63 +49,37 @@ export const HIGH_VIEWS_30D = 200;
 export const ALMOST_NO_SALES_30D = 1;
 
 export interface SaleFacts {
-  label_known: boolean;
-  profit_usd?: number | null;
-  ad_fee_usd?: number | null;
-  label_cost_usd?: number | null;
-  shipping_charged_usd?: number | null;
-  fees_usd?: number | null;
+  label_known: boolean; profit_usd?: number | null; ad_fee_usd?: number | null;
+  label_cost_usd?: number | null; shipping_charged_usd?: number | null; fees_usd?: number | null;
 }
 
 export interface TrafficFacts {
-  impressions_30d?: number | null;
-  impressions_low?: number | null; // band threshold for this listing's traffic band
-  ctr?: number | null;
-  cohort_ctr?: number | null;
-  views_30d?: number | null;
-  sales_30d?: number | null;
-  clicks_30d?: number | null;
-  min_clicks?: number | null; // plan 67 click target before judging CTR
+  impressions_30d?: number | null; impressions_low?: number | null; ctr?: number | null; cohort_ctr?: number | null;
+  views_30d?: number | null; sales_30d?: number | null; clicks_30d?: number | null; min_clicks?: number | null;
+  // Plan 70 search-CTR benchmark, smoothing, exhaustion, and priority inputs:
+  search_ctr?: number | null; smoothed_search_ctr?: number | null; prior_ctr?: number | null;
+  bayes_prior_impressions?: number | null; search_impressions_30d?: number | null; search_views_30d?: number | null;
+  search_days?: number | null; imported_days?: number | null; ctr_benchmark?: number | null; ctr_floor?: number | null;
+  ctr_basis?: string | null; ctr_thin?: boolean | null; ctr_exhausted?: boolean | null;
+  failed_ctr_levers?: string[] | null; ctr_exhaust_reasons?: string[] | null; ctr_exhaust_experiment_ids?: string[] | null;
+  zero_sales_min_views?: number | null; priority_funnel_weight?: number | null;
 }
 
 export interface ListingFacts {
-  sku: string;
-  ebay_listing_id?: string | null;
-  item_group_key?: string | null;
-  variation_skus?: string[] | null;
-  ebay_do_not_list?: boolean | null;
-  site_only_backorder?: boolean | null;
-  family_role?: "member" | "teach_only" | "excluded" | null;
-  family_frozen_levers?: string[] | null;
-  protection_unknown?: boolean | null;
-  ebay_qty?: number | null;
-  kk_stock?: number | null;
-  open_experiment?: { lever?: string | null } | null;
-  price_usd?: number | null;
-  floor_usd?: number | null; // plan 65 true-profit floor price
-  profit_per_unit_usd?: number | null;
-  thin_margin_usd?: number | null; // profit at or below this is thin (default 2, plan 65 bar)
-  newest_sale?: SaleFacts | null;
-  traffic?: TrafficFacts | null;
-  category_weak?: boolean | null;
-  specifics_missing?: boolean | null;
-  price_not_best_total?: boolean | null; // plan 67 price track
-  plan67_refused_levers?: string[] | null; // levers the plan 67 start gate would refuse
+  sku: string; ebay_listing_id?: string | null; item_group_key?: string | null; variation_skus?: string[] | null;
+  ebay_do_not_list?: boolean | null; site_only_backorder?: boolean | null; protection_unknown?: boolean | null;
+  family_role?: "member" | "teach_only" | "excluded" | null; family_frozen_levers?: string[] | null;
+  ebay_qty?: number | null; kk_stock?: number | null; open_experiment?: { lever?: string | null } | null;
+  price_usd?: number | null; floor_usd?: number | null; profit_per_unit_usd?: number | null; thin_margin_usd?: number | null;
+  newest_sale?: SaleFacts | null; traffic?: TrafficFacts | null; category_weak?: boolean | null;
+  specifics_missing?: boolean | null; price_not_best_total?: boolean | null; plan67_refused_levers?: string[] | null;
   on_site?: boolean | null;
 }
 
 export interface Diagnosis {
-  sku: string;
-  ebay_listing_id: string | null;
-  excluded: boolean;
-  cause: Cause | null;
-  lever: Lever;
-  proposed_price_usd: number | null;
-  hold_notes: string[];
-  flags: string[];
-  needs_me: boolean;
-  site_mirror: boolean;
-  evidence: Record<string, unknown>;
+  sku: string; ebay_listing_id: string | null; excluded: boolean; cause: Cause | null; lever: Lever;
+  proposed_price_usd: number | null; priority_score: number; hold_notes: string[]; flags: string[];
+  needs_me: boolean; site_mirror: boolean; evidence: Record<string, unknown>;
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -154,10 +125,24 @@ export function labeledLossCause(l: ListingFacts): { cause: Cause; parts: Record
   return { cause: best, parts };
 }
 
-export function leverBlocked(l: ListingFacts, lever: Lever): string | null {
+function failedCtrSet(l: ListingFacts): Set<string> {
+  return new Set((l.traffic?.failed_ctr_levers ?? []).map((x) => String(x).trim().toLowerCase()));
+}
+
+// Same-target rule (plan 70): failed title blocks title; failed hero photo blocks hero edits only
+// (low_ctr / unspecified cause), never gallery photo edits on low_conversion.
+export function leverBlocked(l: ListingFacts, lever: Lever, cause?: Cause | null): string | null {
   if (lever === "none") return null;
   if ((l.family_frozen_levers ?? []).includes(lever)) return "family_freeze";
   if ((l.plan67_refused_levers ?? []).includes(lever)) return "plan67_refused";
+  const failed = failedCtrSet(l);
+  const exh = l.traffic?.ctr_exhausted === true;
+  if (lever === "title" && (failed.has("title") || (exh && cause === "low_ctr"))) return "ctr_exhausted";
+  if (lever === "photos" && cause !== "low_conversion") {
+    if (failed.has("hero_photo") || failed.has("hero") || failed.has("photos") || (exh && cause === "low_ctr")) {
+      return "ctr_exhausted";
+    }
+  }
   return null;
 }
 
@@ -165,7 +150,7 @@ function pickLever(l: ListingFacts, cause: Cause, notes: string[], skip: Lever[]
   for (const lv of CAUSE_LEVERS[cause]) {
     if (skip.includes(lv)) continue;
     if (lv === "price" && cause === "low_conversion" && !l.price_not_best_total) continue;
-    const b = leverBlocked(l, lv);
+    const b = leverBlocked(l, lv, cause);
     if (b) { notes.push(b + ":" + lv); continue; }
     return lv;
   }
@@ -196,6 +181,8 @@ export function raiseTowardFloor(price: number, floor: number): number {
 }
 
 // Funnel step (visibility -> click -> conversion). Returns null when every step is healthy.
+// Plan 70: judges CTR on smoothed_search_ctr against max(0.7 x benchmark, floor) when search basis
+// is available; falls back to the old total-CTR rule when ctr_basis is total_fallback or absent.
 export function funnelCause(l: ListingFacts): { cause: Cause; flags: string[] } | null {
   const t = l.traffic ?? {};
   const imp = num(t.impressions_30d), impLow = num(t.impressions_low);
@@ -203,22 +190,71 @@ export function funnelCause(l: ListingFacts): { cause: Cause; flags: string[] } 
   const views = num(t.views_30d), sales = num(t.sales_30d) ?? 0;
   const clicks = num(t.clicks_30d), minClicks = num(t.min_clicks) ?? 0;
   const lowImp = imp !== null && impLow !== null && imp < impLow;
-  const strongCtr = ctr !== null && cohort !== null && cohort > 0 && ctr >= cohort * 1.5;
   const highViewsNoSales = views !== null && views >= HIGH_VIEWS_30D && sales <= ALMOST_NO_SALES_30D;
+
+  const sm = num(t.smoothed_search_ctr);
+  const bench = num(t.ctr_benchmark);
+  const useSearch = !!t.ctr_basis && t.ctr_basis !== "total_fallback" && sm !== null && bench !== null;
+  let strongCtr = false, isLowCtr = false, ctrOk = false;
+  if (useSearch) {
+    const floor = num(t.ctr_floor) ?? DEFAULT_CTR_CONFIG.ctr_floor_start;
+    const thr = ctrThreshold(bench, floor);
+    strongCtr = sm >= CTR_STRONG_FACTOR * bench;
+    isLowCtr = sm < thr;
+    ctrOk = sm >= thr;
+  } else {
+    const enoughClicks = clicks === null ? true : clicks >= minClicks;
+    strongCtr = ctr !== null && cohort !== null && cohort > 0 && ctr >= cohort * CTR_STRONG_FACTOR;
+    isLowCtr = ctr !== null && cohort !== null && cohort > 0 && ctr < cohort * CTR_LOW_FACTOR && enoughClicks;
+    ctrOk = ctr !== null && cohort !== null && cohort > 0 && ctr >= cohort * CTR_LOW_FACTOR && enoughClicks;
+  }
+
   if (lowImp && strongCtr) return { cause: "low_conversion", flags: ["visibility"] };
   if (lowImp) return { cause: "low_impressions", flags: [] };
   if (l.category_weak || l.specifics_missing) return { cause: "category_or_specifics", flags: [] };
   if (highViewsNoSales) return { cause: "low_conversion", flags: [] };
-  const enoughClicks = clicks === null ? true : clicks >= minClicks;
-  if (ctr !== null && cohort !== null && cohort > 0 && ctr < cohort * 0.7 && enoughClicks) return { cause: "low_ctr", flags: [] };
+  if (isLowCtr) return t.ctr_exhausted ? { cause: "low_conversion", flags: ["ctr_exhausted"] } : { cause: "low_ctr", flags: [] };
+  const minViews = num(t.zero_sales_min_views) ?? DEFAULT_CTR_CONFIG.zero_sales_min_views;
+  const impDays = num(t.imported_days);
+  if (ctrOk && sales === 0 && impDays !== null && impDays >= 14 && views !== null && views >= minViews) {
+    return { cause: "low_conversion", flags: ["ctr_ok"] };
+  }
   return null;
+}
+
+function photoTargetFor(cause: Cause | null): "hero" | "gallery" | null {
+  return cause === "low_ctr" ? "hero" : cause === "low_conversion" ? "gallery" : null;
+}
+
+function buildPriorityEvidence(l: ListingFacts, cause: Cause, ep: number, ps: number): Record<string, unknown> {
+  const t = l.traffic ?? {};
+  const weight = num(t.priority_funnel_weight) ?? DEFAULT_CTR_CONFIG.priority_funnel_weight;
+  if (cause === "low_ctr") {
+    const b = num(t.ctr_benchmark), fl = num(t.ctr_floor);
+    return {
+      score: ps, basis: "missed_clicks", weight, expected_profit_usd: ep,
+      search_impressions_30d: num(t.search_impressions_30d),
+      smoothed_search_ctr: num(t.smoothed_search_ctr),
+      target_ctr: b !== null || fl !== null ? Math.max(b ?? 0, fl ?? 0) : null,
+    };
+  }
+  if (cause === "low_conversion") {
+    const p = num(l.profit_per_unit_usd);
+    return {
+      score: ps, basis: "warm_views_value", weight, expected_profit_usd: ep,
+      warm_views: num(t.search_views_30d) ?? num(t.views_30d),
+      unit_value_usd: p !== null && p > 0 ? p : (num(l.thin_margin_usd) ?? DEFAULT_THIN_MARGIN_USD),
+    };
+  }
+  return { score: ps, basis: "expected_profit", weight, expected_profit_usd: ep };
 }
 
 export function diagnoseListing(l: ListingFacts): Diagnosis {
   const notes: string[] = [];
+  const t = l.traffic ?? {};
   const base = {
     sku: l.sku, ebay_listing_id: l.ebay_listing_id ?? null,
-    proposed_price_usd: null as number | null, site_mirror: false,
+    proposed_price_usd: null as number | null, priority_score: 0, site_mirror: false,
     evidence: {} as Record<string, unknown>,
   };
   const prot = protectedReason(l);
@@ -235,6 +271,25 @@ export function diagnoseListing(l: ListingFacts): Diagnosis {
       d.proposed_price_usd = raiseTowardFloor(l.price_usd as number, l.floor_usd as number);
     }
     d.site_mirror = !!l.on_site && (lever === "price" || lever === "photos");
+    const ep = expectedProfit(l, d);
+    const ps = priorityScore(cause, {
+      search_impressions_30d: t.search_impressions_30d, smoothed_search_ctr: t.smoothed_search_ctr,
+      ctr_benchmark: t.ctr_benchmark, ctr_floor: t.ctr_floor,
+      search_views_30d: t.search_views_30d, views_30d: t.views_30d,
+      profit_per_unit_usd: l.profit_per_unit_usd, thin_margin_usd: l.thin_margin_usd,
+      expected_profit_usd: ep,
+    }, { priority_funnel_weight: t.priority_funnel_weight, thin_margin_usd: l.thin_margin_usd });
+    d.priority_score = ps;
+    const basis = t.ctr_basis ?? "total_fallback";
+    Object.assign(d.evidence, {
+      search_ctr: num(t.search_ctr), smoothed_search_ctr: num(t.smoothed_search_ctr),
+      prior_ctr: num(t.prior_ctr), bayes_prior_impressions: num(t.bayes_prior_impressions),
+      search_impressions_30d: num(t.search_impressions_30d), search_views_30d: num(t.search_views_30d),
+      search_days: num(t.search_days), ctr_basis: basis, ctr_thin: t.ctr_thin ?? (basis === "total_fallback"),
+      ctr_benchmark: num(t.ctr_benchmark), ctr_floor: num(t.ctr_floor),
+      exhaustion: { exhausted: t.ctr_exhausted === true, failed_levers: t.failed_ctr_levers ?? [], reasons: t.ctr_exhaust_reasons ?? [], experiment_ids: t.ctr_exhaust_experiment_ids ?? [] },
+      photo_target: photoTargetFor(cause), priority: buildPriorityEvidence(l, cause, ep, ps),
+    });
     if (loss) d.evidence.loss_parts = loss.parts;
     return d;
   };
@@ -262,7 +317,7 @@ export function diagnoseListing(l: ListingFacts): Diagnosis {
   if (f) {
     const skip: Lever[] = [];
     if (f.cause === "low_impressions" && !profitOk(l)) skip.push("ads");
-    // First unfrozen lever for the funnel cause; if plan 67 would refuse its experiment,
+    // First unfrozen / non-exhausted lever for the funnel cause; if plan 67 would refuse its experiment,
     // name visibility_first instead (amendment 2026-12-20).
     const refused = l.plan67_refused_levers ?? [];
     const want = pickLever({ ...l, plan67_refused_levers: [] }, f.cause, notes, skip);
@@ -288,6 +343,13 @@ export function groupListings(rows: ListingFacts[]): ListingFacts[] {
     prev.site_only_backorder = !!(prev.site_only_backorder || r.site_only_backorder);
     prev.family_frozen_levers = [...new Set([...(prev.family_frozen_levers ?? []), ...(r.family_frozen_levers ?? [])])];
     if (!prev.open_experiment && r.open_experiment) prev.open_experiment = r.open_experiment;
+    if (r.traffic?.ctr_exhausted || (r.traffic?.failed_ctr_levers?.length ?? 0) > 0) {
+      prev.traffic = {
+        ...(prev.traffic ?? {}),
+        ctr_exhausted: !!(prev.traffic?.ctr_exhausted || r.traffic?.ctr_exhausted),
+        failed_ctr_levers: [...new Set([...(prev.traffic?.failed_ctr_levers ?? []), ...(r.traffic?.failed_ctr_levers ?? [])])],
+      };
+    }
   }
   return [...byKey.values()];
 }
@@ -314,25 +376,17 @@ export function canWriteLever(d: Diagnosis | null | undefined, l: ListingFacts, 
 }
 
 // ---- Phase 5: rank and fail-closed rules ----
-// README locks: Rank (expected profit; agent may reorder; existing caps stop the night),
-// Fail closed (failed pass or missing diagnosis holds listing writes), Usage (70% / away skip).
-
-// Listing-optimizer write kinds held by fail-closed. Qty sync, revive, seller offers, and
-// listing create keep their own paths and are never held here.
 export const HELD_WRITE_KINDS: readonly string[] = [
   "title", "description", "photos", "price", "ads", "best_offer", "site_price",
-  "category", "item_specifics", "multi_buy", "pack",
+  "category", "item_specifics", "pack",
 ];
-export const UNHELD_WRITE_KINDS: readonly string[] = ["qty_sync", "revive", "seller_offer", "listing_create"];
+// Plan 70 phase 6: multi_buy is hygiene (no experiment row, no lever), so a failed diagnosis never holds it.
+export const UNHELD_WRITE_KINDS: readonly string[] = ["qty_sync", "revive", "seller_offer", "listing_create", "multi_buy"];
 export const USAGE_SKIP_PCT = 70;
 
 export interface RankedDiagnosis extends Diagnosis {
-  rank: number | null; // 1 = first; null = not actionable (excluded, lever none)
-  expected_profit_usd: number;
-  rank_source: "diagnosis" | "agent";
-  rank_reason: string | null;
-  lever_source: "diagnosis" | "agent";
-  listing: ListingFacts;
+  rank: number | null; expected_profit_usd: number; rank_source: "diagnosis" | "agent";
+  rank_reason: string | null; lever_source: "diagnosis" | "agent"; listing: ListingFacts;
 }
 
 // Expected profit of acting on the named lever. Caller may pass expected_profit_usd; else
@@ -347,24 +401,21 @@ export function expectedProfit(l: ListingFacts & { expected_profit_usd?: number 
   return r2((unit + raise) * units);
 }
 
-function groupFacts(rows: ListingFacts[]): ListingFacts[] { return groupListings(rows); }
-
-// Catalog rank by expected profit (desc, ties by sku). Excluded or lever-none rows get rank null.
+// Catalog rank by priority_score DESC, expected_profit_usd DESC, sku ASC. Excluded or lever-none rows get rank null.
 export function rankCatalog(rows: ListingFacts[]): RankedDiagnosis[] {
-  const facts = groupFacts(rows);
+  const facts = groupListings(rows);
   const all = facts.map((l) => {
     const d = diagnoseListing(l);
     return { ...d, rank: null as number | null, expected_profit_usd: expectedProfit(l, d), rank_source: "diagnosis" as const, rank_reason: null, lever_source: "diagnosis" as const, listing: l };
   });
-  const act = all.filter((x) => !x.excluded && x.lever !== "none")
-    .sort((a, b) => b.expected_profit_usd - a.expected_profit_usd || (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0));
+  const act = all.filter((x) => !x.excluded && x.lever !== "none").sort(comparePriority);
   act.forEach((x, i) => { x.rank = i + 1; });
   const rest = all.filter((x) => x.rank === null);
   return [...act, ...rest];
 }
 
 export interface AgentReview {
-  order?: { sku: string; reason?: string | null }[] | null; // proposed top-first order
+  order?: { sku: string; reason?: string | null }[] | null;
   lever_changes?: { sku: string; lever: Lever; reason?: string | null }[] | null;
 }
 export interface ReviewContext { usage_pct?: number | null; away?: boolean | null; }
@@ -378,7 +429,7 @@ export function agentSkips(ctx: ReviewContext | null | undefined): string | null
 
 // Apply KK Listings (or Smojo) review. Skip keeps the diagnosis lever and rank. A reorder or lever
 // change without a data reason is ignored. A lever change must stay inside the cause's levers and
-// not be family-frozen or plan 67 refused.
+// not be family-frozen, plan 67 refused, or CTR-exhausted.
 export function applyAgentReview(ranked: RankedDiagnosis[], review: AgentReview | null | undefined, ctx?: ReviewContext | null):
   { ranked: RankedDiagnosis[]; status: "applied" | "skipped" | "none"; skip_reason: string | null; ignored: string[] } {
   const copy = ranked.map((x) => ({ ...x, hold_notes: [...x.hold_notes] }));
@@ -393,7 +444,7 @@ export function applyAgentReview(ranked: RankedDiagnosis[], review: AgentReview 
     if (!x) { ignored.push("lever:" + c.sku + ":unknown"); continue; }
     if (!has(c.reason)) { ignored.push("lever:" + c.sku + ":no_reason"); continue; }
     if (x.excluded || !x.cause || !CAUSE_LEVERS[x.cause].includes(c.lever)) { ignored.push("lever:" + c.sku + ":outside_cause"); continue; }
-    const b = leverBlocked(x.listing, c.lever);
+    const b = leverBlocked(x.listing, c.lever, x.cause);
     if (b) { ignored.push("lever:" + c.sku + ":" + b); continue; }
     x.lever = c.lever; x.lever_source = "agent"; x.rank_reason = x.rank_reason ?? (c.reason as string);
   }

@@ -617,13 +617,13 @@ for (const p of paths) {
     eq(a.rules_version, 2);
   });
 }
-await checkAsync("p3 start path multi-buy (direct insert) carries v2 activation fields", async () => {
+await checkAsync("p3 v2 activation fields for multi_buy; plan 70: multi-buy hygiene inserts no experiment", async () => {
   const R = await import(pathToFileURL(join(SHARED, "brainExperimentStopReview.ts")).href);
   const f = R.v2ActivationFields({ lever: "multi_buy", platform: "ebay" }, "2026-12-20T15:00:00.000Z");
   eq(f.rules_version, 2); eq(f.funnel_step, "money"); eq(f.stop_metric, "clicks"); eq(f.sample_target, 40);
   eq(f.min_ends_at, "2026-12-27T15:00:00.000Z"); eq(f.cap_ends_at, "2027-01-19T15:00:00.000Z"); eq(f.window_ends_at, f.cap_ends_at);
   const src = read(join(SHARED, "brainQtyMultiBuyAuto.ts"));
-  if (!/lever: "multi_buy"[\s\S]{0,900}v2ActivationFields\(\{ lever: "multi_buy"/.test(src)) throw new Error("multi-buy insert lacks v2 fields");
+  if (/v2ActivationFields\(\{ lever: "multi_buy"/.test(src) || /logExperiment\(sb, \{ sku: p\.code, platform: "ebay", lever: "multi_buy"/.test(src)) throw new Error("plan 70: multi-buy hygiene must not insert an experiment");
   if (!/startGateForWrite\(sb, \{ sku: p\.code, lever: "multi_buy"/.test(src)) throw new Error("multi-buy lacks start gate");
 });
 await checkAsync("p3 relaunch / site proposals stay v1", async () => {

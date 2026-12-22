@@ -26,12 +26,12 @@ check("qty only ever goes down: planner lower-only + live lowerOnly guard in pat
   AUTO.includes("lowerOnly: true") && VAR.includes("lowerOnly: request.lowerOnly === true") && AUTO.includes("!(l.target < l.ebay_qty)"));
 check("qty respects live patch switch", () => AUTO.includes('EBAY_ENABLE_LIVE_QUANTITY_PATCH'));
 check("qty skips frozen coins, do-not-list, backorder (core + runner)", () => AUTO.includes("frozen_coin") && CORE.includes("do_not_list_or_unknown") && CORE.includes("backorder_site_only"));
-check("multi-buy uses core picker (20% holdback, floor, coins/DNL/backorder/variation skips)", () => AUTO.includes("pickMultiBuy(") && AUTO.includes("is_variation: isVar") && CORE.includes("holdback_20pct") && CORE.includes("floor_no_room_at_5pct") && CORE.includes("multi_variation_skip"));
+check("multi-buy uses core picker (plan 70: no holdback; floor, coins/DNL/backorder/variation skips)", () => AUTO.includes("pickMultiBuy(") && AUTO.includes("is_variation: isVar") && !CORE.includes("holdback_20pct") && CORE.includes("floor_no_room_at_5pct") && CORE.includes("multi_variation_skip"));
 check("multi-buy skips listings in a volume or group discount", () => AUTO.includes("coveredByGroupDiscount(cov, p.id, p.ebay_listing_id)") && AUTO.includes("!!p.ebay_volume_promo_id"));
-check("one active change per SKU: open experiment / revive, and SKU lowered tonight", () => AUTO.includes("openExp.has(up(p.code)) || qtyLoweredCodes.has(up(p.code))") && AUTO.includes("open_revive: openRev.has"));
+check("plan 70: waits only on open price / best_offer / ads experiment levers, and open revive", () => AUTO.includes("open_experiment_levers: openLevers.get(up(p.code))") && AUTO.includes("open_revive: openRev.has") && CORE.includes('MULTI_BUY_BLOCKING_LEVERS: readonly string[] = ["price", "best_offer", "ads"]'));
 check("multi-buy applies via ebay-manage-listing create_volume_discount (p6 live-proof path)", () => AUTO.includes('action: "create_volume_discount"') && AUTO.includes("/functions/v1/ebay-manage-listing"));
 check("only floor-ok plans are applied", () => AUTO.includes('plan.status !== "plan" || plan.floor_ok !== true'));
-check("every change logged with undo + plan 45 experiment", () => (AUTO.match(/undo/g) || []).length >= 6 && (AUTO.match(/await logExperiment\(sb/g) || []).length === 2 && AUTO.includes('lever: "multi_buy"') && AUTO.includes('lever: "qty_lower"'));
+check("every change logged with undo; qty lower keeps its plan 45 experiment, multi-buy is hygiene (plan 70, no experiment)", () => (AUTO.match(/undo/g) || []).length >= 6 && (AUTO.match(/await logExperiment\(sb/g) || []).length === 1 && AUTO.includes('lever: "multi_buy"') && AUTO.includes('lever: "qty_lower"') && AUTO.includes("hygiene: true, experiment: false"));
 check("runner never calls listing-ending actions", () => !/withdraw|delete_item|end_item|delete_offer|publish/.test(AUTO));
 check("no node:* imports in runner", () => !/from "node:/.test(AUTO));
 console.log(`\n${passed} passed, ${failed} failed`);

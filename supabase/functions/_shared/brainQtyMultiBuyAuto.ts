@@ -4,19 +4,20 @@
 // Qty lower (flag ebay_qty_lower_auto, needs acts_enabled + ebay_qty_lower): when eBay qty > sellable, lower to sellable
 // through the plan 48 qty path (processEbayQuantityPatches / variation child sync) with lowerOnly, so the live eBay qty
 // is re-read and a raise is impossible. Logged as ebay_qty_lower with undo text + a plan 45 experiment.
-// Multi-buy (flag ebay_multibuy_auto, needs acts_enabled + ebay_bundle_discount): per-SKU data pick, 20% control holdback,
-// never under the plan 54 floor, one active change per SKU, skips coins / do-not-list / backorder / multi-variation and
-// listings already covered by a volume or group discount. Applies create_volume_discount through ebay-manage-listing
-// (same path as the p6 live proof). Logged as ebay_bundle_discount lever multi_buy with undo + a plan 45 experiment.
+// Multi-buy (flag ebay_multibuy_auto, needs acts_enabled + ebay_bundle_discount): per-SKU data pick, never under the
+// plan 65 hard floor, skips coins / do-not-list / backorder / multi-variation and listings already covered by a volume or
+// group discount. Applies create_volume_discount through ebay-manage-listing (same path as the p6 live proof).
+// Plan 70 phase 6: multi-buy is store hygiene. No brain_experiments row, no control holdback, no diagnosis lever needed;
+// waits only for an open price / best_offer / ads experiment. Logged as ebay_bundle_discount lever multi_buy with undo,
+// hygiene: true, source multi_buy_hygiene.
 // deno-lint-ignore-file no-explicit-any
 import { loadGovernorState } from "./brainGovernor.ts";
 import { loadSellableByProductId, startGateForWrite } from "./brainExperiment.ts";
-import { v2ActivationFields } from "./brainExperimentStopReview.ts";
 import { conservativeLabelUsd, conservativeLandedUsd } from "./brainPriceFloor.ts";
 import { loadPaidLabelBySku, paidLabelForSku } from "./brainPaidLabel.ts";
 import { isFrozenCoin } from "./brainReviveCore.ts";
 import {
-  coveredByGroupDiscount, groupDiscountCoverage, pickMultiBuy, planQtyLowers, volumeTiers,
+  coveredByGroupDiscount, groupDiscountCoverage, MULTI_BUY_HYGIENE_SOURCE, pickMultiBuy, planQtyLowers, volumeTiers,
   type MultiBuyPlan, type QtyRow,
 } from "./brainQtyMultiBuyCore.ts";
 import {
@@ -24,7 +25,8 @@ import {
 } from "./inventoryEbaySyncUtils.ts";
 import { syncEbayVariationChildQuantity } from "./inventoryEbayVariationSyncUtils.ts";
 import { getAccessToken } from "./ebayUtils.ts";
-// brain/66-listing-diagnosis-agent phase 12: multi-buy writes run only for the reviewed multi_buy lever (qty lower untouched).
+// brain/66-listing-diagnosis-agent phase 12 gate; plan 70: multi-buy passes without a diagnosis lever (family freeze and
+// protection still apply), pack stays gated. Qty lower untouched.
 import { diagnosisEasternDate, gateMultiBuyPackWrites, loadMultiBuyPackDiagnoses } from "./listingDiagnosisMultiBuyPackConsumer.ts";
 
 export const QTY_LOWER_AUTO_FLAG = "ebay_qty_lower_auto";
@@ -191,7 +193,9 @@ export async function runQtyMultiBuyAuto(sb: Sb, opts: {
     const pos = new Map((await rows(sb.from("v_brain_market_price_position").select("*"), "pos")).map((r: any) => [r.sku, r]));
     const dem = new Map((await rows(sb.from("v_brain_market_own_demand").select("*"), "demand")).map((r: any) => [r.sku, r]));
     const exps = await rows(sb.from("brain_experiments").select("sku,status,lever,is_test").in("status", ["proposed", "active"]), "exps");
-    const openExp = new Set(exps.filter((e: any) => !e.is_test).map((e: any) => up(e.sku)));
+    // Plan 70: keep each SKU's open levers; only price / best_offer / ads make multi-buy hygiene wait.
+    const openLevers = new Map<string, string[]>();
+    for (const e of exps) { if (e.is_test) continue; const k = up(e.sku); openLevers.set(k, [...(openLevers.get(k) ?? []), String(e.lever ?? "")]); }
     const bells = await rows(sb.from("brain_notifications").select("sku").eq("theme", "revive").is("dismissed_at", null), "bells");
     const openRev = new Set(bells.map((b: any) => up(b.sku)).filter(Boolean));
     const variantsByProduct = new Map<string, Array<{ is_active?: boolean | null; unit_cost_override_cents?: unknown; weight_g_override?: unknown }>>();
@@ -217,13 +221,13 @@ export async function runQtyMultiBuyAuto(sb: Sb, opts: {
         sellable: sellable.get(p.id) ?? 0, sold_30d: dm?.ebay_units_30d ?? 0, sold_90d: dm?.ebay_units_90d ?? ps?.own_units_90d ?? null, watchers: null,
         comp_median_cents: ps?.comp_median_cents ?? null, comp_count: ps?.comp_count ?? 0,
         has_volume_promo: !!p.ebay_volume_promo_id || coveredByGroupDiscount(cov, p.id, p.ebay_listing_id),
-        open_experiment: openExp.has(up(p.code)) || qtyLoweredCodes.has(up(p.code)), open_revive: openRev.has(up(p.code)), open_price_lever: false });
+        open_experiment_levers: openLevers.get(up(p.code)) ?? [], open_revive: openRev.has(up(p.code)), open_price_lever: false });
       if (!p.ebay_listing_id && plan.status === "plan") return { p, plan: { ...plan, status: "skip" as const, reason: "no_listing_id" } };
       return { p, plan };
     });
     M.scanned = plans.length;
-    // Plan 66 phase 12: only the reviewed multi_buy lever may write. Missing diagnosis holds every multi-buy write.
-    // Floor, start gate, one change per SKU and the 20% control stay as-is (this only narrows the plan list).
+    // Plan 66 phase 12 gate, plan 70: multi-buy hygiene needs no diagnosis lever and is not held by a missing diagnosis;
+    // family freeze, protection and frozen coins still skip. Floor and start gate stay as-is (this only narrows the plan list).
     {
       const diagDate = diagnosisEasternDate(now.getTime());
       const diagRows = await loadMultiBuyPackDiagnoses(sb, diagDate);
@@ -234,7 +238,7 @@ export async function runQtyMultiBuyAuto(sb: Sb, opts: {
       for (let i = 0; i < plans.length; i++) {
         const x = plans[i];
         if (x.plan.status !== "plan" || allowed.has(String(x.p.id))) continue;
-        const why = g.held ? "diagnosis_hold" : "diagnosis_" + (g.skipBy[up(x.p.code)] ?? g.skipBy[String(x.p.code ?? "").trim()] ?? "skip");
+        const why = "diagnosis_" + (g.skipBy[up(x.p.code)] ?? g.skipBy[String(x.p.code ?? "").trim()] ?? (g.held ? "hold" : "skip"));
         plans[i] = { p: x.p, plan: { ...x.plan, status: "skip" as const, reason: why } };
       }
     }
@@ -269,23 +273,13 @@ export async function runQtyMultiBuyAuto(sb: Sb, opts: {
           const ins = await sb.from("brain_act_log").insert({
             act_type: "ebay_bundle_discount", product_id: p.id, sku: p.code, status: "applied", lever: "multi_buy",
             before_text: JSON.stringify({ promotion_id: null, percent: 0 }),
-            after_text: JSON.stringify({ promotion_id: promoId, percent: pct, tier, tiers, plan: "brain/58", source: "multi_buy_auto", undo,
-              reason: "Multi-buy " + label + " on " + p.code + ": per-unit price after discount clears the plan 54 floor.", data: plan.data }),
+            after_text: JSON.stringify({ promotion_id: promoId, percent: pct, tier, tiers, plan: "brain/70", source: MULTI_BUY_HYGIENE_SOURCE, hygiene: true, experiment: false, undo,
+              reason: "Multi-buy hygiene " + label + " on " + p.code + ": per-unit price after discount clears the plan 65 hard floor.", data: plan.data }),
           }).select("id").single();
           if (ins.error) M.errors.push(p.code + ": act_log_failed " + errText(ins.error));
           const actId = ins.data?.id ? String(ins.data.id) : null;
-          let expId: string | null = null;
-          try {
-            expId = await logExperiment(sb, { sku: p.code, platform: "ebay", lever: "multi_buy",
-              hypothesis: "Buy " + tier + " save " + pct + "% lifts units/order without breaking the plan 54 floor",
-              change_text: "multi_buy: none -> " + label, change_fingerprint: p.code + "|multi_buy|" + tier + "|" + pct,
-              before_patch: { multi_buy: null }, after_patch: { tier, pct, promotion_id: promoId }, status: "active", act_log_id: actId,
-              started_at: now.toISOString(), window_days: MULTI_BUY_WINDOW_DAYS,
-              window_ends_at: new Date(now.getTime() + MULTI_BUY_WINDOW_DAYS * 86400000).toISOString(),
-              policy_flags: { plan: "brain/58", source: "multi_buy_auto", channel: "ebay", fingerprint: p.code + "|multi_buy|" + tier + "|" + pct, undo }, is_test: false,
-                ...(v2ActivationFields({ lever: "multi_buy", platform: "ebay" }, now.toISOString()) ?? {}) });
-          } catch (e) { M.errors.push(p.code + ": " + errText(e)); }
-          M.written.push({ sku: p.code, promotion_id: promoId, tier, pct, act_log_id: actId, experiment_id: expId });
+          // Plan 70: hygiene, not an experiment -- no brain_experiments row, so it never holds the open-experiment slot.
+          M.written.push({ sku: p.code, promotion_id: promoId, tier, pct, act_log_id: actId, experiment_id: null });
         } catch (e) { M.errors.push(p.code + ": " + errText(e)); }
       }
     }

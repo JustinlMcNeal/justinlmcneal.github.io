@@ -1,4 +1,6 @@
 // KK Brain plan 58 phase 3 -- pure core: eBay qty lower (never raise) + data-driven multi-buy picker.
+// Plan 70 phase 6: multi-buy is store hygiene, not an experiment. It waits only for an open price / best_offer / ads
+// experiment, has no control holdback, and its act record carries hygiene: true, experiment: false.
 // No I/O, no node:* imports. The edge/dry-run callers load data and pass it in.
 import { evaluatePriceFloor, minPriceForHardFloor } from "./brainPriceFloor.ts";
 import { isFrozenCoin } from "./brainReviveCore.ts";
@@ -9,6 +11,9 @@ export const MULTI_BUY_MIN_PCT = 5;
 export const MULTI_BUY_MAX_PCT = 10;
 export const MULTI_BUY_ACT_TYPE = "ebay_bundle_discount";
 export const MULTI_BUY_EXPERIMENT_LEVER = "multi_buy";
+/** Plan 70: only an open experiment on one of these levers makes multi-buy hygiene wait (the discount math would collide). */
+export const MULTI_BUY_BLOCKING_LEVERS: readonly string[] = ["price", "best_offer", "ads"];
+export const MULTI_BUY_HYGIENE_SOURCE = "multi_buy_hygiene";
 
 const n = (v: unknown): number | null => {
   const x = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
@@ -54,11 +59,29 @@ export interface MultiBuyInput {
   sellable: number; sold_30d?: number | null; sold_90d?: number | null; watchers?: number | null;
   comp_median_cents?: number | null; comp_count?: number | null;
   has_volume_promo?: boolean; open_experiment?: boolean; open_revive?: boolean; open_price_lever?: boolean;
+  /** Plan 70: levers of this SKU's open (proposed / active, non-test) experiments. When given, only price / best_offer / ads block. */
+  open_experiment_levers?: readonly string[] | null;
 }
 export interface MultiBuyPlan {
   sku: string; status: "plan" | "control" | "skip"; reason: string;
   tier?: 2 | 3; pct?: number; unit_price_cents?: number; unit_profit_usd?: number | null; floor_ok?: boolean;
   data: Record<string, unknown>;
+}
+/** Normalize an experiment lever to a blocking lever name, or null when it does not block multi-buy hygiene. */
+export function multiBuyBlockingLever(lever: unknown): string | null {
+  const k = String(lever ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (k === "price" || k === "site_price" || k.startsWith("price_")) return "price";
+  if (k === "best_offer" || k === "bestoffer") return "best_offer";
+  if (k === "ads" || k === "ad" || k === "ad_rate" || k.startsWith("promoted")) return "ads";
+  return null;
+}
+/** Plan 70: first open blocking lever; legacy callers that pass only open_experiment (no levers) still wait (fail closed). */
+export function openBlockingLever(i: Pick<MultiBuyInput, "open_experiment" | "open_experiment_levers">): string | null {
+  if (Array.isArray(i.open_experiment_levers)) {
+    for (const lv of i.open_experiment_levers) { const b = multiBuyBlockingLever(lv); if (b) return b; }
+    return null;
+  }
+  return i.open_experiment ? "any" : null;
 }
 export function multiBuySkipReason(i: MultiBuyInput): string | null {
   if (isFrozenCoin(i.sku)) return "frozen_coin";
@@ -66,7 +89,7 @@ export function multiBuySkipReason(i: MultiBuyInput): string | null {
   if (i.site_only_backorder === true) return "backorder_site_only";
   if (i.is_variation === true) return "multi_variation_skip";
   if (i.has_volume_promo) return "already_has_multi_buy";
-  if (i.open_experiment) return "open_experiment";
+  { const b = openBlockingLever(i); if (b) return b === "any" ? "open_experiment" : "open_" + b + "_experiment"; }
   if (i.open_revive) return "open_revive_step";
   if (i.open_price_lever) return "open_price_lever";
   if (!(Number(i.sellable) >= 2)) return "stock_below_2";
@@ -92,7 +115,7 @@ export function pickMultiBuy(i: MultiBuyInput): MultiBuyPlan {
     price_cents: i.ebay_price_cents, cpi_usd: i.cpi_usd, comp_median_cents: i.comp_median_cents ?? null, comp_count: i.comp_count ?? null };
   const skip = multiBuySkipReason(i);
   if (skip) return { sku: i.sku, status: "skip", reason: skip, data };
-  if (isHoldback(i.sku)) return { sku: i.sku, status: "control", reason: "holdback_20pct", data: { ...data, bucket: holdbackBucket(i.sku) } };
+  // Plan 70: no 20% control holdback for hygiene (nothing judges it). isHoldback stays exported for old readers.
   const sold30 = i.sold_30d ?? 0;
   let pct = sold30 >= 3 ? 5 : sold30 >= 1 ? 7 : i.sellable >= 6 ? 10 : 8;
   let compNote = "no_comp_data";
@@ -112,9 +135,10 @@ export function pickMultiBuy(i: MultiBuyInput): MultiBuyPlan {
 export function volumeTiers(p: Pick<MultiBuyPlan, "tier" | "pct">): Array<{ minQuantity: number; percentOff: number }> {
   return [{ minQuantity: p.tier ?? 2, percentOff: p.pct ?? 0 }];
 }
-/** Row for brain_experiments / brain_act_log: act is the plan 15 volume discount, undo restores the prior percent. */
+/** Row for brain_act_log (plan 70: hygiene, no brain_experiments row): act is the plan 15 volume discount, undo restores the prior percent. */
 export function multiBuyActRecord(p: MultiBuyPlan) {
-  return { act_type: MULTI_BUY_ACT_TYPE, sku: p.sku, lever: MULTI_BUY_EXPERIMENT_LEVER, tiers: volumeTiers(p), experiment: true,
+  return { act_type: MULTI_BUY_ACT_TYPE, sku: p.sku, lever: MULTI_BUY_EXPERIMENT_LEVER, tiers: volumeTiers(p), hygiene: true, experiment: false,
+    source: MULTI_BUY_HYGIENE_SOURCE,
     undo: "update_volume_discount restores previous tiers (or ends the new one)", hypothesis: `Buy ${p.tier} save ${p.pct}% lifts units/order without breaking the plan 54 floor` };
 }
 
