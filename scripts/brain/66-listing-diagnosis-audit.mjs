@@ -30,7 +30,7 @@ const q = async (sql, params = []) => (await client.query(sql, params)).rows;
 const since = exp.addDays(exp.etDate(new Date()), -17);
 let src;
 try {
-  const products = await q("select id, code, ebay_sku, ebay_status, ebay_listing_id, ebay_item_group_key, ebay_do_not_list, site_only_backorder, ebay_price_cents, price, ebay_ad_rate_pct, unit_cost, weight_g, is_active from products where ebay_status = 'active' order by code");
+  const products = await q("select id, code, name, ebay_sku, ebay_status, ebay_listing_id, ebay_item_group_key, ebay_do_not_list, site_only_backorder, ebay_price_cents, price, ebay_ad_rate_pct, unit_cost, weight_g, is_active from products where ebay_status = 'active' order by code");
   const ids = products.map((p) => p.id);
   src = {
     products,
@@ -48,7 +48,19 @@ try {
     family_members: await q("select sku, family_key, role from brain_family_members"),
     family_refusals: await q("select family_key, lever, active, is_test from brain_family_refusals where active = true"),
   };
-} finally { await client.query("ROLLBACK"); await client.end(); }
+  // Plan 70 sources (search CTR, benchmark, closed experiments) so the audit matches supabaseDiagnosisIo.
+  try {
+    src.ctr_config = (await q("select * from brain_ctr_benchmark_config where id = 1"))[0] ?? null;
+    src.search_ctr_30d = await q("select listing_id, product_code, ebay_category_id, search_impressions_30d, search_views_30d, search_days, search_ctr_30d, usable from v_brain_search_ctr_30d");
+    src.search_ctr_benchmark = await q("select basis, group_key, listing_count, p75_search_ctr, pooled_search_ctr, meets_min from v_brain_search_ctr_benchmark");
+    src.closed_experiments = await q("select id, sku, lever, change_text, platform, policy_flags, status, outcome, is_test, closed_at from brain_experiments where status in ('reverted','inconclusive') and is_test = false");
+  } catch (e) { src.plan70_unavailable = String(e && e.message ? e.message : e); }
+  // Plan 71 market comps context (optional; missing view = no comps).
+  try {
+    src.market_comps = await q("select * from v_brain_market_comps_context");
+    src.market_comps_config = (await q("select * from brain_market_comps_config where id = 1"))[0] ?? null;
+  } catch (e) { src.market_comps = []; src.market_comps_config = null; src.market_comps_unavailable = String(e && e.message ? e.message : e); }
+} finally { try { await client.query("ROLLBACK"); } catch {} await client.end(); }
 
 const io = { loadSources: async () => src, writeDiagnoses: async () => { throw new Error("audit is read-only"); } };
 const res = await mod.runListingDiagnose(io, { dryRun: true });
@@ -74,7 +86,11 @@ for (const p of src.products) {
   if (!r) unrowed.push(p.code + (prot ? " (" + prot + ")" : ""));
   const frozen = (f?.family_frozen_levers ?? []).join(", ") || (f?.family_role && f.family_role !== "member" ? f.family_role : "—");
   const label = r ? r.label_status : (f?.label_status ?? "—");
-  lines.push({ rank: r ? r.rank : 9999, text: "| " + [r ? r.rank : "—", esc(p.code), esc(lid), p.ebay_item_group_key ? "group" : "single", r ? r.cause : "excluded: " + (prot ?? "?"), r ? (r.lever ?? "none") : "none", label, esc(frozen), lossNamed, esc(r?.hold_reason ?? "—"), money(f?.price_usd), money(f?.floor_usd)].join(" | ") + " |" });
+  const mkE = r?.evidence?.market ?? null;
+  const mflags = (r?.evidence?.flags ?? []).filter((f) => core.MARKET_FLAGS.includes(f)).join(", ") || "—";
+  const mv = (v) => (v === null || v === undefined ? "—" : String(v));
+  const mcols = [mkE ? "yes" : "no", mv(mkE?.active_count), mv(mkE?.top10_n), mv(mkE?.top10_median_landed), mv(mkE?.active_median_landed), mv(mkE?.price_reference), mv(mkE?.sold_source), mv(mkE?.sell_through_rate), mv(mkE?.demand_tier), esc(mflags)].join(" | ");
+  lines.push({ rank: r ? r.rank : 9999, mcols, text: "| " + [r ? r.rank : "—", esc(p.code), esc(lid), p.ebay_item_group_key ? "group" : "single", r ? r.cause : "excluded: " + (prot ?? "?"), r ? (r.lever ?? "none") : "none", label, esc(frozen), lossNamed, esc(r?.hold_reason ?? "—"), money(f?.price_usd), money(f?.floor_usd), mcols].join(" | ") + " |" });
 }
 lines.sort((a, b) => a.rank - b.rank);
 
@@ -93,14 +109,15 @@ const md = [
   "- Causes: " + count("cause"),
   "- Levers: " + count("lever"),
   "- Label status: " + count("label_status"),
+  "- Market comps rows read: " + (src.market_comps?.length ?? 0) + (src.market_comps_unavailable ? " (unavailable: " + src.market_comps_unavailable + ")" : "") + "; diagnosis rows with evidence.market: " + rows.filter((r) => r.evidence?.market).length,
   "- Labeled losing sales: " + (losing.length ? losing.join("; ") : "none"), "",
   "Label status comes only from " + code("v_brain_order_profit_parts") + ". Missing labels stay " + code("pending") + "; none were invented.", "",
   "## Listings", "",
-  "| Rank | SKU | eBay listing | Type | Cause | Lever | Label | Freeze / family | Losing labeled sale named | Hold | Price | Floor |",
-  "|---|---|---|---|---|---|---|---|---|---|---|---|",
+  "| Rank | SKU | eBay listing | Type | Cause | Lever | Label | Freeze / family | Losing labeled sale named | Hold | Price | Floor | Comps | Active n | Top-10 n | Top-10 median | Active median | Price ref | Sold source | Sell-through | Demand tier | Market flags |",
+  "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
   ...lines.map((l) => l.text), "",
   "## Reproduce", "",
   code("node scripts/brain/66-listing-diagnosis-audit.mjs") + " (read-only; rewrites this file).", "",
 ];
 writeFileSync(join(ROOT, "docs/plans/brain/66-listing-diagnosis-agent/DIAGNOSIS-AUDIT.md"), md.join("\n"));
-console.log(JSON.stringify({ diag_date: today, products: src.products.length, listings: res.body.active_listings, rows: rows.length, excluded: res.body.excluded, missing: res.body.missing_listing_id, unrowed, losing, causes: count("cause"), levers: count("lever"), labels: count("label_status"), marketplace_writes: res.body.marketplace_writes }));
+console.log(JSON.stringify({ diag_date: today, products: src.products.length, listings: res.body.active_listings, rows: rows.length, excluded: res.body.excluded, missing: res.body.missing_listing_id, unrowed, losing, causes: count("cause"), levers: count("lever"), labels: count("label_status"), market_comps_rows: src.market_comps?.length ?? 0, market_comps_unavailable: src.market_comps_unavailable ?? null, rows_with_market: rows.filter((r) => r.evidence?.market).length, marketplace_writes: res.body.marketplace_writes }));

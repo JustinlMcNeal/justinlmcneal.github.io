@@ -226,6 +226,13 @@ check("hold: qty sync, revive, seller offers, create not held", () => {
   const g = D.nightGate(false, [], null); for (const k of ["qty_sync", "revive", "seller_offer", "listing_create", "multi_buy"]) eq(D.writeKindHeld(k, g), false, k);
 });
 
+// Plan 71 phase 6: market comps add flags only (full cases in 71-diagnosis-market-selftest.mjs).
+const mk71 = (x = {}) => ({ active_count: 30, active_median_landed: 1800, top10_n: 10, top10_median_landed: 2000, our_landed_cents: 2000, comps_age_days: 1, thin_market: false, sold_source: "none", ...x });
+check("plan 71: no comps -> no evidence.market, low_ctr still photos", () => { const d = dx({ traffic: { ...base().traffic, ctr: 0.004 } }); eq([d.cause, d.lever, "market" in d.evidence], ["low_ctr", "photos", false]); });
+check("plan 71: comps 10%+ above fresh Top-10 median -> priced_above_market, cause unchanged", () => { const d = dx({ market: mk71({ our_landed_cents: 2300 }) }); eq([d.cause, d.flags.includes("priced_above_market"), d.evidence.market.price_reference], ["healthy", true, "top10"]); });
+check("plan 71: thin comps never set priced_above_market", () => { const d = dx({ market: mk71({ our_landed_cents: 2300, thin_market: true }) }); eq(d.flags.includes("priced_above_market"), false); });
+check("plan 71: cause and lever lists unchanged", () => { eq([D.CAUSES.length, D.LEVERS.length, D.CAUSE_LEVERS.low_ctr], [14, 11, ["photos", "title"]]); });
+
 console.log(out.join("\n"));
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

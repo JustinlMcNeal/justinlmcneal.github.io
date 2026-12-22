@@ -3,11 +3,12 @@
 // runs pure rules (listingDiagnosisCore + CTR benchmark/exhaustion/priority cores), and writes one row per
 // active eBay listing (variation group = one row) to brain_listing_diagnoses.
 // Writes diagnosis rows only: no marketplace call, no listing write, no decision, no bell.
+// Plan 71: reads v_brain_market_comps_context (read-only market comps) into facts.market and evidence.market.
 // dry_run writes nothing. DB access is injectable (DiagnosisIo). No Deno, no node:*, no network imports.
 
 import {
-  rankCatalog, protectedReason, CAUSE_LEVERS, normSku,
-  type ListingFacts, type RankedDiagnosis, type Lever,
+  rankCatalog, protectedReason, CAUSE_LEVERS, normSku, attachMarketSaturation,
+  type ListingFacts, type RankedDiagnosis, type Lever, type MarketFacts,
 } from "./listingDiagnosisCore.ts";
 import {
   conservativeLandedUsd, conservativeLabelUsd, minPriceForHardFloor, type VariantCostRow,
@@ -23,7 +24,7 @@ import { comparePriority } from "./listingPriorityCore.ts";
 export const LISTING_DIAGNOSE_MODE = "listing_diagnose";
 export const DIAGNOSIS_TABLE = "brain_listing_diagnoses";
 export const DIAGNOSIS_CONFLICT = "diag_date,ebay_listing_id";
-export const RULES_VERSION = 2;
+export const RULES_VERSION = 3;
 export const OPEN_EXPERIMENT_STATUSES: readonly string[] = ["proposed", "active"];
 export const CLOSED_EXPERIMENT_STATUSES: readonly string[] = ["reverted", "inconclusive"];
 // Visibility cohort B is impressions_30d < 50 (v_brain_visibility_triage); used as the low band.
@@ -53,6 +54,10 @@ export interface DiagnosisSources {
   search_ctr_30d?: Row[];
   search_ctr_benchmark?: Row[];
   closed_experiments?: Row[];
+  // Plan 71 (optional): v_brain_market_comps_context rows + brain_market_comps_config row. Absent = no market context.
+  market_comps?: Row[];
+  market_comps_config?: Row | null;
+  market_comps_unavailable?: string | null;
 }
 
 export interface DiagnosisIo {
@@ -189,6 +194,29 @@ export function buildListingFacts(src: DiagnosisSources, now: Date = new Date())
   let lastImported: string | null = null; const importedDates = new Set<string>();
   for (const d of days) { const k = str(d.metric_date).slice(0, 10); if (!k) continue; importedDates.add(k); if (!lastImported || k > lastImported) lastImported = k; }
 
+  // Plan 71: market comps context by SKU, thresholds from brain_market_comps_config.
+  const market = indexBy(src.market_comps, "sku");
+  const mc = src.market_comps_config ?? {};
+  const MARKET_THRESHOLDS = ["price_gap_pct", "price_below_pct", "max_comps_age_days", "sell_through_high_pct", "sell_through_low_pct", "top10_min_rows", "thin_market_min", "top10_phrase_min_titles"] as const;
+  const MARKET_NUMS = ["active_count", "active_median_landed", "top10_n", "top10_median_landed", "our_landed_cents", "our_vs_active_pct", "our_vs_top10_pct",
+    "sold_count", "sold_median_landed", "sold_window_days", "sell_through_rate", "top10_free_shipping_pct", "top10_avg_photo_count", "top10_top_rated_pct",
+    "our_photo_count", "junk_excluded_count", "comps_age_days"] as const;
+  const marketFor = (row: Row | undefined): MarketFacts | null => {
+    if (!row) return null;
+    const m: Record<string, unknown> = {};
+    for (const f of MARKET_NUMS) m[f] = num(row[f]);
+    for (const f of MARKET_THRESHOLDS) { const v = num(mc[f]); if (v !== null) m[f] = v; }
+    m.sold_source = str(row.sold_source) || "none";
+    m.top_competitor_keywords = Array.isArray(row.top_competitor_keywords) ? row.top_competitor_keywords : [];
+    m.top10_mobile_phrases = Array.isArray(row.top10_mobile_phrases) ? row.top10_mobile_phrases : [];
+    m.our_free_shipping = typeof row.our_free_shipping === "boolean" ? row.our_free_shipping : null;
+    m.thin_market = row.thin_market === true;
+    m.teardown = row.teardown ?? null;
+    m.market_query = str(row.market_query) || null;
+    m.snapshot_et_date = str(row.snapshot_et_date).slice(0, 10) || null;
+    return m as MarketFacts;
+  };
+
   const out: FactExtra[] = [];
   for (const p of src.products ?? []) {
     if (str(p.ebay_status) !== "active") continue;
@@ -321,11 +349,13 @@ export function buildListingFacts(src: DiagnosisSources, now: Date = new Date())
       specifics_missing: fx.has("aspects"),
       plan67_refused_levers: refused,
       on_site: p.is_active === true,
+      title: str(p.name) || null,
+      market: marketFor(market.get(k) ?? (ebaySku ? market.get(ebaySku) : undefined)),
       label_status: labelStatus,
       score: scores.get(k) ? num(scores.get(k)!.score) : null,
     });
   }
-  return out;
+  return attachMarketSaturation(out) as FactExtra[];
 }
 
 /** Ranked diagnoses -> table rows. Protected/excluded listings get no row (they never receive writes). */
@@ -439,7 +469,7 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
       const since = addDays(etDate(now), -17);
       const [products, cfgRows] = await Promise.all([
         read(sb, "products",
-          "id, code, ebay_sku, ebay_status, ebay_listing_id, ebay_item_group_key, ebay_category_id, ebay_do_not_list, site_only_backorder, ebay_price_cents, price, ebay_ad_rate_pct, unit_cost, weight_g, is_active",
+          "id, code, name, ebay_sku, ebay_status, ebay_listing_id, ebay_item_group_key, ebay_category_id, ebay_do_not_list, site_only_backorder, ebay_price_cents, price, ebay_ad_rate_pct, unit_cost, weight_g, is_active",
           (q) => q.eq("ebay_status", "active").order("code", { ascending: true })),
         read(sb, "brain_ctr_benchmark_config", "*", (q) => q.eq("id", 1)),
       ]);
@@ -466,10 +496,17 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
         read(sb, "v_brain_search_ctr_benchmark", "basis, group_key, listing_count, p75_search_ctr, pooled_search_ctr, meets_min"),
         read(sb, "brain_experiments", "id, sku, lever, change_text, platform, policy_flags, status, outcome, is_test, closed_at", (q) => q.in("status", [...CLOSED_EXPERIMENT_STATUSES]).eq("is_test", false)),
       ]);
+      // Plan 71: market comps are optional context. If the view or config cannot be read, diagnose without comps.
+      let market_comps: Row[] = [], market_comps_config: Row | null = null, market_comps_unavailable: string | null = null;
+      try {
+        market_comps = await read(sb, "v_brain_market_comps_context", "*");
+        market_comps_config = (await read(sb, "brain_market_comps_config", "*", (q) => q.eq("id", 1)))[0] ?? null;
+      } catch (e) { market_comps = []; market_comps_config = null; market_comps_unavailable = String(e instanceof Error ? e.message : e).slice(0, 200); }
       return {
         products, variants, listing_health, visibility, visibility_findings, traffic_summary, traffic_days,
         scores, label_cost, profit_unit, order_parts, experiments, family_members, family_refusals,
         ctr_config: cfgRows[0] ?? null, search_ctr_30d, search_ctr_benchmark, closed_experiments,
+        market_comps, market_comps_config, market_comps_unavailable,
       };
     },
     async writeDiagnoses(rows) {

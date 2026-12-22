@@ -68,7 +68,8 @@ const prod = (id, code, lid, x = {}) => ({
   ebay_price_cents: 2200, price: 22, ebay_ad_rate_pct: 0, unit_cost: 3, weight_g: 100, is_active: true, ...x,
 });
 
-await check("RULES_VERSION is 2", () => { eq(M.RULES_VERSION, 2); });
+// Plan 70 set RULES_VERSION 2; plan 71 phase 6 bumped it to 3.
+await check("RULES_VERSION is 3 (plan 70 v2 + plan 71 market comps)", () => { eq(M.RULES_VERSION, 3); });
 
 await check("KK-0070 leaves healthy: ok smoothed search CTR + views >= 10 + 0 sales -> low_conversion (ctr_ok, gallery)", async () => {
   const src = baseSources(

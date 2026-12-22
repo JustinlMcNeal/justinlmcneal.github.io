@@ -74,6 +74,9 @@ export interface ListingFacts {
   newest_sale?: SaleFacts | null; traffic?: TrafficFacts | null; category_weak?: boolean | null;
   specifics_missing?: boolean | null; price_not_best_total?: boolean | null; plan67_refused_levers?: string[] | null;
   on_site?: boolean | null;
+  // Plan 71: optional market comps context (v_brain_market_comps_context) and our title (products.name).
+  market?: MarketFacts | null;
+  title?: string | null;
 }
 
 export interface Diagnosis {
@@ -147,7 +150,9 @@ export function leverBlocked(l: ListingFacts, lever: Lever, cause?: Cause | null
 }
 
 function pickLever(l: ListingFacts, cause: Cause, notes: string[], skip: Lever[] = []): Lever {
-  for (const lv of CAUSE_LEVERS[cause]) {
+  // Plan 71: low_ctr with a title keyword gap tries title before photos (same allowed levers, new order only).
+  const order: readonly Lever[] = cause === "low_ctr" && marketSignals(l)?.title_keyword_gap ? ["title", "photos"] : CAUSE_LEVERS[cause];
+  for (const lv of order) {
     if (skip.includes(lv)) continue;
     if (lv === "price" && cause === "low_conversion" && !l.price_not_best_total) continue;
     const b = leverBlocked(l, lv, cause);
@@ -249,6 +254,156 @@ function buildPriorityEvidence(l: ListingFacts, cause: Cause, ep: number, ps: nu
   return { score: ps, basis: "expected_profit", weight, expected_profit_usd: ep };
 }
 
+// ---- Plan 71: market comps context (flags + price signal only; no new cause, lever, or write kind) ----
+// Money fields are landed-price cents, as v_brain_market_comps_context returns them.
+export interface MarketFacts {
+  active_count?: number | null; active_median_landed?: number | null;
+  top10_n?: number | null; top10_median_landed?: number | null;
+  our_landed_cents?: number | null; our_vs_active_pct?: number | null; our_vs_top10_pct?: number | null;
+  sold_count?: number | null; sold_median_landed?: number | null; sold_window_days?: number | null;
+  sell_through_rate?: number | null; sold_source?: string | null;
+  top_competitor_keywords?: unknown; top10_mobile_phrases?: unknown;
+  top10_free_shipping_pct?: number | null; top10_avg_photo_count?: number | null; top10_top_rated_pct?: number | null;
+  our_photo_count?: number | null; our_free_shipping?: boolean | null;
+  teardown?: unknown; junk_excluded_count?: number | null; comps_age_days?: number | null; thin_market?: boolean | null;
+  market_query?: string | null; snapshot_et_date?: string | null;
+  // Catalog-relative: active_count at or above the 90th percentile of our listings' active counts (attachMarketSaturation).
+  saturated?: boolean | null;
+  // Thresholds from brain_market_comps_config (defaults below when absent).
+  price_gap_pct?: number | null; price_below_pct?: number | null; max_comps_age_days?: number | null;
+  sell_through_high_pct?: number | null; sell_through_low_pct?: number | null;
+  top10_min_rows?: number | null; thin_market_min?: number | null; top10_phrase_min_titles?: number | null;
+}
+
+export const DEFAULT_MARKET_RULES = {
+  price_gap_pct: 10, price_below_pct: 15, max_comps_age_days: 7,
+  sell_through_high_pct: 50, sell_through_low_pct: 20, top10_min_rows: 5, thin_market_min: 5, top10_phrase_min_titles: 3,
+} as const;
+export const MARKET_FLAGS: readonly string[] = [
+  "priced_above_market", "priced_below_market", "title_keyword_gap", "thin_market", "saturated",
+];
+
+export interface MarketSignals {
+  has_comps: boolean; thin_market: boolean; fresh: boolean;
+  price_reference: "top10" | "active" | null; reference_landed_cents: number | null; our_landed_cents: number | null;
+  price_not_best_total: boolean; priced_above_market: boolean; priced_below_market: boolean;
+  title_keyword_gap: boolean; title_gap_basis: "top10_mobile_phrases" | "top_competitor_keywords" | null;
+  missing_phrases: string[]; missing_keywords: string[]; mobile_fold_gaps: string[];
+  teardown_gaps: string[]; demand_tier: "high_demand" | "balanced" | "crowded" | null;
+  saturated: boolean; sell_through_rate: number | null;
+}
+
+const thr = (v: unknown, d: number): number => num(v) ?? d;
+const titleWords = (s: unknown): Set<string> =>
+  new Set(String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").split(/\s+/).filter(Boolean));
+const allWordsIn = (phrase: unknown, have: Set<string>): boolean => {
+  const w = [...titleWords(phrase)];
+  return w.length > 0 && w.every((x) => have.has(x));
+};
+
+// Catalog pass: mark saturated on listings that have comps. Evidence only.
+export function attachMarketSaturation(rows: ListingFacts[]): ListingFacts[] {
+  const counts = rows.map((r) => num(r.market?.active_count)).filter((n): n is number => n !== null).sort((a, b) => a - b);
+  if (!counts.length) return rows;
+  const p90 = counts[Math.min(counts.length - 1, Math.max(0, Math.ceil(0.9 * counts.length) - 1))];
+  return rows.map((r) => {
+    const c = num(r.market?.active_count);
+    return r.market && c !== null ? { ...r, market: { ...r.market, saturated: c >= p90 } } : r;
+  });
+}
+
+// Pure market read for one listing. cause = the cause the rules picked (priced_below_market needs "not low_conversion").
+export function marketSignals(l: ListingFacts, cause?: Cause | null): MarketSignals | null {
+  const m = l.market;
+  if (!m) return null;
+  const top10Min = thr(m.top10_min_rows, DEFAULT_MARKET_RULES.top10_min_rows);
+  const active = num(m.active_count);
+  const thin = m.thin_market === true || (active !== null && active < thr(m.thin_market_min, DEFAULT_MARKET_RULES.thin_market_min));
+  const age = num(m.comps_age_days);
+  const fresh = age !== null && age <= thr(m.max_comps_age_days, DEFAULT_MARKET_RULES.max_comps_age_days);
+  const top10n = num(m.top10_n) ?? 0;
+  const top10 = num(m.top10_median_landed);
+  const top10Ok = top10n >= top10Min && top10 !== null && top10 > 0;
+  const actMed = num(m.active_median_landed);
+  const ref = top10Ok ? top10 : actMed !== null && actMed > 0 ? actMed : null;
+  const priceReference: MarketSignals["price_reference"] = ref === null ? null : top10Ok ? "top10" : "active";
+  const ourLanded = num(m.our_landed_cents) ?? (num(l.price_usd) !== null ? Math.round((l.price_usd as number) * 100) : null);
+  const soldMed = num(m.sold_median_landed);
+  const usable = !thin && fresh && ref !== null && ourLanded !== null;
+
+  const above = usable && ourLanded! >= ref! * (1 + thr(m.price_gap_pct, DEFAULT_MARKET_RULES.price_gap_pct) / 100) - 1e-9
+    && (soldMed === null || ourLanded! > soldMed);
+  const sales = num(l.traffic?.sales_30d) ?? 0;
+  const below = !above && usable && top10Ok && cause !== "low_conversion" && sales > 0
+    && ourLanded! <= top10! * (1 - thr(m.price_below_pct, DEFAULT_MARKET_RULES.price_below_pct) / 100) + 1e-9
+    && (soldMed === null || ourLanded! < soldMed);
+
+  // Title signal.
+  const have = titleWords(l.title);
+  const hasTitle = have.size > 0;
+  const minTitles = thr(m.top10_phrase_min_titles, DEFAULT_MARKET_RULES.top10_phrase_min_titles);
+  const phrases = (Array.isArray(m.top10_mobile_phrases) ? m.top10_mobile_phrases : [])
+    .map((x) => (typeof x === "string" ? { phrase: x, titles_seen: minTitles, in_first_40: 0 } : (x ?? {}) as Record<string, unknown>))
+    .filter((x) => typeof x.phrase === "string" && (x.phrase as string).trim() && (num(x.titles_seen) ?? minTitles) >= minTitles);
+  const kws = (Array.isArray(m.top_competitor_keywords) ? m.top_competitor_keywords : [])
+    .map((x) => (typeof x === "string" ? { keyword: x, titles_seen: minTitles } : (x && typeof x === "object" ? { keyword: String((x as Record<string, unknown>).keyword ?? (x as Record<string, unknown>).word ?? ""), titles_seen: num((x as Record<string, unknown>).titles_seen) ?? minTitles } : { keyword: "", titles_seen: 0 })))
+    .filter((x) => x.keyword.trim() && x.titles_seen >= minTitles);
+  let basis: MarketSignals["title_gap_basis"] = null;
+  let missingPhrases: string[] = [], missingKws: string[] = [], foldGaps: string[] = [], gap = false;
+  if (hasTitle && top10n >= top10Min && phrases.length) {
+    basis = "top10_mobile_phrases";
+    const miss = phrases.filter((x) => !allWordsIn(x.phrase, have));
+    missingPhrases = miss.map((x) => String(x.phrase));
+    foldGaps = miss.filter((x) => (num(x.in_first_40) ?? 0) >= minTitles).map((x) => String(x.phrase));
+    gap = missingPhrases.length >= 3;
+  } else if (hasTitle && kws.length) {
+    basis = "top_competitor_keywords";
+    missingKws = kws.filter((x) => !allWordsIn(x.keyword, have)).map((x) => x.keyword);
+    gap = missingKws.length >= 3;
+  }
+
+  // Teardown gaps (same rule as the view): our photos under the Top-10 average; we charge shipping while >= 50% of Top-10 ship free.
+  const gaps: string[] = [];
+  const ourPhotos = num(m.our_photo_count), top10Photos = num(m.top10_avg_photo_count), top10Free = num(m.top10_free_shipping_pct);
+  if (ourPhotos !== null && top10Photos !== null && ourPhotos < top10Photos) gaps.push("photo_count_below_top10");
+  if (m.our_free_shipping === false && top10Free !== null && top10Free >= 50) gaps.push("shipping_paid_vs_top10_free");
+
+  const str = num(m.sell_through_rate);
+  let tier: MarketSignals["demand_tier"] = null;
+  if (str !== null && !thin) {
+    tier = str * 100 >= thr(m.sell_through_high_pct, DEFAULT_MARKET_RULES.sell_through_high_pct) ? "high_demand"
+      : str * 100 < thr(m.sell_through_low_pct, DEFAULT_MARKET_RULES.sell_through_low_pct) ? "crowded" : "balanced";
+  }
+
+  return {
+    has_comps: true, thin_market: thin, fresh, price_reference: priceReference, reference_landed_cents: ref, our_landed_cents: ourLanded,
+    price_not_best_total: above, priced_above_market: above, priced_below_market: below,
+    title_keyword_gap: gap, title_gap_basis: basis, missing_phrases: missingPhrases, missing_keywords: missingKws, mobile_fold_gaps: foldGaps,
+    teardown_gaps: gaps, demand_tier: tier, saturated: m.saturated === true, sell_through_rate: str,
+  };
+}
+
+export function marketEvidence(l: ListingFacts, s: MarketSignals): Record<string, unknown> {
+  const m = l.market ?? {};
+  return {
+    market_query: m.market_query ?? null, snapshot_et_date: m.snapshot_et_date ?? null, comps_age_days: num(m.comps_age_days), fresh: s.fresh,
+    active_count: num(m.active_count), active_median_landed: num(m.active_median_landed),
+    top10_n: num(m.top10_n), top10_median_landed: num(m.top10_median_landed),
+    our_landed_cents: s.our_landed_cents, our_vs_active_pct: num(m.our_vs_active_pct), our_vs_top10_pct: num(m.our_vs_top10_pct),
+    price_reference: s.price_reference, reference_landed_cents: s.reference_landed_cents, price_not_best_total: s.price_not_best_total,
+    sold_source: m.sold_source ?? "none", sold_count: num(m.sold_count), sold_median_landed: num(m.sold_median_landed),
+    sold_window_days: num(m.sold_window_days), sell_through_rate: s.sell_through_rate, demand_tier: s.demand_tier,
+    top_competitor_keywords: m.top_competitor_keywords ?? [], top10_mobile_phrases: m.top10_mobile_phrases ?? [],
+    top10_free_shipping_pct: num(m.top10_free_shipping_pct), top10_avg_photo_count: num(m.top10_avg_photo_count),
+    top10_top_rated_pct: num(m.top10_top_rated_pct), our_photo_count: num(m.our_photo_count), our_free_shipping: m.our_free_shipping ?? null,
+    teardown: m.teardown ?? null, teardown_gaps: s.teardown_gaps, junk_excluded_count: num(m.junk_excluded_count),
+    thin_market: s.thin_market, saturated: s.saturated,
+    title_keyword_gap: s.title_keyword_gap, title_gap_basis: s.title_gap_basis,
+    missing_phrases: s.missing_phrases, missing_keywords: s.missing_keywords, mobile_fold_gaps: s.mobile_fold_gaps,
+    priced_above_market: s.priced_above_market, priced_below_market: s.priced_below_market,
+  };
+}
+
 export function diagnoseListing(l: ListingFacts): Diagnosis {
   const notes: string[] = [];
   const t = l.traffic ?? {};
@@ -264,7 +419,15 @@ export function diagnoseListing(l: ListingFacts): Diagnosis {
   const loss = labeledLossCause(l);
   const labelPending = !!(l.newest_sale && !l.newest_sale.label_known);
   const teachOnly = l.family_role === "teach_only" || l.family_role === "excluded";
+  // Plan 71: market comps may set price_not_best_total; with no comps row the input fact is kept unchanged.
+  const mk0 = marketSignals(l);
+  if (mk0) l = { ...l, price_not_best_total: mk0.price_not_best_total };
   const finish = (cause: Cause, lever: Lever, flags: string[] = [], needs = false): Diagnosis => {
+    const mk = mk0 ? marketSignals(l, cause) : null;
+    if (mk) {
+      const mf = MARKET_FLAGS.filter((f) => (mk as unknown as Record<string, boolean>)[f] === true);
+      flags = [...flags, ...mf.filter((f) => !flags.includes(f))];
+    }
     if (teachOnly && lever !== "none") { notes.push("family_" + l.family_role); lever = "none"; }
     const d: Diagnosis = { ...base, excluded: false, cause, lever, hold_notes: notes, flags, needs_me: needs };
     if (lever === "price" && num(l.price_usd) !== null && num(l.floor_usd) !== null && underFloor(l)) {
@@ -291,6 +454,7 @@ export function diagnoseListing(l: ListingFacts): Diagnosis {
       photo_target: photoTargetFor(cause), priority: buildPriorityEvidence(l, cause, ep, ps),
     });
     if (loss) d.evidence.loss_parts = loss.parts;
+    if (mk) d.evidence.market = marketEvidence(l, mk);
     return d;
   };
 
@@ -355,7 +519,7 @@ export function groupListings(rows: ListingFacts[]): ListingFacts[] {
 }
 
 export function diagnoseCatalog(rows: ListingFacts[]): Diagnosis[] {
-  return groupListings(rows).map(diagnoseListing);
+  return attachMarketSaturation(groupListings(rows)).map(diagnoseListing);
 }
 
 // Write gate: the optimizer may write only the diagnosed lever, never for protected, frozen,
@@ -403,7 +567,7 @@ export function expectedProfit(l: ListingFacts & { expected_profit_usd?: number 
 
 // Catalog rank by priority_score DESC, expected_profit_usd DESC, sku ASC. Excluded or lever-none rows get rank null.
 export function rankCatalog(rows: ListingFacts[]): RankedDiagnosis[] {
-  const facts = groupListings(rows);
+  const facts = attachMarketSaturation(groupListings(rows));
   const all = facts.map((l) => {
     const d = diagnoseListing(l);
     return { ...d, rank: null as number | null, expected_profit_usd: expectedProfit(l, d), rank_source: "diagnosis" as const, rank_reason: null, lever_source: "diagnosis" as const, listing: l };
