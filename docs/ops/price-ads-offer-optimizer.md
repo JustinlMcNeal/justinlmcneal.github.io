@@ -68,3 +68,10 @@ Hard floor: conservative landed CPI + eBay FVF (13.25% + $0.40) + ad fee + conse
 ## Data-based experiment stops (plan 67)
 
 Price, ads, Best Offer, shipping offer, multi-buy, and bundle experiments close on 40 clicks and are judged on settled profit per impression. Settle reads the new close reasons: target_keep crowns a champion; neutral_revert restores the previous value, not lost; not_enough_traffic leaves the value as is. See [experiment-data-stops.md](experiment-data-stops.md).
+
+## Winner ad gate, guards and taper (plan 72, 2026-12-22)
+
+- With `brain_growth_config.winner_ad_enabled` true (on since 2026-12-22, ceiling `winner_ad_max_rate_pct` 8.00), an ad raise needs the listing in `v_brain_growth_winners` plus the stock guard (available ≥ 3 and ≥ 14 days of stock) and the organic-rank guard (plan 61 rank 4–25, fresh within 7 days). Plan 54's 10% cap, +2 step, exposure ceiling, daily cap, and 14-day churn are unchanged.
+- With `ad_taper_enabled` true, an `ad_taper` proposal (only for a plan 72 boost whose organic rank held Top 3 for 14 days) lowers the rate 2 points through the existing explicit lower path, only when `queued`, `decided_by` set, and `dry_run = false`. Below 2% it becomes `remove_listing_ad`.
+- Plan 72 has no price writer; `margin_recovery_price` proposals are applied only through this plan's price path on Justin's go.
+- Off: `winner_ad_enabled = false` / `ad_taper_enabled = false`. See [winner-cloning-impression-growth.md](winner-cloning-impression-growth.md).

@@ -32,7 +32,7 @@ Unreadable settings = off.
 
 - `ebay_do_not_list` SKUs (unknown counts as do-not-list)
 - Site-only backorder SKUs, zero sellable qty
-- Frozen coin listings KK-0067, KK-0069, KK-0067-0069B (377636106571, 377636107901, 377722042996)
+- Frozen adult coins KK-0025, KK-0034, KK-0034B, KK-0054. Sellable novelty coins KK-0067, KK-0069 and Lucky Set can receive seller offers.
 - SKUs with an open experiment (plan 49 title, plan 54 price / ads / offer)
 - A listing offered in the last 4 days, or with an offer still open
 - Any listing where no discount clears the hard floor (missing cost = skip)
@@ -75,3 +75,7 @@ Every real tick (not dry_run), after sends, `seller_offer_auto` judges sent offe
 - **Profit:** `v_order_summary_plus.profit_cents` (plan 47 true profit) when every line of that order is this product and the label is known; otherwise null (multi-line orders are not prorated).
 - Writes `judged_at`, `outcome`, `order_id`, `sale_price_cents`, `profit_cents` once (guarded by `judged_at IS NULL`).
 - A judge failure, like a failed call or send, writes one health decision and bell per Eastern day (`seller-offer-fail:<eastern_date>`). Response field: `judge`.
+
+## Offer context (plan 72, 2026-12-22)
+
+With `brain_growth_config.offer_context_enabled` true (on since 2026-12-22) and fresh, non-thin plan 71 comps, `buildSellerOfferPlan` ranks candidates by plan 70 `priority_score` instead of listing id, and picks the smallest discount step that brings our landed price to the market median while clearing the floor. Listings at or below market p25 are skipped (`context_at_or_below_p25`). No comps, thin or stale comps, or a read error = today's behavior. Floor, frequency, caps, and kill switch are unchanged. Off: set `offer_context_enabled = false`. See [winner-cloning-impression-growth.md](winner-cloning-impression-growth.md).

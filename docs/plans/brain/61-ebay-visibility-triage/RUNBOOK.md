@@ -54,3 +54,9 @@ Cap: 2 listings per day, 6 total, one change per listing, only through `ebay-man
 - Official eBay Browse API search only, one call per listing per ET day, `PROBE_DAILY_CAP` = 60, top 200 results scanned. No page scraping.
 - Positions land in plan 33 `brain_market_comps` (source `ebay_api_own`), so the title-gap and price-position views fill from it.
 - Pause: `select cron.unschedule('brain-visibility-probe-nightly');` via `brain-exec-sql.mjs`.
+
+## Plan 72 readers (2026-12-22)
+
+- **Recommended specifics:** plan 72 audits missing **Recommended** aspects from `ebay-taxonomy` (cache now keeps eBay's `usage` flag) as `aspect_fill` proposals. Required aspects stay with this plan. Any write would go through `ebay-manage-listing` on a gated pass.
+- **Rank history:** plan 72 reads the daily rank probe history (`brain_market_comps`, `source = 'ebay_api_own'`, `raw.kind = 'visibility_rank_probe'`, `raw.position`, `observed_on`) for its ad-boost organic-rank guard (4–25, ≤ 7 days old) and its 14-day Top-3 ad taper. Changing the probe cap, keyword, or daily cadence changes those guards. Probe SKUs `KK-0064` / `KK-0066` map to `KK_0064` / `KK_0066`.
+- See [`docs/ops/winner-cloning-impression-growth.md`](../../../ops/winner-cloning-impression-growth.md).

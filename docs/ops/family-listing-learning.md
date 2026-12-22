@@ -7,11 +7,9 @@ When a listing change wins, Brain applies the same kind of change to that listin
 ## Current Status
 
 - [x] [DONE] Code in repo (phases 2–9): shared rules, close-path pattern writer, text prior, photo prior, cause-first gate, create-time prior, Activity copy.
-- [ ] [TODO] Phase 11 (gated): apply migration `supabase/migrations/20270252_brain_family_listing_learning.sql` (STATUS: NOT APPLIED), deploy touched functions, dry run writes nothing.
-- [ ] [TODO] Phase 12 (gated, live eBay write, needs owner go): live smoke with `is_test`, restored after.
-- [ ] [TODO] Phase 13 (gated): scoped push and close.
+- [x] [DONE] Phases 11–13 (2026-12-20): migration `supabase/migrations/20270252_brain_family_listing_learning.sql` applied, functions deployed, live smoke, scoped push and close. Tables are live (plan 72 phase 1 read them on 2026-12-22).
 
-Until phase 11 lands the tables do not exist; readers treat a missing table as "no family data" (`isMissingTableError` / `isMissingFamilyTable`) and the optimizers behave as before.
+Readers still treat a missing table as "no family data" (`isMissingTableError` / `isMissingFamilyTable`).
 
 ## Family key
 
@@ -112,3 +110,10 @@ SQL goes through `brain-exec-sql`, never `supabase db push`.
 - [ ] [RISK] Frequent revisions can hurt eBay ranking; transfers share the 3-a-night cap and the 14-day revision rest.
 
 Related: [listing-text-optimizer.md](listing-text-optimizer.md) · [listing-photo-optimizer.md](listing-photo-optimizer.md) · [brain-learning-loop.md](brain-learning-loop.md) · [experiment-data-stops.md](experiment-data-stops.md)
+
+## Cross-category proposals and anti-patterns (plan 72, 2026-12-22)
+
+- Plan 72 ranks weaker siblings of a winning search-card change (hero photo or title) as `clone` proposals in `brain_growth_proposals`. This plan stays the writer and was not changed; it takes no ranked list.
+- Same-category, different-family receivers are **proposal-only** and never applied without a KK Listings / Justin confirm.
+- Patterns that revert twice in a family or category within 90 days are stored in `brain_growth_antipatterns` and filtered from clone proposals. `brain_family_refusals` is unchanged.
+- See [winner-cloning-impression-growth.md](winner-cloning-impression-growth.md).
