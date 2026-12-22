@@ -20,7 +20,7 @@ const obj = (v) => {
   try { const o = JSON.parse(v); return o && typeof o === "object" ? o : {}; } catch { return {}; }
 };
 
-const EXP_RE = /^experiment (price|title|image|ads|best_offer|photo)s? on ([A-Za-z0-9_-]+)\s*:?\s*(.*)$/i;
+const EXP_RE = /^experiment (price|title|image|ads|best_offer|ship_offer|bundle|multi_buy|photo)s? on ([A-Za-z0-9_-]+)\s*:?\s*(.*)$/i;
 
 /** { lever, sku, change } when the row is an optimizer experiment-occupancy decision, else null. */
 export function experimentOccupancy(row) {
@@ -30,7 +30,10 @@ export function experimentOccupancy(row) {
   return { lever: m[1].toLowerCase(), sku: row.sku || m[2].replace(/_/g, "-"), change: m[3].trim() };
 }
 
-const EXP_WORDS = { price: "price", title: "title", image: "photo", photo: "photo", ads: "ad rate", best_offer: "Best Offer" };
+const EXP_WORDS = {
+  price: "price", title: "title", image: "photo", photo: "photo", ads: "ad rate",
+  best_offer: "Best Offer", ship_offer: "Best Offer", bundle: "bundle discount", multi_buy: "multi-buy",
+};
 
 /** Happened-event title for an experiment-occupancy row, else null. */
 export function experimentTitle(row) {
@@ -43,7 +46,7 @@ export function experimentTitle(row) {
 export function experimentSummary(row) {
   const x = experimentOccupancy(row);
   if (!x) return null;
-  const change = x.change.replace(/^(ebay_price|site_price|ebay_ads|title|image)\s*:\s*/i, "").replace(/\s*->\s*/g, " → ");
+  const change = x.change.replace(/^(ebay_price|site_price|ebay_ads|ebay_best_offer|title|image)\s*:\s*/i, "").replace(/\s*->\s*/g, " → ");
   return "The optimizer is trialing " + (change ? change : "a change") + " on its own (flags, caps and price floor apply). " +
     "It is kept, adjusted or rolled back on results; nothing needed from you.";
 }

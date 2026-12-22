@@ -26,7 +26,7 @@ const LEVER_WORDS = {
   qty: "stock quantity", restock_parcel: "restock parcel", supplier: "supplier",
   listing: "listing", title: "listing title / text", relist: "relist / revive",
   propose_end: "ending a listing", price: "price", ebay_price: "eBay price",
-  ads: "ad rate", ebay_ads: "eBay ad rate", best_offer: "Best Offer settings",
+  ads: "ad rate", ebay_ads: "eBay ad rate", best_offer: "Best Offer settings", ship_offer: "Best Offer settings",
   bundle: "bundle", promo: "promo", support: "support reply", advisor: "advice",
   gates: "safety gate", health: "health check", score: "SKU score",
   learning: "experiment learning", settings: "Brain settings",

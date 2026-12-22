@@ -32,6 +32,15 @@ check("describe() recasts experiment row title + bucket", () => {
   assert.equal(d.bucket, "happened");
   assert.ok(!/suggest/i.test(d.title + d.summary));
 });
+const expOffer = P({ lever: "ship_offer", sku: "KK-0067B", title_raw: "Experiment ship_offer on KK-0067B: ebay_best_offer: offers off -> offers on, accept $20.69, decline $14.99" });
+check("KK-0067B ship_offer experiment -> happened, Best Offer wording", () => {
+  const d = describe(expOffer);
+  assert.equal(d.bucket, "happened");
+  assert.equal(d.title, "Started a Best Offer experiment on KK-0067B");
+  assert.ok(d.summary.includes("offers off → offers on, accept $20.69, decline $14.99"), d.summary);
+  assert.ok(!/suggest|ship offer|ebay_best_offer/i.test(d.title + d.summary), d.title + " | " + d.summary);
+});
+check("bundle experiment -> happened", () => assert.equal(activityBucket(P({ lever: "bundle", sku: "KK-0008", title_raw: "Experiment bundle on KK-0008: charms buy-2 percent 10 -> 15" })), "happened"));
 check("KK_0066 underscore sku normalizes", () => assert.equal(experimentOccupancy(P({ lever: "price", title_raw: "Experiment price on KK_0066: ebay_price: $12.99 -> $12.35" })).sku, "KK-0066"));
 check("visibility hint -> notes", () => assert.equal(activityBucket(P({ lever: "visibility_hint", sku: "KK-0071", title_raw: "Hint for plan 51: photo on KK-0071" })), "notes"));
 check("bundle hold (new_bundle fix the missing piece) -> blocked", () => assert.equal(activityBucket(P({ lever: "new_bundle", sku: "KK-0013", title_raw: "Fix the missing piece (real photos, stock, category, weight or price) …" })), "blocked"));
