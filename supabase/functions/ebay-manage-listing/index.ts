@@ -11,6 +11,7 @@ import {
 } from "../_shared/ebayUtils.ts";
 import { replacePromotionDiscount } from "../_shared/ebayPromoReplace.ts";
 import { isServiceRoleBearer } from "../_shared/amazonAuthUtils.ts";
+import { guardBestOfferOnPriceChange } from "../_shared/bestOfferFloorGuard.ts";
 
 function constantTimeEqualStr(a: string, b: string): boolean {
   if (!a || !b || a.length !== b.length) return false;
@@ -1368,7 +1369,7 @@ serve(async (req) => {
 
     // ── UPDATE OFFER (price, quantity) ──────────────────────
     if (action === "update_offer") {
-      const { offerId, sku, expectedSku, listingId, priceCents, quantity, categoryId, policies, bestOfferTerms, storeCategoryNames } = body;
+      const { offerId, sku, expectedSku, listingId, priceCents, quantity, categoryId, policies, bestOfferTerms, storeCategoryNames, minOfferFloorCents } = body;
       if (!offerId) throw new Error("offerId is required");
 
       // First GET current offer to preserve fields we're not changing
@@ -1455,6 +1456,28 @@ serve(async (req) => {
         updatedOffer.listingPolicies = lp;
       }
 
+      // Best Offer floor guard: when the price changes and the caller did not send
+      // bestOfferTerms, never leave stale auto-accept/decline behind (below a safe
+      // level after a raise, or at/above the new price).
+      let bestOfferGuard: { adjusted: boolean; bestOfferTerms: unknown; reason: string } | null = null;
+      let bestOfferGuardApplied = false;
+      if (appliedPriceUpdate && bestOfferTerms === undefined) {
+        const lpNow = isRecord(updatedOffer.listingPolicies)
+          ? updatedOffer.listingPolicies
+          : (isRecord(existing.listingPolicies) ? existing.listingPolicies : null);
+        bestOfferGuard = guardBestOfferOnPriceChange({
+          existingPriceCents,
+          newPriceCents: Number(priceCents),
+          existingBestOfferTerms: lpNow ? lpNow.bestOfferTerms : undefined,
+          explicitBestOfferTerms: bestOfferTerms,
+          minOfferFloorCents: minOfferFloorCents ?? null,
+        });
+        if (bestOfferGuard.adjusted && lpNow) {
+          updatedOffer.listingPolicies = { ...lpNow, bestOfferTerms: bestOfferGuard.bestOfferTerms };
+          bestOfferGuardApplied = true;
+        }
+      }
+
       if (storeCategoryNames?.length) {
         updatedOffer.storeCategoryNames = storeCategoryNames;
       } else if (storeCategoryNames !== undefined) {
@@ -1512,6 +1535,31 @@ serve(async (req) => {
           appliedPriceUpdate = false;
           priceUpdateSkipped = true;
         }
+        if (bestOfferGuardApplied && existingListingPolicies) {
+          // Price did not change, so put the original Best Offer terms back.
+          updatedOffer.listingPolicies = {
+            ...(isRecord(updatedOffer.listingPolicies) ? updatedOffer.listingPolicies : {}),
+            bestOfferTerms: existingListingPolicies.bestOfferTerms,
+          };
+          bestOfferGuardApplied = false;
+        }
+        result = await ebayFetch(
+          accessToken,
+          "PUT",
+          `${INV_API}/offer/${offerId}`,
+          updatedOffer
+        );
+      }
+
+      if (!result.ok && result.status !== 204 && isSalePriceLockedError(result.data) && bestOfferGuardApplied) {
+        // Guard-adjusted Best Offer money terms count as a price revise during sales:
+        // restore the original terms; the price change itself is kept if eBay allows it.
+        updatedOffer.listingPolicies = {
+          ...(isRecord(updatedOffer.listingPolicies) ? updatedOffer.listingPolicies : {}),
+          bestOfferTerms: existingListingPolicies ? existingListingPolicies.bestOfferTerms : undefined,
+        };
+        bestOfferGuardApplied = false;
+        bestOfferUpdateSkipped = true;
         result = await ebayFetch(
           accessToken,
           "PUT",
@@ -1606,6 +1654,11 @@ serve(async (req) => {
           repairedLocation,
           priceUpdateSkipped,
           bestOfferUpdateSkipped,
+          ...(bestOfferGuard ? {
+            bestOfferAutoAdjusted: bestOfferGuardApplied,
+            bestOfferGuardReason: bestOfferGuardApplied ? bestOfferGuard.reason : (bestOfferGuard.adjusted ? "guard_terms_not_applied_sale_lock" : bestOfferGuard.reason),
+            bestOfferTerms: bestOfferGuardApplied ? bestOfferGuard.bestOfferTerms : (isRecord(updatedOffer.listingPolicies) ? updatedOffer.listingPolicies.bestOfferTerms ?? null : null),
+          } : {}),
           ...(skipNotes.length ? {
             code: "SALE_FIELD_UPDATES_SKIPPED",
             message: `Listing updated, but eBay blocked some money-related changes while this item is in a sale/markdown: ${skipNotes.join("; ")}. End the sale to change those.`,
