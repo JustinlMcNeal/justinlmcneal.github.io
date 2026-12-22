@@ -36,6 +36,7 @@ import {
   resolveMode,
   type SkippedOffer,
 } from "./brainSellerOfferPolicy.ts";
+import { applyOfferContext, diagnosisInputs, marketBySku, offerContextConfigFrom, type OfferContextInputs } from "./growthConsumerCore.ts";
 
 export const SELLER_OFFER_AUTO_MODE = "seller_offer_auto";
 export const SELLER_OFFER_PREVIEW_MODE = "seller_offer_preview";
@@ -103,6 +104,29 @@ function listPriceCents(p: ProductRow): number {
   const c = Number(p.ebay_price_cents);
   if (Number.isFinite(c) && c > 0) return Math.round(c);
   return 0; // unknown eBay price => invalid_price skip (never guess from the site price)
+}
+
+/**
+ * Plan 72 phase 7: read the growth config flag; only when it is true also read latest diagnoses and plan 71
+ * market context. Any read error or missing row = null = today's behavior (fail closed to unchanged).
+ */
+async function loadOfferContextInputs(service: Db, candidates: OfferCandidate[]): Promise<OfferContextInputs | null> {
+  try {
+    const cfg = await service.from("brain_growth_config").select("*").eq("id", 1).maybeSingle();
+    if (cfg.error || !cfg.data || cfg.data.offer_context_enabled !== true) return null;
+    const mc = await service.from("brain_market_comps_config").select("max_comps_age_days").eq("id", 1).maybeSingle();
+    const maxAge = mc.error ? null : mc.data?.max_comps_age_days ?? null;
+    const ids = [...new Set(candidates.map((c) => String(c.listingId)).filter(Boolean))];
+    const skus = [...new Set(candidates.map((c) => String(c.sku)).filter(Boolean))];
+    if (!ids.length) return null;
+    const dg = await service.from("brain_listing_diagnoses").select("diag_date, ebay_listing_id, sku, cause, priority_score, evidence").in("ebay_listing_id", ids).order("diag_date", { ascending: false }).limit(2000);
+    if (dg.error) return null;
+    const mk = skus.length ? await service.from("v_brain_market_comps_context").select("sku, top10_median_landed, active_p25_landed, our_landed_cents, thin_market, comps_age_days").in("sku", skus).limit(2000) : { data: [], error: null };
+    if (mk.error) return null;
+    return { cfg: offerContextConfigFrom(cfg.data, maxAge), diagnoses: diagnosisInputs(dg.data ?? []), markets: marketBySku(mk.data ?? [], maxAge) };
+  } catch {
+    return null;
+  }
 }
 
 export interface BuiltPlan {
@@ -229,7 +253,13 @@ export async function buildSellerOfferPlan(service: Db, state: SellerOfferState,
         },
       });
     }
-    const { planned, skipped } = planOffers(candidates, { nowMs, cap: state.cap, sentToday, keysToday });
+    // Plan 72 phase 7: offer context only when brain_growth_config.offer_context_enabled is true (ships false)
+    // and plan 71 comps are fresh and not thin; otherwise planOffers runs exactly as before. Read-only.
+    const ctxIn = await loadOfferContextInputs(service, candidates);
+    const oc = applyOfferContext(candidates, ctxIn);
+    const { planned, skipped } = oc.applied && oc.chooser
+      ? planOffers(oc.candidates, { nowMs, cap: state.cap, sentToday, keysToday, contextOrder: true, contextChoose: oc.chooser })
+      : planOffers(candidates, { nowMs, cap: state.cap, sentToday, keysToday });
     return { ok: true, error: null, eligibleCount: el.listingIds.length, candidates, planned, skipped, sentToday, productIdByListing };
   } catch (e) {
     return { ...empty, error: "plan_failed: " + errMsg(e) };

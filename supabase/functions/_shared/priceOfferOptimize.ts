@@ -79,6 +79,7 @@ import {
   writeFingerprint,
 } from "./priceOfferOptimizeCore.ts";
 import { checkDoNotList, loadListingGuardRow } from "./brainListingGuard.ts";
+import { adsGrowthConfigFrom, applyAdsConsumers, type TaperProposalRow, type WinnerGateInput } from "./growthConsumerCore.ts";
 import { conservativeLabelUsd, conservativeLandedUsd } from "./brainPriceFloor.ts";
 import { loadPaidLabelBySku, paidLabelForSku } from "./brainPaidLabel.ts";
 import { checkActGate, checkAwayGate, countActWritesToday, easternDayStartIso, hasGlobalCap, loadGovernorState } from "./brainGovernor.ts";
@@ -958,6 +959,64 @@ function refusal(code: string, reason: string, extra: Record<string, unknown> = 
   return { status: 200, body: { ok: false, mode: PRICE_AUTO_APPLY_MODE, error: code, reason, written: false, ...extra } };
 }
 
+/**
+ * Plan 72 phase 7 reader (read-only). Returns null unless winner_ad_enabled or ad_taper_enabled is true.
+ * Winner input: the listing's v_brain_growth_winners row (proven converters) + planAdBoost inputs.
+ */
+async function loadGrowthAdsInputs(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  // deno-lint-ignore no-explicit-any
+  product: any,
+  sku: string,
+  floorBase: Omit<FloorArgs, "channel" | "adPct">,
+  ex: { exposureSumPct: number | null; exposureBaselinePct: number | null; nowMs: number },
+): Promise<{ cfg: ReturnType<typeof adsGrowthConfigFrom>; winner: WinnerGateInput | null; taperRows: TaperProposalRow[] } | null> {
+  try {
+    const c = await service.from("brain_growth_config").select("*").eq("id", 1).maybeSingle();
+    if (c.error || !c.data) return null;
+    const cfg = adsGrowthConfigFrom(c.data);
+    if (cfg.winner_ad_enabled !== true && cfg.ad_taper_enabled !== true) return null;
+    const listingId = str(product.ebay_listing_id);
+    let winner: WinnerGateInput | null = null;
+    if (cfg.winner_ad_enabled === true && listingId) {
+      const w = await service.from("v_brain_growth_winners").select("*").eq("ebay_listing_id", listingId).limit(1);
+      const row = !w.error && Array.isArray(w.data) && w.data.length ? w.data[0] : null;
+      const poc = await service.from(CONFIG_TABLE).select("protected_campaign_ids").eq("id", 1).maybeSingle();
+      const protIds = !poc.error && Array.isArray(poc.data?.protected_campaign_ids) ? poc.data.protected_campaign_ids.map(String) : [];
+      winner = {
+        winnerRow: row,
+        listing: {
+          sku, listing_id: listingId,
+          ebay_do_not_list: product.ebay_do_not_list === true ? true : product.ebay_do_not_list === false ? false : null,
+          backorder: product.site_only_backorder === true,
+          ctr_usable: row ? true : false,
+          smoothed_search_ctr: row ? num(row.smoothed_search_ctr) : null,
+          p75_search_ctr: row ? num(row.p75_search_ctr) : null,
+          sales_30d: row ? num(row.sales_30d) : null,
+          qty_available: row ? num(row.qty_available) : null,
+          units_in_window: row ? num(row.sales_30d) : null,
+          organic_rank: row ? num(row.organic_rank) : null,
+          rank_observed_on: row && row.organic_rank_date ? str(row.organic_rank_date) : null,
+          price_cents: num(product.ebay_price_cents),
+          floor: floorBase,
+          campaign_id: row && row.ebay_ad_id ? str(row.ebay_ad_id) : null,
+          demand_tier: row && row.demand_tier ? str(row.demand_tier) : null,
+        },
+        exposure: { exposureSumPct: ex.exposureSumPct, exposureBaselinePct: ex.exposureBaselinePct, protectedCampaignIds: protIds, now: new Date(ex.nowMs).toISOString().slice(0, 10) },
+      };
+    }
+    let taperRows: TaperProposalRow[] = [];
+    if (cfg.ad_taper_enabled === true && listingId) {
+      const t = await service.from("brain_growth_proposals").select("kind, status, decided_by, dry_run, ebay_listing_id, payload").eq("kind", "ad_taper").eq("ebay_listing_id", listingId).eq("status", "queued").limit(10);
+      taperRows = !t.error && Array.isArray(t.data) ? t.data : [];
+    }
+    return { cfg, winner, taperRows };
+  } catch {
+    return null;
+  }
+}
+
 export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, unknown>): Promise<AutoResult> {
   const service = deps.service;
   const nowMs = (deps.now ?? Date.now)();
@@ -1116,6 +1175,24 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
     await loadExposure();
     autoAd = adDecision({ currentPct: liveAdPct, priceCents: livePriceCents, profitPerUnit90: ppuUsd, trafficEvidence: false, exposureSumPct: exposureSumPct ?? Number.POSITIVE_INFINITY, exposureBaselinePct, floor: floorBase, campaignIds: cand.campaignIds, promotionIds: cand.promotionIds });
   }
+  // Plan 72 phase 7: winner ad gate / approved ad taper, only when brain_growth_config winner_ad_enabled or
+  // ad_taper_enabled is true (both ship false). Flags off, missing config, or any read error = unchanged.
+  let growthTaperTarget: number | null = null;
+  let growthExplicitRefusal: { code: string; reasons: string[] } | null = null;
+  if (channelReq === "ebay" && livePriceCents !== null && (leverReq === null || leverReq === "ebay_ads")) {
+    const g = await loadGrowthAdsInputs(service, product, code || ebaySku, floorBase, { exposureSumPct, exposureBaselinePct, nowMs });
+    if (g) {
+      const ex = leverReq === "ebay_ads" ? explicitTarget("ebay_ads", b) : null;
+      const exNum = typeof ex === "number" ? ex : null;
+      const res = applyAdsConsumers({
+        cfg: g.cfg, lever: leverReq, currentPct: liveAdPct, autoAd, explicitTarget: exNum,
+        winner: g.winner, taperRows: g.taperRows, listingId: str(product.ebay_listing_id),
+      }, (te) => adDecision({ currentPct: liveAdPct, priceCents: livePriceCents, profitPerUnit90: ppuUsd, trafficEvidence: te, exposureSumPct: exposureSumPct ?? Number.POSITIVE_INFINITY, exposureBaselinePct, floor: floorBase, campaignIds: cand.campaignIds, promotionIds: cand.promotionIds }));
+      autoAd = res.autoAd;
+      growthTaperTarget = res.taperTarget;
+      growthExplicitRefusal = res.refused;
+    }
+  }
   const autoBo = channelReq === "ebay" && livePriceCents !== null ? bestOfferTerms(livePriceCents, { ...floorBase, channel: "ebay", adPct: liveAdPct }) : null;
   if (lever === null) {
     const flagsState = await loadGovernorState(service, new Date(nowMs));
@@ -1159,7 +1236,8 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
     : lever === "ebay_best_offer" ? (offer ? offer.bestOffer : null)
     : lever === "ebay_ads" ? liveAdPct
     : livePriceCents;
-  const explicit = explicitTarget(lever, b);
+  if (lever === "ebay_ads" && growthExplicitRefusal) return refusal(growthExplicitRefusal.code, "Plan 72 winner gate refused this ad raise (" + growthExplicitRefusal.reasons.join(", ") + ").", base);
+  const explicit = explicitTarget(lever, b) ?? (lever === "ebay_ads" && growthTaperTarget !== null ? growthTaperTarget : null);
   if (explicit === "invalid") return { status: 400, body: { ok: false, mode: PRICE_AUTO_APPLY_MODE, error: "invalid_target", reason: "The explicit target is not a valid value for this lever.", written: false, ...base } };
   let wanted: LeverValue | null = explicit;
   if (wanted === null) {

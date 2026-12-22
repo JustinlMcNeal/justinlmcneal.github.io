@@ -277,12 +277,14 @@ import {
   type NightlyProduct as PriceNightlyProduct,
   type NightlyTrial as PriceNightlyTrial,
 } from "../_shared/priceOfferOptimizeNightly.ts";
+import { countActiveEbayListings } from "../_shared/optimizerDailyCap.ts";
 import { PULSE_MODE as BUNDLE_LISTING_PULSE_MODE, runBundleListingCreatePulse } from "../_shared/bundleListingCreate.ts";
 import { isParcelMode, type ParcelMode } from "../_shared/brainParcelInboundCore.ts";
 import { runParcelMode } from "../_shared/brainParcelInbound.ts";
 import { runLabelCost } from "../_shared/brainLabelCost.ts";
 import { runVisibility } from "../_shared/brainVisibilityMode.ts";
 import { runMarketComps } from "../_shared/marketCompsMode.ts";
+import { GROWTH_SCAN_MODE, runGrowthScan, supabaseGrowthIo } from "../_shared/growthScanMode.ts";
 import { LISTING_DIAGNOSE_MODE, runListingDiagnose, supabaseDiagnosisIo } from "../_shared/listingDiagnosisMode.ts";
 import { LISTING_REVIEW_MODE, runListingReview, supabaseReviewIo } from "../_shared/listingReviewMode.ts";
 import { collectTickFailures, SELLER_OFFER_AUTO_MODE, SELLER_OFFER_TICK_MODE, writeSellerOfferHealthNote } from "../_shared/brainSellerOffer.ts";
@@ -313,7 +315,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
 /** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "photo_coverage_check" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | "label_cost" | "visibility" | "market_comps" | "listing_diagnose" | "listing_review" | MileageMode | SiteActMode | TrialMode | CtaMode | CashflowMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "photo_coverage_check" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | "label_cost" | "visibility" | "market_comps" | "growth_scan" | "listing_diagnose" | "listing_review" | MileageMode | SiteActMode | TrialMode | CtaMode | CashflowMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -2778,7 +2780,9 @@ async function runPriceOfferOptimize(
   }
   let gate: PriceNightlyGateResult | null = null;
   try {
-    gate = priceNightlyGate(await loadPriceOptimizeGateSettings(service, started), loaded?.trials ?? [], started);
+    // Scaled caps (optimizerDailyCap): pass the active eBay listing count; unreadable count = 0 (floor caps).
+    const activeListings = (await countActiveEbayListings(service).catch(() => null)) ?? 0;
+    gate = priceNightlyGate(await loadPriceOptimizeGateSettings(service, started), loaded?.trials ?? [], started, activeListings);
   } catch (e) {
     runFailures.push("gate_check_failed: " + errMsg(e).slice(0, 160));
   }
@@ -3381,6 +3385,8 @@ Deno.serve(async (req) => {
       ? "visibility"
       : body?.mode === "market_comps"
       ? "market_comps"
+      : body?.mode === GROWTH_SCAN_MODE
+      ? "growth_scan"
       : body?.mode === "listing_diagnose"
       ? "listing_diagnose"
       : body?.mode === "listing_review"
@@ -4044,6 +4050,22 @@ Deno.serve(async (req) => {
 
   // brain/71-ebay-market-comps phase 5 -- market_comps (light, read-only Browse + capped sold comps).
   // Same cron-secret / admin-JWT auth as visibility. Dispatches BEFORE runAllSensors.
+  // brain/72-winner-cloning-and-impression-growth phase 6 -- growth_scan (light, proposals only).
+  // Same cron-secret / admin-JWT auth as market_comps. Dispatches BEFORE runAllSensors. dry_run is the DEFAULT
+  // (only body dry_run === false runs real): dry run evaluates every proposal kind regardless of the *_enabled
+  // flags and writes dry_run rows only; a real run writes real rows only for kinds whose flag is on. Writes only
+  // brain_growth_proposals and brain_growth_antipatterns. No eBay call, no listing write, no experiment. No cron here.
+  if (mode === GROWTH_SCAN_MODE) {
+    const growthDryRun = reqBody.dry_run !== false;
+    try {
+      const res = await runGrowthScan(supabaseGrowthIo(service), { dryRun: growthDryRun });
+      return json(res.body, res.http);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(LOG_PREFIX, "growth_scan_failed", msg);
+      return json({ ok: false, mode: "growth_scan", dry_run: growthDryRun, error: "growth_scan_failed", detail: msg, written: 0, marketplace_writes: 0, listing_writes: 0, ebay_calls: 0 }, 500);
+    }
+  }
   if (mode === "market_comps") {
     try {
       const providerKeys: Record<string, string> = {};

@@ -53,6 +53,8 @@ serve(async (req) => {
     if (action === "get_aspects") {
       // GET /commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category?category_id=...
       const categoryId = params.categoryId;
+      // Plan 72 phase 8: force_refresh=true skips the <30 day cache and re-reads eBay (read-only Taxonomy GET).
+      const forceRefresh = params.force_refresh === true;
       if (!categoryId) throw new Error("categoryId is required");
 
       // Check cache first
@@ -66,13 +68,20 @@ serve(async (req) => {
       // Use cache if < 30 days old
       if (cached && cached.aspects) {
         const age = Date.now() - new Date(cached.cached_at).getTime();
-        if (age < 30 * 24 * 60 * 60 * 1000) {
+        if (!forceRefresh && age < 30 * 24 * 60 * 60 * 1000) {
+          // Plan 72 phase 6: old cache rows have no usage flag; read it as unknown (null).
+          const cachedAspects = Array.isArray(cached.aspects)
+            ? (cached.aspects as Record<string, unknown>[]).map((a) => ({
+              ...a,
+              usage: typeof a?.usage === "string" ? a.usage : null,
+            }))
+            : cached.aspects;
           return new Response(
             JSON.stringify({
               success: true,
               categoryId,
               categoryName: cached.category_name,
-              aspects: cached.aspects,
+              aspects: cachedAspects,
               fromCache: true,
             }),
             { headers: corsHeaders }
@@ -97,6 +106,9 @@ serve(async (req) => {
           required:
             (a.aspectConstraint as Record<string, unknown>)?.aspectRequired === true,
           mode: (a.aspectConstraint as Record<string, unknown>)?.aspectMode || "FREE_TEXT",
+          // Plan 72 phase 6: keep eBay's usage flag (RECOMMENDED / OPTIONAL), additive.
+          usage:
+            ((a.aspectConstraint as Record<string, unknown>)?.aspectUsage as string) || null,
           dataType:
             (a.aspectConstraint as Record<string, unknown>)?.aspectDataType || "STRING",
           values: ((a.aspectValues || []) as Record<string, string>[]).map(

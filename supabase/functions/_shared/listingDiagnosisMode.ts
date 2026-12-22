@@ -20,6 +20,7 @@ import {
 } from "./listingCtrBenchmarkCore.ts";
 import { ctrExhaustion, type ExhaustionExperimentRow } from "./listingCtrExhaustionCore.ts";
 import { comparePriority } from "./listingPriorityCore.ts";
+import { attachGrowthFlags, loadGrowthFlagContext, type GrowthFlagContext } from "./growthScanMode.ts";
 
 export const LISTING_DIAGNOSE_MODE = "listing_diagnose";
 export const DIAGNOSIS_TABLE = "brain_listing_diagnoses";
@@ -58,6 +59,8 @@ export interface DiagnosisSources {
   market_comps?: Row[];
   market_comps_config?: Row | null;
   market_comps_unavailable?: string | null;
+  // Plan 72 phase 6 (optional): open growth proposals + active anti-patterns for evidence.growth flags.
+  growth?: GrowthFlagContext | null;
 }
 
 export interface DiagnosisIo {
@@ -437,6 +440,8 @@ export async function runListingDiagnose(io: DiagnosisIo, opts: { dryRun: boolea
   catch (e) { return { http: 500, body: { ok: false, ...base, error: "facts_unreadable", detail: String(e instanceof Error ? e.message : e).slice(0, 200), written: 0 } }; }
   const facts = buildListingFacts(src, now);
   const built = buildDiagnosisRows(facts, diagDate);
+  // Plan 72 phase 6: flags only (evidence.growth); cause, lever, rank, and rules_version unchanged.
+  attachGrowthFlags(built.rows, src.growth);
   const activeListings = new Set(facts.filter((f) => !protectedReason(f)).map((f) => str(f.item_group_key) || str(f.ebay_listing_id) || f.sku)).size;
   const summary = {
     active_products: facts.length,
@@ -502,11 +507,14 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
         market_comps = await read(sb, "v_brain_market_comps_context", "*");
         market_comps_config = (await read(sb, "brain_market_comps_config", "*", (q) => q.eq("id", 1)))[0] ?? null;
       } catch (e) { market_comps = []; market_comps_config = null; market_comps_unavailable = String(e instanceof Error ? e.message : e).slice(0, 200); }
+      // Plan 72 phase 6: growth proposal flags are optional context.
+      const growth = await loadGrowthFlagContext(sb);
       return {
         products, variants, listing_health, visibility, visibility_findings, traffic_summary, traffic_days,
         scores, label_cost, profit_unit, order_parts, experiments, family_members, family_refusals,
         ctr_config: cfgRows[0] ?? null, search_ctr_30d, search_ctr_benchmark, closed_experiments,
         market_comps, market_comps_config, market_comps_unavailable,
+        growth,
       };
     },
     async writeDiagnoses(rows) {

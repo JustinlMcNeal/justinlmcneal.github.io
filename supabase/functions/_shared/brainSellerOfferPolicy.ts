@@ -153,7 +153,16 @@ export function offerSkipReasons(c: OfferCandidate, nowMs: number): OfferSkip[] 
 export interface PlannedOffer { listingId: string; sku: string; discountPct: number; listPriceCents: number; offerPriceCents: number; floorCents: number; key: string; }
 export interface SkippedOffer { listingId: string; sku: string; reasons: OfferSkip[]; floorCents: number | null; }
 
-export interface PlanContext { nowMs: number; cap: number; sentToday: number; keysToday: ReadonlySet<string>; }
+export interface PlanContext {
+  nowMs: number; cap: number; sentToday: number; keysToday: ReadonlySet<string>;
+  /**
+   * Plan 72 phase 7 (only when offer_context_enabled and plan 71 comps fresh): visit candidates in the given
+   * order instead of listing-id order. Absent = today's order.
+   */
+  contextOrder?: boolean;
+  /** Plan 72 phase 7: per-candidate step choice from chooseOfferStep. Absent = chooseDiscount (today). */
+  contextChoose?: ((c: OfferCandidate) => { discount: DiscountResult | null; skip: OfferSkip | "context_at_or_below_p25" | null }) | null;
+}
 
 /** Deterministic plan: eligible listings sorted by listing id, at most cap - sentToday sends. */
 export function planOffers(cands: OfferCandidate[], ctx: PlanContext): { planned: PlannedOffer[]; skipped: SkippedOffer[] } {
@@ -161,13 +170,18 @@ export function planOffers(cands: OfferCandidate[], ctx: PlanContext): { planned
   let remaining = Math.max(0, Math.min(DAILY_CAP_MAX, ctx.cap) - Math.max(0, ctx.sentToday));
   const planned: PlannedOffer[] = [];
   const skipped: SkippedOffer[] = [];
-  const sorted = [...cands].sort((a, b) => String(a.listingId).localeCompare(String(b.listingId)));
+  const sorted = ctx.contextOrder === true ? [...cands] : [...cands].sort((a, b) => String(a.listingId).localeCompare(String(b.listingId)));
   for (const c of sorted) {
     const reasons = offerSkipReasons(c, ctx.nowMs);
     const key = idempotencyKey(c.listingId, eDate);
     if (ctx.keysToday.has(key)) reasons.push("already_today");
     if (reasons.length) { skipped.push({ listingId: c.listingId, sku: c.sku, reasons, floorCents: null }); continue; }
-    const d = chooseDiscount(c.listPriceCents, c.floor, c.markdownPct ?? 0);
+    let d: DiscountResult;
+    if (ctx.contextChoose) {
+      const cc = ctx.contextChoose(c);
+      if (cc.skip) { skipped.push({ listingId: c.listingId, sku: c.sku, reasons: [cc.skip as OfferSkip], floorCents: null }); continue; }
+      d = cc.discount ?? chooseDiscount(c.listPriceCents, c.floor, c.markdownPct ?? 0);
+    } else d = chooseDiscount(c.listPriceCents, c.floor, c.markdownPct ?? 0);
     if (!d.ok) { skipped.push({ listingId: c.listingId, sku: c.sku, reasons: [d.reason], floorCents: d.floorCents }); continue; }
     if (remaining <= 0) { skipped.push({ listingId: c.listingId, sku: c.sku, reasons: ["cap_reached"], floorCents: d.floorCents }); continue; }
     planned.push({ listingId: c.listingId, sku: c.sku, discountPct: d.discountPct, listPriceCents: c.listPriceCents, offerPriceCents: d.offerPriceCents, floorCents: d.floorCents, key });
