@@ -46,7 +46,8 @@ export interface SoldProvider {
 // ---------- helpers ----------
 
 const num = (v: unknown): number | null => {
-  const n = typeof v === "string" ? Number(v) : v;
+  // CompSniper sends prices as strings ("1245.00"); also accept "$1,245.00".
+  const n = typeof v === "string" ? (/[0-9]/.test(v) ? Number(v.replace(/[^0-9.\-]/g, "")) : NaN) : v;
   return typeof n === "number" && Number.isFinite(n) ? n : null;
 };
 const cents = (v: unknown): number | null => {
@@ -115,7 +116,7 @@ export function summarizeSold(provider: ProviderId, window_days: number, body: u
       const r = it as Record<string, unknown>;
       const p = cents(r.price ?? r.sold_price ?? r.soldPrice);
       if (p === null) continue;
-      landed.push(p + (cents(r.shipping ?? r.shipping_cost ?? r.shippingCost) ?? 0));
+      landed.push(p + (cents(r.shippingPrice ?? r.shipping ?? r.shipping_cost ?? r.shippingCost) ?? 0));
     }
     if (items.length > 0 && landed.length === 0) return null;
     landed.sort((x, y) => x - y);
@@ -232,6 +233,8 @@ export function planLookups(listings: LookupListing[], variant_tokens?: string[]
 // ---------- decide ----------
 
 export type CacheRow = SoldSummary & {
+  // DB column names of brain_market_sold_cache (marketCompsMode writes these keys).
+  sold_median_landed_cents: number | null; sold_p25_landed_cents: number | null; sold_p75_landed_cents: number | null;
   query_key: string; family_key: string | null; first_sku: string | null; fetched_at: string; expires_at: string;
 };
 export type LedgerStatus = "claimed" | "ok" | "failed" | "quota_exceeded";
@@ -345,7 +348,9 @@ export async function runSoldLookup(input: RunLookupInput): Promise<RunLookupRes
       claim.status = "ok";
       const fetched = input.now.toISOString();
       const row: CacheRow = {
-        ...res.summary, query_key: input.query_key, family_key: input.family_key ?? null, first_sku: input.sku ?? null,
+        ...res.summary,
+        sold_median_landed_cents: res.summary.median_cents, sold_p25_landed_cents: res.summary.p25_cents, sold_p75_landed_cents: res.summary.p75_cents,
+        query_key: input.query_key, family_key: input.family_key ?? null, first_sku: input.sku ?? null,
         fetched_at: fetched, expires_at: new Date(input.now.getTime() + cfg.cache_days * 86400000).toISOString(),
       };
       const i = cache.findIndex((r) => r.provider === p && r.query_key === input.query_key);

@@ -174,6 +174,29 @@ await check("CompSniper request shape: sold=true, count=240, Bearer key in heade
   assert.equal(c.init.headers.Authorization, "Bearer " + FAKE_CS);
 });
 
+await check("live CompSniper /v1/scrape shape (items[].soldPrice/shippingPrice strings, totalItems) -> median/p25/p75 + DB column aliases", async () => {
+  // Shape per compsniper.com/docs/api-reference "Response envelope": no summary object, prices are strings.
+  const prices = ["10.00", "12.99", "9.50", "15.00", "$20.00"];
+  const ship = ["4.00", "0.00", null, "2.50", "1.00"];
+  const body = { keyword: "ribbed knit earflap beanie", page: 1, totalItems: 17, totalResults: "17", hasNextPage: false,
+    autoSelectedCategory: { id: "45238", name: "Hats" },
+    items: prices.map((p, i) => ({ itemId: "25612345678" + i, title: "beanie " + i, listingType: "sold", endedAt: "2026-12-01", soldPrice: p, soldCurrency: "USD", shippingPrice: ship[i], shippingCurrency: "USD", shippingType: ship[i] === "0.00" ? "free" : "flat", totalPrice: null })) };
+  const f = fakeFetch(() => res(200, body));
+  const r = await run({ query_key: "ribbed knit earflap beanie", keys: { compsniper: FAKE_CS }, fetch: f });
+  assert.equal(r.sold_source, "compsniper"); assert.equal(r.row.sold_count, 17);
+  // landed: 1400, 1299, 950, 1750, 2100 -> sorted 950, 1299, 1400, 1750, 2100
+  assert.equal(r.row.median_cents, 1400); assert.equal(r.row.p25_cents, 1299); assert.equal(r.row.p75_cents, 1750);
+  // marketCompsMode upserts res.row.sold_*_landed_cents
+  assert.equal(r.row.sold_median_landed_cents, 1400); assert.equal(r.row.sold_p25_landed_cents, 1299); assert.equal(r.row.sold_p75_landed_cents, 1750);
+  const up = { sold_median_landed_cents: r.row.sold_median_landed_cents, sold_p25_landed_cents: r.row.sold_p25_landed_cents, sold_p75_landed_cents: r.row.sold_p75_landed_cents };
+  assert.ok(Object.values(up).every((v) => typeof v === "number"));
+});
+
+await check("summary-shaped answer also carries DB column aliases", async () => {
+  const f = fakeFetch(() => csOk(7));
+  const r = await run({ query_key: "q2", fetch: f });
+  assert.equal(r.row.sold_median_landed_cents, 1999); assert.equal(r.row.sold_p25_landed_cents, 1550); assert.equal(r.row.sold_p75_landed_cents, 2400);
+});
 await check("module is pure: no node:* import, no global fetch, no Deno/env reads", () => {
   const src = readFileSync(new URL("../../supabase/functions/_shared/marketSoldCompsCore.ts", import.meta.url), "utf8");
   assert.ok(!/from\s+["']node:/.test(src)); assert.ok(!/globalThis\.fetch|Deno\.|process\.env/.test(src));
