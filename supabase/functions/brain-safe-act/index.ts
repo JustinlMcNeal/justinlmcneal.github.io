@@ -8338,7 +8338,26 @@ async function handleCategoryAuto(
       if (st === "reverted" && (lv === "category" || lv === "ebay_category")) revertedCount++;
     }
 
-    // 4) Candidate SKUs: explicit body.skus OR open visibility category decisions + today's category diagnoses
+    // 3b) Latest diagnosis date within the last 2 ET days (today or yesterday). The nightly visibility pass
+    //     runs category_auto at 2:15 AM ET, before listing_diagnose (3:15 AM ET) writes today's rows, so a
+    //     today-only filter always saw 0 diagnoses. Older rows are never used.
+    const etDay = easternDateKey(new Date());
+    const etPrevDay = easternDateKey(new Date(Date.now() - 24 * 60 * 60 * 1000));
+    const { data: latestDiag, error: latestErr } = await service
+      .from("brain_listing_diagnoses")
+      .select("diag_date")
+      .gte("diag_date", etPrevDay)
+      .lte("diag_date", etDay)
+      .order("diag_date", { ascending: false })
+      .limit(1);
+    if (latestErr) {
+      return json({ ok: false, mode: CATEGORY_AUTO_MODE, dry_run: dryRun, error: "diagnoses_unreadable", detail: latestErr.message, items }, 500);
+    }
+    const diagDate = (Array.isArray(latestDiag) && latestDiag[0]?.diag_date)
+      ? String(latestDiag[0].diag_date).slice(0, 10)
+      : etDay;
+
+    // 4) Candidate SKUs: explicit body.skus OR open visibility category decisions + latest category diagnoses
     const candSkus = new Set<string>();
     if (Array.isArray(body?.skus) && body.skus.length) {
       for (const s of body.skus) {
@@ -8356,11 +8375,10 @@ async function handleCategoryAuto(
         const k = String(d.sku ?? "").trim().toUpperCase();
         if (k) candSkus.add(k);
       }
-      const etDay = easternDateKey(new Date());
       const { data: diags } = await service
         .from("brain_listing_diagnoses")
         .select("sku, lever, reviewed_lever")
-        .eq("diag_date", etDay)
+        .eq("diag_date", diagDate)
         .limit(200);
       for (const dg of (Array.isArray(diags) ? diags : [])) {
         const lv = String(dg.reviewed_lever ?? dg.lever ?? "").toLowerCase();
@@ -8378,7 +8396,7 @@ async function handleCategoryAuto(
       });
     }
 
-    // 5) Load products + today's diagnoses (for variation group + family freeze) + open category decision ids
+    // 5) Load products + latest diagnoses (for variation group + family freeze) + open category decision ids
     const { data: prodRows, error: prodErr } = await service
       .from("products")
       .select("id, code, name, ebay_sku, ebay_category_id, ebay_offer_id, ebay_listing_id, ebay_item_group_key, ebay_status, ebay_do_not_list, site_only_backorder")
@@ -8393,11 +8411,10 @@ async function handleCategoryAuto(
       if (k) prodBySku.set(k, p);
     }
 
-    const etDay = easternDateKey(new Date());
     const { data: diagRows } = await service
       .from("brain_listing_diagnoses")
       .select("sku, is_variation_group, evidence")
-      .eq("diag_date", etDay)
+      .eq("diag_date", diagDate)
       .in("sku", skuList);
     // deno-lint-ignore no-explicit-any
     const diagBySku = new Map<string, any>();

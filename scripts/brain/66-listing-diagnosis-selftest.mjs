@@ -233,6 +233,27 @@ check("plan 71: comps 10%+ above fresh Top-10 median -> priced_above_market, cau
 check("plan 71: thin comps never set priced_above_market", () => { const d = dx({ market: mk71({ our_landed_cents: 2300, thin_market: true }) }); eq(d.flags.includes("priced_above_market"), false); });
 check("plan 71: cause and lever lists unchanged", () => { eq([D.CAUSES.length, D.LEVERS.length, D.CAUSE_LEVERS.low_ctr], [14, 11, ["photos", "title"]]); });
 
+// visibility_first fallback trap: variation groups skip category (category_auto always refuses them).
+const vfLow = { plan67_refused_levers: ["photos"], traffic: { ...base().traffic, ctr: 0.004 } };
+check("visibility_first on a variation group -> item_specifics, not category", () => {
+  const d = dx({ ...vfLow, item_group_key: "KK-0014-GROUP" });
+  eq([d.cause, d.lever], ["visibility_first", "item_specifics"]);
+  if (!d.hold_notes.includes("variation_group_category_skipped")) throw new Error("missing note: " + JSON.stringify(d.hold_notes));
+});
+check("visibility_first on a single still -> category", () => {
+  const d = dx(vfLow);
+  eq([d.cause, d.lever], ["visibility_first", "category"]);
+  if (d.hold_notes.includes("variation_group_category_skipped")) throw new Error("unexpected note");
+});
+check("visibility_first variation group with item_specifics frozen -> title", () => {
+  const d = dx({ ...vfLow, item_group_key: "KK-0014-GROUP", family_frozen_levers: ["item_specifics"] });
+  eq([d.cause, d.lever], ["visibility_first", "title"]);
+});
+check("category_or_specifics cause unchanged for variation groups", () => {
+  const d = dx({ item_group_key: "KK-0014-GROUP", category_weak: true });
+  eq([d.cause, d.lever], ["category_or_specifics", "category"]);
+});
+
 console.log(out.join("\n"));
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

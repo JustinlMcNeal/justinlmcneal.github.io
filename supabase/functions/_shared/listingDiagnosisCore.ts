@@ -487,7 +487,11 @@ export function diagnoseListing(l: ListingFacts): Diagnosis {
     const want = pickLever({ ...l, plan67_refused_levers: [] }, f.cause, notes, skip);
     if (want !== "none" && refused.includes(want)) {
       notes.push("plan67_refused:" + want);
-      return finish("visibility_first", pickLever(l, "visibility_first", notes), f.flags);
+      // Variation groups: category_auto always skips them (variation_group_skipped), so category is not an
+      // applicable lever there; fall through to item_specifics (then title) instead.
+      const vfSkip: Lever[] = String(l.item_group_key ?? "").trim() ? ["category"] : [];
+      if (vfSkip.length) notes.push("variation_group_category_skipped");
+      return finish("visibility_first", pickLever(l, "visibility_first", notes, vfSkip), f.flags);
     }
     return finish(f.cause, want, f.flags);
   }

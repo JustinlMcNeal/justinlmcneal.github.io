@@ -156,5 +156,19 @@ check("brain-ebay-pulse wires callSafeActCategoryAuto inside visibility mode", (
   return PULSE.includes('callSafeActCategoryAuto') && PULSE.includes('category_auto');
 });
 
+// Timing fix: category_auto reads the latest diagnosis date within today..yesterday (ET), not today only.
+check("handleCategoryAuto reads latest diag_date within last 2 ET days (2:15 AM run sees yesterday)", () => {
+  const start = SAFE_ACT.indexOf("async function handleCategoryAuto(");
+  if (start < 0) throw new Error("handleCategoryAuto not found");
+  const end = SAFE_ACT.indexOf("\nasync function ", start + 10);
+  const body = SAFE_ACT.slice(start, end > 0 ? end : undefined);
+  if (body.includes('.eq("diag_date", etDay)')) throw new Error("still filters diag_date = today");
+  const uses = body.split('.eq("diag_date", diagDate)').length - 1;
+  if (uses !== 2) throw new Error("expected 2 diagDate filters, got " + uses);
+  for (const frag of ['.gte("diag_date", etPrevDay)', '.lte("diag_date", etDay)', '.order("diag_date", { ascending: false })', "24 * 60 * 60 * 1000"]) {
+    if (!body.includes(frag)) throw new Error("missing " + frag);
+  }
+  return true;
+});
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);
