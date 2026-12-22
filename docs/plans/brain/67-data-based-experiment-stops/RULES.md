@@ -165,3 +165,12 @@ Assumed CTR 1% unless stated. Lift figures are rounded to 0.1 point.
 - A: 40 × 7 ÷ 100 = 2.8; 1.5 ÷ 1.05 = 1.42857 → 42.857%.
 - B: 40 × 7 ÷ 5 = 56; 5 × 30 ÷ 7 = 21.43.
 - C: 0.028 ÷ 0.020 = 1.4 → 40%; 0.023 ÷ 0.020 = 1.15 → 15%.
+
+## 14. Amendment 2026-12-21 (plan 70)
+
+Source: [plan 70 README](../70-smart-ctr-and-nonblocking-multibuy/README.md) Pillars 2 and 3 (owner 2026-12-21).
+
+- **Multi-buy is outside experiments.** New multi-buy adds are store hygiene: no `brain_experiments` row, no 20% holdback, no stop rule, no keep / revert decision. The `multi_buy` row in section 1 applies only to historical experiment rows. Open `multi_buy` experiments were cancelled 2026-12-21 with `closed_reason = 'plan70_hygiene'` (add this value to section 10's vocabulary); their eBay promotions stay live.
+- **Start gate.** Hygiene waits only on an open `price`, `best_offer`, or `ads` experiment; it does not take or hold the one-open-experiment slot.
+- **Comparison pools.** Intended: a hygiene add counts as a "change" for conversion-step pools only. As of 2026-12-21, `brainExperimentStopLoad.ts` has no lever filter, so a hygiene `brain_act_log` row removes the listing from every pool (plan 70 phase 1 (j)). Follow-up for a later plan.
+- **CTR exhaustion reads this file's `changeKind`.** Plan 70 counts only search-card changes (hero photo, title) closed `reverted` / `inconclusive`; it does not use `LEVER_ALIASES`. Keep bar, targets, and comparison group are unchanged.

@@ -139,3 +139,7 @@ Recorded 2026-12-14 10:20 PM ET. Code only (no deploy, no push, no eBay writes; 
 - **Fire sales:** dry run after deploy shows KK-0072 + KK-0016 would fire (cap 2). The next live evaluate starts them.
 - **Follow-up:** the multi-buy planner should skip listings already in a group ORDER_DISCOUNT (KK-0023 is in the charms buy 2+ group).
 - Scoped push from a temp worktree off `origin/main`. Plan Done.
+
+## Note — plan 70 (2026-12-21)
+
+Multi-buy from this plan is now **store hygiene**, not a plan 45 experiment ([plan 70](../70-smart-ctr-and-nonblocking-multibuy/README.md), Pillar 3). `runQtyMultiBuyAuto` writes no `brain_experiments` row, drops the 20% holdback, needs no diagnosis lever, and waits only on an open price / Best Offer / ads experiment. Logged as `ebay_bundle_discount`, lever `multi_buy`, `hygiene: true`, source `multi_buy_hygiene`. The open KK-0070 and KK-0029 `multi_buy` experiments were cancelled 2026-12-21 (`plan70_hygiene`); both promotions stay RUNNING. Qty lower and fire sales are unchanged. Ops: [`docs/ops/listing-ctr-benchmark.md`](../../../ops/listing-ctr-benchmark.md).

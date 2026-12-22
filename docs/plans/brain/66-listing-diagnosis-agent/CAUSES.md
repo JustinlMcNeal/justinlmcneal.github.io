@@ -93,6 +93,18 @@ Funnel exceptions (amendment 2026-12-20):
 - **Usage.** At 70% weekly usage or in away mode, the agent review skips. Diagnosis still runs. Writes use the diagnosis lever. The skipped review cannot reorder or change a lever.
 - **Lever change.** KK Listings / Smojo may change the lever only with a recorded data reason, only to a lever in the locked set, and safety gates still block the write.
 
+## Amendment 2026-12-21 (plan 70)
+
+Source: [plan 70 README](../70-smart-ctr-and-nonblocking-multibuy/README.md) **Locked decisions** (owner 2026-12-21). Rules version 2 (`RULES_VERSION` in `listingDiagnosisMode.ts`). This amendment overrides the `low_ctr`, `low_conversion`, `label_cost`, and `thin_profit_hold` rows above where they differ. Ops: [`docs/ops/listing-ctr-benchmark.md`](../../../ops/listing-ctr-benchmark.md).
+
+- **Basis.** CTR is judged on eBay **search** CTR, not total CTR. `smoothed_search_ctr` = (search views + `bayes_prior_impressions` × `prior_ctr`) ÷ (search impressions + `bayes_prior_impressions`); `prior_ctr` = pooled search CTR of the usable listings in the benchmark group. Raw `search_ctr` is stored beside it.
+- **Thresholds.** Benchmark = top-quartile raw search CTR of our own category (4+ usable listings), else the store. Floor = clamp(0.6 × store top quartile, 1.5%, 2.0%). `low_ctr` when smoothed < max(0.7 × benchmark, floor). Needs 200+ search impressions and 7+ search days; below that the old total-CTR rule applies with `ctr_basis: total_fallback`. All values live in `brain_ctr_benchmark_config`.
+- **Lever split.** `low_ctr` = search-card levers only: **hero photo #1** and **title**. Gallery photos #2–#12, description, and item specifics belong to `low_conversion` only.
+- **Not stuck healthy.** At or above the threshold with views and 0 sales (14+ days, views ≥ `zero_sales_min_views`) → `low_conversion` with flag `ctr_ok`.
+- **CTR exhaustion.** 2+ failed (`reverted` / `inconclusive`) hero-photo or title experiments in 90 days, or one of each → never `low_ctr`; `low_conversion` with flag `ctr_exhausted`, skipping levers that failed on the same target.
+- **Multi-buy.** `label_cost` and `thin_profit_hold` no longer hand off to `multi_buy`; multi-buy is store hygiene outside diagnosis (plan 70 Pillar 3). `pack` hand-off is unchanged.
+- **Rank.** Every row has `priority_score`: `low_ctr` = weight × search impressions × max(0, target − smoothed); `low_conversion` = weight × warm views × unit value; else `expected_profit_usd`. Order: `priority_score DESC`, `expected_profit_usd DESC`, `sku ASC`.
+
 ## Verification Steps
 
 - [x] Every README cause is listed: `under_floor`, `ad_cost`, `label_cost`, `fees`, `thin_profit_hold`, `low_ctr`, `low_impressions`, `category_or_specifics`, `stock_mismatch`, `open_experiment`, `label_pending`, `healthy`.
