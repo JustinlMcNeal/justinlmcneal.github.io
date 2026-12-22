@@ -105,6 +105,15 @@ export function photoCoverageDetailHtml(row, stateMap = {}) {
   return '<div class="space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-2" data-pc-panel>' + head + cards + "</div>";
 }
 
+/** brain-safe-act result; on a non-2xx, supabase-js leaves data null and keeps the JSON body on error.context. */
+async function invokeSafeAct(sb, body) {
+  const { data, error } = await sb.functions.invoke("brain-safe-act", { body });
+  if (!error) return { data, failed: !data?.ok, reason: data?.reason || data?.error || "" };
+  let detail = null;
+  try { detail = await error.context?.json?.(); } catch { detail = null; }
+  return { data: detail, failed: true, reason: detail?.reason || detail?.error || error.message || "Request failed" };
+}
+
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -211,18 +220,16 @@ export function bindPhotoCoverageHandlers(panel, sb) {
       if (msg) msg.innerHTML = '<p class="text-xs text-gray-500">Uploading…</p>';
       try {
         const dataUrl = await fileToBase64(file);
-        const { data, error } = await sb.functions.invoke("brain-safe-act", {
-          body: {
-            mode: "image_auto",
-            action: "coverage_upload",
-            product_id: card.dataset.pcProduct,
-            shot_type: card.dataset.pcShot,
-            origin: originSel?.value || "real",
-            data_url: dataUrl,
-          },
+        const { data, failed, reason } = await invokeSafeAct(sb, {
+          mode: "image_auto",
+          action: "coverage_upload",
+          product_id: card.dataset.pcProduct,
+          shot_type: card.dataset.pcShot,
+          origin: originSel?.value || "real",
+          data_url: dataUrl,
         });
-        if (error || !data?.ok) {
-          if (msg) msg.innerHTML = '<p class="rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-800">' + esc(data?.reason || error?.message || "Upload refused") + "</p>";
+        if (failed) {
+          if (msg) msg.innerHTML = '<p class="rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-800">' + esc(reason || "Upload refused") + "</p>";
         } else if (data.added) {
           if (msg) {
             msg.innerHTML = '<div class="flex flex-wrap items-center gap-2 rounded bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-900" data-pc-status="added">' +
@@ -246,12 +253,10 @@ export function bindPhotoCoverageHandlers(panel, sb) {
       const card = undoBtn.closest("[data-pc-shot]");
       const msg = card?.querySelector("[data-pc-msg]");
       undoBtn.disabled = true;
-      const { data, error } = await sb.functions.invoke("brain-safe-act", {
-        body: { mode: "image_auto", action: "coverage_undo", act_log_id: undoBtn.dataset.pcUndo },
-      });
+      const { failed, reason } = await invokeSafeAct(sb, { mode: "image_auto", action: "coverage_undo", act_log_id: undoBtn.dataset.pcUndo });
       if (msg) {
-        msg.innerHTML = (error || !data?.ok)
-          ? '<p class="rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-800">' + esc(data?.reason || error?.message || "Undo refused") + "</p>"
+        msg.innerHTML = failed
+          ? '<p class="rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-800">' + esc(reason || "Undo refused") + "</p>"
           : '<p class="rounded bg-orange-50 px-2 py-1 text-xs font-semibold text-orange-900" data-pc-status="undone">Undone — before photo set restored.</p>';
       }
     }

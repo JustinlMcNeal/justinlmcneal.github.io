@@ -363,7 +363,7 @@ import {
 import { fillLandedCost, fillSpecifics, fillWeight, type Guess, guessSummary, refusalFor } from "../_shared/holdAutofillCore.ts";
 import { CHOICE_MODES, refreshOpenBell, runChoiceMode } from "../_shared/brainChoice.ts";
 import { checkListingAutoEbayAction, LISTING_AUTO_MODE, runListingAuto } from "../_shared/listingTextOptimize.ts";
-import { IMAGE_AUTO_MODE, runImageAuto } from "../_shared/listingPhotoOptimize.ts";
+import { checkImageAutoEbayAction, IMAGE_AUTO_MODE, runImageAuto } from "../_shared/listingPhotoOptimize.ts";
 import { isCoverageAction, runCoverageAction } from "../_shared/photoCoverageAct.ts";
 import { loadConservativeFloor, PRICE_AUTO_APPLY_MODE, runPriceAutoApply } from "../_shared/priceOfferOptimize.ts";
 import { BUNDLE_CREATE_AUTO_MODE, runBundleCreateAuto } from "../_shared/bundleListingCreate.ts";
@@ -5728,13 +5728,13 @@ async function handleImageAuto(
 ): Promise<Response> {
   if (isCoverageAction(body?.action)) {
     const cr = await runCoverageAction(service, body, {
-      callManageListing: (b) => callImageListing(ctx, b),
+      callManageListing: (b) => callImageListing(ctx, b, checkImageAutoEbayAction),
       supabaseUrl: ctx.supabaseUrl,
     });
     console.log(LOG_PREFIX, IMAGE_AUTO_MODE, String(body?.action), cr.body?.ok === true ? "ok" : String(cr.body?.error ?? "refused"));
     return json(cr.body, cr.status);
   }
-  const r = await runImageAuto({ service, callManageListing: (b) => callImageListing(ctx, b) }, body);
+  const r = await runImageAuto({ service, callManageListing: (b) => callImageListing(ctx, b, checkImageAutoEbayAction) }, body);
   console.log(LOG_PREFIX, IMAGE_AUTO_MODE, String(r.body?.action ?? body?.action ?? "write"), r.body?.ok === true ? "ok" : String(r.body?.error ?? "refused"));
   return json(r.body, r.status);
 }
@@ -7706,13 +7706,17 @@ function refuseImage(
   return refuse(r.code, r.reason, { ...base, ...(r.detail ? { detail: r.detail } : {}), ...extra }, status);
 }
 
-/** The ONLY route from an image mode to ebay-manage-listing: get_item / update_item (checkImageEbayAction). */
+/**
+ * The ONLY route from an image mode to ebay-manage-listing. Manual image modes stay on get_item / update_item
+ * (checkImageEbayAction); image_auto and photo coverage pass checkImageAutoEbayAction for variation-group galleries.
+ */
 async function callImageListing(
   ctx: ListingCtx,
   body: Record<string, unknown>,
+  actionCheck: (action: unknown) => { ok: true } | { ok: false; reason: string } = checkImageEbayAction,
   // deno-lint-ignore no-explicit-any
 ): Promise<{ httpStatus: number; data: any; threw: string | null }> {
-  return await callManageListing(ctx, body, checkImageEbayAction);
+  return await callManageListing(ctx, body, actionCheck);
 }
 
 // deno-lint-ignore no-explicit-any

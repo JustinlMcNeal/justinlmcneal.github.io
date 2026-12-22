@@ -180,4 +180,45 @@ await test("coverage_add writes at shot position, copies to site, and coverage_u
   assert.equal(state.product_gallery_images.length, 0);
 });
 
+await test("variation group: coverage_add keeps title, description, aspects, variants and variesBy; incomplete group refuses", async () => {
+  let group = {
+    title: "Charm Keychain", description: "<p>desc</p>", aspects: { Brand: ["Unbranded"] },
+    variantSKUs: ["KK-0070-RED", "KK-0070-BLUE"], variesBy: { specifications: [{ name: "Color", values: ["Red", "Blue"] }] },
+    imageUrls: ["https://cdn.test/m.jpg"],
+  };
+  const writes = [];
+  const state = {
+    brain_settings: [{ id: 1, acts_enabled: true, act_type_enabled: { photo_coverage_ebay: true }, daily_caps: { photo_coverage: 10 } }],
+    products: [{ id: "g1", code: "KK-0070", ebay_sku: "KK-0070", ebay_item_group_key: "KK-0070-GROUP", ebay_do_not_list: false, site_only_backorder: false, is_active: false }],
+    brain_experiments: [],
+    brain_photo_labels: [{ product_id: "g1", live_url: "https://cdn.test/m.jpg", shot_type: "main" }],
+    brain_act_log: [],
+  };
+  const deps = {
+    callManageListing: async (b) => {
+      if (b.action === "get_item_group") return { httpStatus: 200, data: { success: true, itemGroup: { ...group, imageUrls: [...group.imageUrls] } }, threw: null };
+      if (b.action === "get_item") return { httpStatus: 200, data: { success: true, item: { condition: "NEW" } }, threw: null };
+      if (b.action === "update_item_group") { writes.push(b); group = { ...group, imageUrls: [...b.imageUrls] }; return { httpStatus: 200, data: { success: true }, threw: null }; }
+      return { httpStatus: 0, data: null, threw: "unexpected " + b.action };
+    },
+  };
+  const add = await runCoverageAction(makeMock(state), { action: "coverage_add", product_id: "g1", live_url: "https://cdn.test/scale.jpg", shot_type: "scale" }, deps);
+  assert.equal(add.status, 200, JSON.stringify(add.body));
+  assert.equal(add.body.read_back_ok, true);
+  assert.equal(writes.length, 1);
+  const w = writes[0];
+  assert.equal("itemGroup" in w, false);
+  assert.deepEqual(
+    [w.inventoryItemGroupKey, w.title, w.description, w.aspects, w.variantSKUs, w.variesBy],
+    ["KK-0070-GROUP", group.title, group.description, group.aspects, group.variantSKUs, group.variesBy],
+  );
+  assert.ok(w.imageUrls.includes("https://cdn.test/scale.jpg"));
+
+  group = { ...group, title: "" };
+  const bad = await runCoverageAction(makeMock({ ...state, brain_act_log: [] }), { action: "coverage_add", product_id: "g1", live_url: "https://cdn.test/back.jpg", shot_type: "back" }, deps);
+  assert.equal(bad.status, 502);
+  assert.equal(bad.body.reason, "group_snapshot_incomplete");
+  assert.equal(writes.length, 1);
+});
+
 console.log(`68-photo-coverage-act-selftest: ${pass}/${pass} passed`);

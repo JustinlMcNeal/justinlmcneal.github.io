@@ -117,6 +117,9 @@ async function readLiveForAct(
     const u = unwrap(r);
     const g = (u.payload?.itemGroup ?? u.payload?.group ?? u.payload) as Record<string, unknown> | null;
     if (!u.ok || !g) return { ok: false, error: u.error || "get_item_group_failed" };
+    // update_item_group PUTs the whole group, so a snapshot without title or variants would blank the listing.
+    const hasVariants = Array.isArray(g.variantSKUs) && g.variantSKUs.some((s) => typeof s === "string" && s.trim());
+    if (typeof g.title !== "string" || !g.title.trim() || !hasVariants) return { ok: false, error: "group_snapshot_incomplete" };
     const urls = [...new Set((Array.isArray(g.imageUrls) ? g.imageUrls : []).filter((x): x is string => typeof x === "string" && x.length > 0))];
     let condition = "NEW";
     const vSkus = Array.isArray(g.variantSKUs) ? g.variantSKUs : [];
@@ -159,11 +162,16 @@ async function writeLiveUrls(
     return { ok: true };
   };
   if (live.isGroup) {
+    const g = live.group ?? {};
     const r = await deps.callManageListing({
       action: "update_item_group",
       inventoryItemGroupKey: product.ebay_item_group_key,
-      itemGroup: { ...(live.group ?? {}), imageUrls },
+      title: g.title,
+      description: g.description == null ? "" : String(g.description),
       imageUrls,
+      aspects: g.aspects ?? {},
+      variantSKUs: g.variantSKUs,
+      variesBy: g.variesBy ?? {},
     });
     return isWriteOk(r);
   }
