@@ -365,6 +365,9 @@ export async function runPhotoCoverageCheck(
     }
 
     for (const id of toCloseIds) {
+      // brain_decisions_guard allows only proposed -> approved -> acted.
+      const ap = await service.from("brain_decisions").update({ status: "approved", updated_at: now.toISOString() }).eq("id", id);
+      if (ap.error) continue;
       const cl = await service.from("brain_decisions").update({
         status: "acted",
         status_note: "Photo coverage complete (all required shots present or marked not applicable).",

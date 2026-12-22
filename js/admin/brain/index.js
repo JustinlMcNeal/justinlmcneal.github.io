@@ -13,7 +13,7 @@ import { TAB_IDS, tabFromHash, isRetiredHash, toolSectionFromHash, aliasTarget }
 export { TAB_IDS, tabFromHash };
 
 const LOADERS = {
-  activity: () => import("./activity.js?v=20261221pu"), // plan 56 phase 3
+  activity: () => import("./activity.js?v=20261221nd"), // plan 56 phase 3
   performance: () => import("./scores.js?v=20261220ds"), // plan 57; experiment change details 2026-12-16
   gate: () => import("./gate.js"),
   usage: () => import("./usage.js"),

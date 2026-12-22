@@ -221,4 +221,35 @@ await test("variation group: coverage_add keeps title, description, aspects, var
   assert.equal(writes.length, 1);
 });
 
+await test("upload drops the shot from the open Needs image item; last shot (or not applicable) closes it", async () => {
+  const decision = {
+    id: "d1", sku: "KK-0099", dedupe_key: "photo-coverage:p1", status: "proposed",
+    metrics_before: { name: "Charm", required: 7, present: 5, missing_shots: ["back", "scale"],
+      shots: [{ shot_type: "back", prompt: "b" }, { shot_type: "scale", prompt: "s" }] },
+  };
+  const state = {
+    products: [{ id: "p1", code: "KK-0099", ebay_sku: "KK-0099", ebay_item_group_key: null, ebay_do_not_list: false, site_only_backorder: false, is_active: true }],
+    brain_experiments: [{ id: "e1", product_id: "p1", lever: "title", status: "active" }],
+    brain_image_originals: [], brain_photo_labels: [], brain_photo_shot_overrides: [],
+    brain_decisions: [decision],
+  };
+  const deps = {
+    callManageListing: async () => ({ item: { condition: "NEW", product: { imageUrls: ["https://cdn.test/m.jpg"] }, quantity: 2 } }),
+    uploadStorageJpeg: async (p) => ({ ok: true, publicUrl: "https://cdn.test/" + p }),
+  };
+  const svc = makeMock(state);
+  const r = await runCoverageAction(svc, { action: "coverage_upload", product_id: "p1", shot_type: "back", origin: "generated", image_base64: makeFakePngBase64(800, 800) }, deps);
+  assert.equal(r.body.ok, true);
+  assert.deepEqual(r.body.needs_image, { open: true, closed: false, remaining: ["scale"] });
+  assert.equal(decision.status, "proposed");
+  assert.deepEqual(decision.metrics_before.missing_shots, ["scale"]);
+  assert.deepEqual(decision.metrics_before.shots.map((s) => s.shot_type), ["scale"]);
+  assert.equal(decision.metrics_before.present, 6);
+
+  state.brain_photo_shot_overrides.push({ product_id: "p1", shot_type: "scale", not_applicable: true });
+  const ref = await runCoverageAction(svc, { action: "coverage_refresh", product_id: "p1" }, deps);
+  assert.equal(ref.body.needs_image.closed, true);
+  assert.equal(decision.status, "acted");
+});
+
 console.log(`68-photo-coverage-act-selftest: ${pass}/${pass} passed`);

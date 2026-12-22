@@ -9,7 +9,7 @@
 
 import { describe, beforeAfterLines, parseMaybeJson, skuListingUrl, holdInfo } from "./activityCopy.js?v=20261221bo";
 import { thumbsHtml } from "./activityThumbs.js";
-import { photoCoverageDetailHtml, bindPhotoCoverageHandlers } from "./photoCoverage.js?v=20261221pu";
+import { photoCoverageDetailHtml, bindPhotoCoverageHandlers } from "./photoCoverage.js?v=20261221nd";
 import { renderEmpty, renderWaits } from "./empty.js";
 import { startSoftRefresh } from "./brainSoftRefresh.js";
 import { ACTIVITY_FOCUS_EVENT, focusFilters, takeActivityFocus } from "./brainJump.js";

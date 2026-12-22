@@ -16,7 +16,7 @@ import {
 } from "./photoCoverageCore.ts";
 import { easternDateString } from "./photoCoverageLoad.ts";
 
-export const COVERAGE_ACTIONS = ["coverage_upload", "coverage_add", "coverage_undo"] as const;
+export const COVERAGE_ACTIONS = ["coverage_upload", "coverage_add", "coverage_undo", "coverage_refresh"] as const;
 export type CoverageAction = (typeof COVERAGE_ACTIONS)[number];
 export const COVERAGE_PROVENANCE = "coverage_upload";
 
@@ -183,6 +183,70 @@ async function writeLiveUrls(
   return isWriteOk(r);
 }
 
+/** brain_decisions_guard allows only proposed -> approved -> acted, so a finished item takes both steps. */
+export async function closeNeedsImageDecision(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  id: string,
+  nowIso: string,
+  note: string,
+  extra: Record<string, unknown> = {},
+): Promise<boolean> {
+  const ap = await service.from("brain_decisions").update({ status: "approved", updated_at: nowIso }).eq("id", id);
+  if (ap?.error) return false;
+  const ac = await service.from("brain_decisions").update({ status: "acted", status_note: note, ...extra, updated_at: nowIso }).eq("id", id);
+  return !ac?.error;
+}
+
+/**
+ * Drop shots that now have an uploaded photo (added or queued) or a "not applicable" override from the open
+ * Needs image item, and close the item once nothing is missing. The nightly coverage check rebuilds it from eBay.
+ */
+export async function refreshNeedsImageItem(
+  // deno-lint-ignore no-explicit-any
+  service: any,
+  productId: string,
+  now: Date,
+): Promise<{ open: boolean; closed: boolean; remaining: string[] }> {
+  const dec = await service.from("brain_decisions").select("id, sku, metrics_before")
+    .eq("dedupe_key", `photo-coverage:${productId}`).eq("status", "proposed").maybeSingle();
+  if (dec.error || !dec.data) return { open: false, closed: false, remaining: [] };
+  const mb = (dec.data.metrics_before ?? {}) as Record<string, unknown>;
+  const shots = (Array.isArray(mb.shots) ? mb.shots : []) as Array<Record<string, unknown>>;
+  const missing = Array.isArray(mb.missing_shots) ? (mb.missing_shots as string[]) : shots.map((s) => String(s.shot_type));
+
+  const [lblRes, ovrRes] = await Promise.all([
+    service.from("brain_photo_labels").select("shot_type, queued_for_add, added_at").eq("product_id", productId),
+    service.from("brain_photo_shot_overrides").select("shot_type, not_applicable").eq("product_id", productId),
+  ]);
+  const done = new Set<string>();
+  for (const r of (lblRes.data ?? []) as Array<Record<string, unknown>>) {
+    if (r.added_at || r.queued_for_add === true) done.add(String(r.shot_type));
+  }
+  for (const r of (ovrRes.data ?? []) as Array<Record<string, unknown>>) {
+    if (r.not_applicable === true) done.add(String(r.shot_type));
+  }
+  const remaining = missing.filter((s) => !done.has(s));
+  if (remaining.length === missing.length) return { open: true, closed: false, remaining };
+
+  const required = Number(mb.required ?? 0) || missing.length;
+  const present = Math.max(0, required - remaining.length);
+  const nowIso = now.toISOString();
+  if (remaining.length === 0) {
+    const cl = await closeNeedsImageDecision(service, dec.data.id, nowIso,
+      "Photo coverage complete (all missing shots uploaded or marked not applicable).",
+      { metrics_before: { ...mb, present, missing_shots: [], shots: [] } });
+    return { open: !cl, closed: cl, remaining };
+  }
+  const keep = new Set(remaining);
+  await service.from("brain_decisions").update({
+    proposal: `Needs image (${present}/${required} shots): ${dec.data.sku} — ${String(mb.name ?? dec.data.sku)}`,
+    metrics_before: { ...mb, present, missing_shots: remaining, shots: shots.filter((s) => keep.has(String(s.shot_type))) },
+    updated_at: nowIso,
+  }).eq("id", dec.data.id);
+  return { open: true, closed: false, remaining };
+}
+
 export async function runCoverageAction(
   // deno-lint-ignore no-explicit-any
   service: any,
@@ -274,6 +338,7 @@ export async function runCoverageAction(
         updated_at: now.toISOString(),
       }, { onConflict: "product_id,live_url" }).select("id").maybeSingle();
       if (lbl.error) return refuse("label_save_failed", String(lbl.error.message ?? lbl.error), {}, 500);
+      const needsImage = await refreshNeedsImageItem(service, productId, now);
 
       // Check open experiments (any lever)
       const expRes = await service.from("brain_experiments").select("id, lever").eq("product_id", productId).in("status", ["active", "proposed"]).limit(1);
@@ -294,6 +359,7 @@ export async function runCoverageAction(
             origin,
             public_url: publicUrl,
             label_id: lbl.data?.id ?? null,
+            needs_image: needsImage,
           },
         };
       }
@@ -315,6 +381,7 @@ export async function runCoverageAction(
           public_url: publicUrl,
           queued: addRes.body.written !== true,
           added: addRes.body.written === true,
+          needs_image: needsImage,
         },
       };
     }
@@ -540,6 +607,8 @@ export async function runCoverageAction(
       const rm = await service.from("product_gallery_images")
         .delete().eq("product_id", orig.product_id).eq("url", addedUrl);
       siteRemoved = !rm.error;
+      await service.from("brain_photo_labels").update({ queued_for_add: false, added_at: null, updated_at: now.toISOString() })
+        .eq("product_id", orig.product_id).eq("live_url", addedUrl);
     }
 
     return {
@@ -555,6 +624,13 @@ export async function runCoverageAction(
         before_urls: beforeUrls,
       },
     };
+  }
+
+  if (action === "coverage_refresh") {
+    const productId = String(body.product_id ?? "").trim();
+    if (!productId) return refuse("missing_product_id", "product_id is required.");
+    const needsImage = await refreshNeedsImageItem(service, productId, now);
+    return { status: 200, body: { ok: true, mode: "image_auto", action, product_id: productId, needs_image: needsImage } };
   }
 
   return refuse("unknown_action", `Unknown coverage action: ${action}`);

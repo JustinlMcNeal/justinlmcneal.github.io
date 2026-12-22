@@ -31,7 +31,7 @@ export function photoCoverageDetailHtml(row, stateMap = {}) {
 
   const head =
     '<div class="flex flex-wrap items-center justify-between gap-2 text-xs">' +
-      '<span class="font-bold uppercase tracking-wide text-gray-900">Missing required shots (' + esc(b.present ?? 0) + " of " + esc(b.required ?? shots.length) + ")</span>" +
+      '<span class="font-bold uppercase tracking-wide text-gray-900">Missing required shots (<span data-pc-count>' + esc(b.present ?? 0) + "</span> of " + esc(b.required ?? shots.length) + ")</span>" +
       '<span class="font-mono text-[11px] text-gray-600">' + esc(b.live_count ?? 0) + " of " + esc(b.slot_max ?? 24) + " slots</span>" +
     "</div>";
 
@@ -102,7 +102,7 @@ export function photoCoverageDetailHtml(row, stateMap = {}) {
     );
   }).join("");
 
-  return '<div class="space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-2" data-pc-panel>' + head + cards + "</div>";
+  return '<div class="space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-2" data-pc-panel data-pc-required="' + esc(b.required ?? shots.length) + '">' + head + cards + "</div>";
 }
 
 /** brain-safe-act result; on a non-2xx, supabase-js leaves data null and keeps the JSON body on error.context. */
@@ -112,6 +112,25 @@ async function invokeSafeAct(sb, body) {
   let detail = null;
   try { detail = await error.context?.json?.(); } catch { detail = null; }
   return { data: detail, failed: true, reason: detail?.reason || detail?.error || error.message || "Request failed" };
+}
+
+const DONE_HTML = '<div class="rounded border border-emerald-300 bg-emerald-50 p-2 text-xs font-semibold text-emerald-900" data-pc-done>All missing shots are done — nothing more needed here. This moves to Happened on refresh.</div>';
+
+/** Remove a finished shot card after a short confirmation; when none are left, the item is complete. */
+function finishShot(card, note, needsImage) {
+  const panel = card.closest("[data-pc-panel]");
+  const msg = card.querySelector("[data-pc-msg]");
+  if (msg) msg.innerHTML = note;
+  card.querySelectorAll("button, input, select").forEach((el) => { el.disabled = true; });
+  setTimeout(() => {
+    card.remove();
+    const left = panel ? panel.querySelectorAll("[data-pc-shot]").length : 0;
+    const count = panel?.querySelector("[data-pc-count]");
+    if (count && panel.dataset.pcRequired) {
+      count.textContent = String(Math.max(0, Number(panel.dataset.pcRequired) - left));
+    }
+    if (panel && (left === 0 || needsImage?.closed)) panel.innerHTML = DONE_HTML;
+  }, 1500);
 }
 
 function fileToBase64(file) {
@@ -197,11 +216,13 @@ export function bindPhotoCoverageHandlers(panel, sb) {
         set_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }, { onConflict: "product_id,shot_type" });
-      if (msg) {
-        msg.innerHTML = error
-          ? '<p class="rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-800">' + esc(error.message || "Failed") + "</p>"
-          : '<p class="rounded bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-700" data-pc-status="not_applicable">Marked not applicable — will not ask again.</p>';
+      if (error) {
+        if (msg) msg.innerHTML = '<p class="rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-800">' + esc(error.message || "Failed") + "</p>";
+        naBtn.disabled = false;
+        return;
       }
+      const { data } = await invokeSafeAct(sb, { mode: "image_auto", action: "coverage_refresh", product_id: productId });
+      finishShot(card, '<p class="rounded bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-700" data-pc-status="not_applicable">Marked not applicable — will not ask again.</p>', data?.needs_image);
       return;
     }
 
@@ -231,19 +252,14 @@ export function bindPhotoCoverageHandlers(panel, sb) {
         if (failed) {
           if (msg) msg.innerHTML = '<p class="rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-800">' + esc(reason || "Upload refused") + "</p>";
         } else if (data.added) {
-          if (msg) {
-            msg.innerHTML = '<div class="flex flex-wrap items-center gap-2 rounded bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-900" data-pc-status="added">' +
-              '<span>Added to live eBay listing</span>' +
-              (data.act_log_id ? '<button type="button" data-pc-undo="' + esc(data.act_log_id) + '" class="rounded border border-black bg-white px-2 py-0.5 text-[11px] font-bold uppercase text-black">Undo</button>' : "") +
-            "</div>";
-          }
+          finishShot(card, '<p class="rounded bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-900" data-pc-status="added">Added to live eBay listing ✓</p>', data.needs_image);
         } else {
-          if (msg) msg.innerHTML = '<p class="rounded bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900" data-pc-status="queued">Queued — will add automatically after the open experiment closes.</p>';
+          finishShot(card, '<p class="rounded bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900" data-pc-status="queued">Saved — will add automatically after the open experiment closes.</p>', data.needs_image);
         }
       } catch (e) {
         if (msg) msg.innerHTML = '<p class="rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-800">' + esc(e.message || e) + "</p>";
       } finally {
-        upBtn.disabled = false;
+        if (!card.querySelector("[data-pc-status]")) upBtn.disabled = false;
       }
       return;
     }
