@@ -24,6 +24,8 @@ import {
   isProposeEndCooldownActive,
   siteFireSaleOption,
   buildProposeEndPackage,
+  isStuckReviveHandoffSlot,
+  reviveHandoffDeclined,
   HUMAN_END_NOTICE,
 } from "../../supabase/functions/_shared/brainReviveCore.ts";
 
@@ -487,6 +489,40 @@ check("30d dismiss cooldown blocks propose_end; expires after 30d", () => {
   assert.equal(blocked.reason, "dismiss_cooldown");
   assert.equal(buildProposeEndPackage({ ...base, last_propose_end_dismissed_at: ago(31) }).ok, true);
 });
+
+
+// Stuck auto-handoff slots (KK-0002 Dec 16-22): released as skipped, never left locking the SKU.
+const reviveCtx = { sku: "KK-0002", ebay_price_cents: 1997, cpi: goodCpi, current_ad_rate: null, bundle_rules: [], season: null, reviews: [] };
+check("stuck handoff slot: proposed auto_handoff revive slot older than 3d is stuck", () => {
+  const slot = { status: "proposed", created_at: ago(5.7), started_at: null, policy_flags: { revive: true, auto_handoff: true, revive_route: "plan54_price_auto_apply" } };
+  assert.equal(isStuckReviveHandoffSlot(slot, NOW), true);
+  assert.equal(isStuckReviveHandoffSlot({ ...slot, created_at: ago(1) }, NOW), false);
+  assert.equal(isStuckReviveHandoffSlot({ ...slot, status: "active" }, NOW), false);
+  assert.equal(isStuckReviveHandoffSlot({ ...slot, started_at: ago(5) }, NOW), false);
+  assert.equal(isStuckReviveHandoffSlot({ ...slot, policy_flags: { revive: true, propose_only: true } }, NOW), false);
+  assert.equal(isStuckReviveHandoffSlot({ ...slot, policy_flags: {} }, NOW), false);
+});
+check("stuck handoff slot released as skipped lets the cycle move to the next lever", () => {
+  const open = { lever: "price", status: "proposed", revive_step: "1", created_at: ago(6), policy_flags: { revive: true, auto_handoff: true } };
+  const base = { sku: "KK-0002", now: NOW, sellable_qty: 3, sales: [], ctx: reviveCtx };
+  const before = resolveNextReviveAction({ ...base, cycle_rows: [open] });
+  assert.equal(before.action, "pause");
+  assert.equal(before.reason, "step_open");
+  const released = { ...open, status: "skipped", closed_reason: "revive_handoff_unapplied", closed_at: NOW };
+  const next = resolveNextReviveAction({ ...base, cycle_rows: [released] });
+  assert.notEqual(next.action, "pause");
+  if (next.action === "propose_step") assert.notEqual(next.lever, "price");
+  console.log("      released slot -> " + next.action + (next.lever ? " " + next.lever : ""));
+});
+check("handoff decline releases price/title/image slots, not applied/timeout/bundle marks", () => {
+  assert.equal(reviveHandoffDeclined("plan54_price_auto_apply", { ok: true, applied: false, refused: true }), true);
+  assert.equal(reviveHandoffDeclined("plan49_listing_auto", { ok: true, applied: false, refused: true }), true);
+  assert.equal(reviveHandoffDeclined("plan51_image_auto", { ok: true, applied: false, refused: true }), true);
+  assert.equal(reviveHandoffDeclined("plan54_price_auto_apply", { ok: true, applied: true, refused: false }), false);
+  assert.equal(reviveHandoffDeclined("plan54_price_auto_apply", { ok: false, applied: false, refused: false }), false);
+  assert.equal(reviveHandoffDeclined("plan54_price_auto_apply", { ok: true, applied: false, refused: false }), false);
+  assert.equal(reviveHandoffDeclined("plan53_bundle_mark", { ok: true, applied: false, refused: true }), false);
+});
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

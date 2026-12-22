@@ -49,6 +49,10 @@ import {
   DAY_MS,
   evaluateReviveEligibility,
   isOpenRow,
+  isStuckReviveHandoffSlot,
+  reviveHandoffDeclined,
+  REVIVE_HANDOFF_DECLINED,
+  REVIVE_HANDOFF_UNAPPLIED,
   landedCpi,
   type LandedCpi,
   parseReviveStep,
@@ -128,7 +132,7 @@ export type ReviveHandoffRequest = {
 };
 
 /** ok = the optimizer answered (a refusal is ok); applied = it wrote the change. */
-export type ReviveHandoffResult = { ok: boolean; applied: boolean; code: string };
+export type ReviveHandoffResult = { ok: boolean; applied: boolean; code: string; refused?: boolean };
 
 export type ReviveHandoff = (req: ReviveHandoffRequest) => Promise<ReviveHandoffResult>;
 
@@ -137,7 +141,7 @@ export type ReviveSourceStatus = "ok" | "missing" | "error";
 export type RevivePreviewItem = {
   sku: string;
   cycle_key: string;
-  kind: "propose_step" | "propose_end" | "graduate" | "handoff" | "handoff_step" | "optimizer_off";
+  kind: "propose_step" | "propose_end" | "graduate" | "handoff" | "handoff_step" | "optimizer_off" | "release_stuck_slot";
   route?: string;
   handoff?: ReviveHandoffResult | null;
   step?: number;
@@ -638,6 +642,26 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
   const flags: ReviveAutoFlags = isTest ? {} : (opts.flags ?? {});
   const handoff = isTest ? null : (opts.handoff ?? null);
   const actionKeys = new Set<string>();
+  // Release an unapplied auto-handoff slot as skipped so the cycle is not locked open.
+  const releaseSlot = async (item: RevivePreviewItem, experimentId: string | null, reason: string): Promise<void> => {
+    if (!experimentId || dryRun) return;
+    const { data, error } = await service
+      .from("brain_experiments")
+      .update({ status: "skipped", closed_reason: reason, status_note: reason + (item.handoff?.code ? ": " + item.handoff.code.slice(0, 120) : ""), closed_at: nowIso })
+      .eq("id", experimentId)
+      .eq("status", "proposed")
+      .is("started_at", null)
+      .eq("is_test", isTest)
+      .select("id");
+    if (error) {
+      item.note = "slot_release_failed: " + errText(error).slice(0, 120);
+      return;
+    }
+    if (Array.isArray(data) && data.length) {
+      item.note = "slot_released:" + reason;
+      result.rows_written += 1;
+    }
+  };
   const callHandoff = async (item: RevivePreviewItem, req: ReviveHandoffRequest): Promise<void> => {
     if (!handoff) {
       item.note = "handoff_unavailable";
@@ -654,6 +678,7 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
       result.handoffs += 1;
       result.handoff_failures.push(req.sku + " " + req.lever + " handoff_threw: " + errText(e).slice(0, 200));
     }
+    if (reviveHandoffDeclined(req.route.route, item.handoff)) await releaseSlot(item, req.experiment_id, REVIVE_HANDOFF_DECLINED);
   };
 
   // ---- Required sources (throw: caller fails open around the whole pass) ----
@@ -813,6 +838,22 @@ export async function runRevivePass(service: SupabaseClient, opts: RevivePassOpt
     const seasonal = r.seasonal === true || r.is_seasonal === true ? true : r.seasonal === false || r.is_seasonal === false ? false : null;
     const inSeason = r.in_season === true || r.is_in_season === true ? true : r.in_season === false || r.is_in_season === false ? false : null;
     seasonBy.set(sku, { seasonal: seasonal ?? true, in_season: inSeason });
+  }
+
+  // Release stuck auto-handoff slots (proposed, never activated, older than REVIVE_HANDOFF_SLOT_MAX_DAYS)
+  // as skipped before the state machine runs, so the cycle can move to its next lever.
+  for (const r of experimentRows) {
+    if (!isStuckReviveHandoffSlot({ status: String(r.status ?? ""), policy_flags: (r.policy_flags ?? {}) as Record<string, unknown>, created_at: str(r.created_at), started_at: str(r.started_at) }, now)) continue;
+    const item: RevivePreviewItem = { sku: str(r.sku) ?? "", cycle_key: cycleKeyOf(r) ?? "", kind: "release_stuck_slot", lever: String(r.lever ?? ""), ebay_score: null, skips: [], written: false, experiment_id: str(r.id), note: "stuck_handoff_slot" };
+    result.items.push(item);
+    if (dryRun) continue;
+    await releaseSlot(item, str(r.id), REVIVE_HANDOFF_UNAPPLIED);
+    if (item.note === "slot_released:" + REVIVE_HANDOFF_UNAPPLIED) {
+      r.status = "skipped";
+      r.closed_reason = REVIVE_HANDOFF_UNAPPLIED;
+      r.closed_at = nowIso;
+      item.written = true;
+    }
   }
 
   // ---- Per-SKU state machine (pure) ----

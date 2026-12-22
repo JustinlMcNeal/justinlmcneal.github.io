@@ -1088,3 +1088,36 @@ export function planReviveBellCollapse(rows: readonly ReviveBellRowLite[] | null
   }
   return { keep, dismiss };
 }
+
+/**
+ * Stuck auto-handoff slot: a revive step handed to an optimizer reserves a proposed
+ * experiment slot. If the optimizer does not apply (hold / refusal / timeout / bundle mark
+ * refused as open_experiment), nothing closed the slot, and an open row pauses the cycle
+ * (step_open), so the SKU stayed locked (KK-0002, Dec 16-22). Such a slot older than
+ * REVIVE_HANDOFF_SLOT_MAX_DAYS is released as skipped (never a try; the cycle moves on).
+ */
+export const REVIVE_HANDOFF_SLOT_MAX_DAYS = 3;
+export const REVIVE_HANDOFF_DECLINED = "revive_handoff_declined";
+export const REVIVE_HANDOFF_UNAPPLIED = "revive_handoff_unapplied";
+
+export function isStuckReviveHandoffSlot(
+  r: Pick<ReviveExperimentRow, "status" | "policy_flags" | "created_at" | "started_at">,
+  now: TimeLike,
+  maxDays: number = REVIVE_HANDOFF_SLOT_MAX_DAYS,
+): boolean {
+  if (String(r.status) !== "proposed") return false;
+  const pf = r.policy_flags ?? {};
+  if (pf.revive !== true || pf.auto_handoff !== true) return false;
+  if (r.started_at) return false;
+  const created = toMs(r.created_at ?? null);
+  const t = toMs(now);
+  if (created === null || t === null) return false;
+  return t - created >= maxDays * DAY_MS;
+}
+
+/** After a handoff call: true when the optimizer answered and declined / held (no write). */
+export function reviveHandoffDeclined(route: string, r: { ok: boolean; applied: boolean; refused?: boolean } | null | undefined): boolean {
+  if (!r || r.applied) return false;
+  if (route === "plan53_bundle_mark") return false; // async mark; the age release handles a refused mark
+  return r.ok === true && r.refused === true;
+}

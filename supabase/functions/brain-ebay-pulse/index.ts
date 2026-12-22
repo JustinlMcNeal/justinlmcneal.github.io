@@ -4225,7 +4225,9 @@ Deno.serve(async (req) => {
             const ok = r.http !== null && r.http < 500 && r.body !== null;
             const applied = ok && !h.dry_run && (r.body?.written === true || r.body?.applied === true);
             const code = String(r.body?.code ?? r.body?.reason ?? r.body?.error ?? r.error ?? (ok ? "ok" : "http_" + r.http)).slice(0, 120);
-            return { ok, applied, code };
+            // A refusal / hold answers HTTP 200 with ok:false; revive releases its unapplied slot then.
+            const refused = ok && r.body?.ok === false && !applied;
+            return { ok, applied, code, refused };
           };
           revive = await runRevivePass(service, { dryRun, includeTest, cap: 5, flags: reviveFlags, handoff: reviveHandoff });
         } catch (e) {
