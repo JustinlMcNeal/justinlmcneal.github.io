@@ -20,7 +20,7 @@ const obj = (v) => {
   try { const o = JSON.parse(v); return o && typeof o === "object" ? o : {}; } catch { return {}; }
 };
 
-const EXP_RE = /^experiment (price|title|image|ads|best_offer|ship_offer|bundle|multi_buy|photo)s? on ([A-Za-z0-9_-]+)\s*:?\s*(.*)$/i;
+const EXP_RE = /^experiment (price|title|image|ads|best_offer|ship_offer|bundle|multi_buy|photo|category)s? on ([A-Za-z0-9_-]+)\s*:?\s*(.*)$/is;
 
 /** { lever, sku, change } when the row is an optimizer experiment-occupancy decision, else null. */
 export function experimentOccupancy(row) {
@@ -32,7 +32,7 @@ export function experimentOccupancy(row) {
 
 const EXP_WORDS = {
   price: "price", title: "title", image: "photo", photo: "photo", ads: "ad rate",
-  best_offer: "Best Offer", ship_offer: "Best Offer", bundle: "bundle discount", multi_buy: "multi-buy",
+  best_offer: "Best Offer", ship_offer: "Best Offer", bundle: "bundle discount", multi_buy: "multi-buy", category: "category",
 };
 
 /** Happened-event title for an experiment-occupancy row, else null. */

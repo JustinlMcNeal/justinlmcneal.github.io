@@ -83,5 +83,9 @@ check("unknown proposed suggestion defaults to needs_me (lock 3)", () => assert.
 check("filterByBucket", () => assert.equal(filterByBucket([exp, P({ lever: "health" })], "notes").length, 1));
 check("activityCopy re-exports activityBucket", () => assert.equal(reExported, activityBucket));
 
+check("multiline description and category experiments -> happened", () => {
+  assert.equal(activityBucket(P({ lever: "title", sku: "KK-0043", title_raw: "Experiment title on KK-0043: description: <h2>Floral</h2>\n<h3>Features</h3>" })), "happened");
+  assert.equal(activityBucket(P({ lever: "category", sku: "KK-0029", title_raw: "Experiment category on KK-0029: 3003 -> 169291" })), "happened");
+});
 console.log(`\n63-activity-choices selftest: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
