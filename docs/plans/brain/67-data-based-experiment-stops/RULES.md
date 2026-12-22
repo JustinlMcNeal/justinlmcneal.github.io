@@ -29,13 +29,13 @@ Sources read: README locks and Phase 1 findings; `supabase/functions/_shared/bra
 | Step | Stop metric (progress since `started_at`) | Target | Judged metric |
 |---|---|---|---|
 | Visibility | days with an impressions row since the change | 14 days of impressions | impressions per day |
-| Click | clicks = Σ daily `impressions` × `click_through_rate` | 40 clicks | CTR = clicks ÷ impressions |
+| Click | clicks = Σ daily `search_views` (`LISTING_VIEWS_SOURCE_SEARCH_RESULTS_PAGE`) | 40 clicks | search CTR = clicks ÷ `search_impressions` |
 | Conversion | Σ daily `views` | 200 views | sales per view (transactions ÷ views) |
 | Money | clicks (same formula) | 40 clicks, plus settlement grace | settled profit per impression |
 
-Daily rows come from `brain_ebay_listing_traffic` (`listing_id`, `product_code`, `metric_date`, `impressions`, `views`, `click_through_rate`, `transactions`). `click_through_rate` is stored as a fraction. The day of `started_at` (ET date) counts as the first after day **(detail)**.
+Daily rows come from `brain_ebay_listing_traffic` (`listing_id`, `product_code`, `metric_date`, `impressions`, `views`, `search_impressions`, `search_views`, `click_through_rate`, `transactions`). `click_through_rate` is stored as a 0..1 search-only fraction. The day of `started_at` (ET date) counts as the first after day **(detail)**.
 
-**Click formula:** `clicks = Σ (impressions_d × click_through_rate_d)` over metric dates from the start date through the last imported date. eBay CTR is search-impression CTR; `views` counts all page views.
+**Click formula:** `clicks = Σ search_views_d` (`LISTING_VIEWS_SOURCE_SEARCH_RESULTS_PAGE`) over metric dates from the start date through the last imported date, and Click-step CTR = `Σ search_views_d ÷ Σ search_impressions_d` (`LISTING_IMPRESSION_SEARCH_RESULTS_PAGE`). Never multiply `TOTAL_IMPRESSION_TOTAL × click_through_rate` (mismatched denominators).
 
 ## 3. Minimum, cap, and nightly decision
 

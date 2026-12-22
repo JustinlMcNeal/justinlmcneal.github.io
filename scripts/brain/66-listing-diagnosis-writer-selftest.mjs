@@ -49,7 +49,7 @@ function sources() {
     units_30d: 2, cohort: "A", best_quartile_ctr: 0.012, site_stock: p.id === "p4" ? 5 : 3,
   }));
   const traffic_days = [];
-  for (const p of products) for (let n = 0; n < 16; n++) traffic_days.push({ listing_id: p.ebay_listing_id, product_code: p.code, metric_date: day(n), impressions: 60, views: 8, click_through_rate: 0.13, transactions: 1 });
+  for (const p of products) for (let n = 0; n < 16; n++) traffic_days.push({ listing_id: p.ebay_listing_id, product_code: p.code, metric_date: day(n), impressions: 60, views: 8, search_impressions: 60, search_views: 8, click_through_rate: 0.13, transactions: 1 });
   return {
     products, variants, listing_health, visibility,
     visibility_findings: [],

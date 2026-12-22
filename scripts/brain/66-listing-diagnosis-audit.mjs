@@ -39,7 +39,7 @@ try {
     visibility: await q("select sku, listing_id, impressions_30d, views_30d, ctr_30d, transactions_30d, units_30d, cohort, best_quartile_ctr, site_stock from v_brain_visibility_triage"),
     visibility_findings: await q("select sku, cause, status from brain_visibility_findings where status in ('open','handed_off')"),
     traffic_summary: await q("select scope, product_code, ebay_impressions_30d, ebay_views_30d from v_brain_traffic_summary where scope = 'product'"),
-    traffic_days: await q("select listing_id, product_code, metric_date::text as metric_date, impressions, views, click_through_rate, transactions from brain_ebay_listing_traffic where metric_date >= $1", [since]),
+    traffic_days: await q("select listing_id, product_code, metric_date::text as metric_date, impressions, views, search_impressions, search_views, click_through_rate, transactions from brain_ebay_listing_traffic where metric_date >= $1", [since]),
     scores: await q("select sku, platform, state, score from brain_sku_scores where platform = 'ebay'"),
     label_cost: await q("select sku, avg_label_cents, product_weight_g from v_brain_label_cost"),
     profit_unit: await q("select sku, channel, profit_per_unit_cents, settled_units from v_brain_sku_profit_unit"),

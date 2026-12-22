@@ -320,7 +320,7 @@ export async function checkStartGate(sb: ReadClient, input: {
     const keys = [...new Set([sku, p?.code, p?.ebay_sku].filter((x): x is string => !!x))];
     const since = addDays(etDate(input.now ?? new Date()), -16);
     const t = await sb.from("brain_ebay_listing_traffic")
-      .select("listing_id, product_code, metric_date, impressions, views, click_through_rate, transactions")
+      .select("listing_id, product_code, metric_date, impressions, views, search_impressions, search_views, click_through_rate, transactions")
       .gte("metric_date", since);
     if (t.error) throw new Error(t.error.message ?? "traffic");
     const all = (Array.isArray(t.data) ? t.data : []) as Array<TrafficDay & { listing_id?: string | null; product_code?: string | null }>;

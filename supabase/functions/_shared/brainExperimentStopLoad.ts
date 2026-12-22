@@ -109,7 +109,7 @@ export async function loadStopInputs(sb: ReadClient, input: LoadInput): Promise<
   const readFrom = addDays(startDate, -(60 + 30));
   const traffic = await rows<TrafficRow>(
     sb.from("brain_ebay_listing_traffic")
-      .select("listing_id, product_code, metric_date, impressions, views, click_through_rate, transactions")
+      .select("listing_id, product_code, metric_date, impressions, views, search_impressions, search_views, click_through_rate, transactions")
       .gte("metric_date", readFrom),
     "traffic",
   );
@@ -234,21 +234,25 @@ export async function loadStopInputs(sb: ReadClient, input: LoadInput): Promise<
     }
     // Pool by summing per date across members.
     const sumByDate = (from: string, to: string): PeriodTotals => {
-      const agg = new Map<string, { metric_date: string; impressions: number; views: number; transactions: number; clicks: number }>();
+      const agg = new Map<string, { metric_date: string; impressions: number; views: number; transactions: number; search_impressions: number; search_views: number }>();
       for (const m of group.members) {
         for (const r of memberRows[m] ?? []) {
           if (r.metric_date < from || r.metric_date > to) continue;
-          const a = agg.get(r.metric_date) ?? { metric_date: r.metric_date, impressions: 0, views: 0, transactions: 0, clicks: 0 };
-          const imp = Number(r.impressions) || 0;
-          a.impressions += imp;
-          a.clicks += imp * (Number(r.click_through_rate) || 0);
+          const a = agg.get(r.metric_date) ?? { metric_date: r.metric_date, impressions: 0, views: 0, transactions: 0, search_impressions: 0, search_views: 0 };
+          a.impressions += Number(r.impressions) || 0;
           a.views += Number(r.views) || 0;
           a.transactions += Number(r.transactions) || 0;
+          const sImp = Number(r.search_impressions) || 0;
+          a.search_impressions += sImp;
+          if (r.search_views !== null && r.search_views !== undefined) {
+            a.search_views += Number(r.search_views) || 0;
+          } else if (r.search_impressions !== null && r.search_impressions !== undefined) {
+            a.search_views += sImp * (Number(r.click_through_rate) || 0);
+          }
           agg.set(r.metric_date, a);
         }
       }
-      const t = sumTraffic([...agg.values()].map((a) => ({ ...a, click_through_rate: a.impressions > 0 ? a.clicks / a.impressions : 0 })), from, to);
-      return t;
+      return sumTraffic([...agg.values()], from, to);
     };
     groupBefore = sumByDate(beforeFrom, beforeTo);
     groupAfter = sumByDate(startDate, afterTo);

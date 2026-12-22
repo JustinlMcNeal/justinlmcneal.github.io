@@ -12,12 +12,20 @@ export const ANALYTICS_SCOPE = "https://api.ebay.com/oauth/api_scope/sell.analyt
 export const TRAFFIC_METRICS = [
   "TOTAL_IMPRESSION_TOTAL",
   "LISTING_VIEWS_TOTAL",
+  "LISTING_IMPRESSION_SEARCH_RESULTS_PAGE",
+  "LISTING_VIEWS_SOURCE_SEARCH_RESULTS_PAGE",
   "CLICK_THROUGH_RATE",
   "SALES_CONVERSION_RATE",
   "TRANSACTION",
 ] as const;
 
-const COUNT_METRICS = new Set(["TOTAL_IMPRESSION_TOTAL", "LISTING_VIEWS_TOTAL", "TRANSACTION"]);
+const COUNT_METRICS = new Set([
+  "TOTAL_IMPRESSION_TOTAL",
+  "LISTING_VIEWS_TOTAL",
+  "LISTING_IMPRESSION_SEARCH_RESULTS_PAGE",
+  "LISTING_VIEWS_SOURCE_SEARCH_RESULTS_PAGE",
+  "TRANSACTION",
+]);
 
 export type TrafficRow = {
   listing_id: string;
@@ -25,6 +33,8 @@ export type TrafficRow = {
   metric_date: string; // YYYY-MM-DD (Eastern metric day)
   impressions: number;
   views: number;
+  search_impressions: number;
+  search_views: number;
   click_through_rate: number | null;
   sales_conversion_rate: number | null;
   transactions: number;
@@ -115,6 +125,8 @@ export function parseTrafficReport(
       metric_date: metricDate,
       impressions: count("TOTAL_IMPRESSION_TOTAL"),
       views: count("LISTING_VIEWS_TOTAL"),
+      search_impressions: count("LISTING_IMPRESSION_SEARCH_RESULTS_PAGE"),
+      search_views: count("LISTING_VIEWS_SOURCE_SEARCH_RESULTS_PAGE"),
       click_through_rate: vals["CLICK_THROUGH_RATE"] ?? null,
       sales_conversion_rate: vals["SALES_CONVERSION_RATE"] ?? null,
       transactions: count("TRANSACTION"),

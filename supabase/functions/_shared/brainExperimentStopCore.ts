@@ -36,11 +36,13 @@ export type ChangeKind =
   | "price" | "ads" | "bundle" | "ship_offer" | "multi_buy"
   | "retired_photo" | "v1" | "unknown";
 
-/** Daily row from brain_ebay_listing_traffic (click_through_rate is a fraction). */
+/** Daily row from brain_ebay_listing_traffic (search_views/search_impressions are search-only counts; click_through_rate is a 0..1 search-only fraction). */
 export interface TrafficDay {
   metric_date: string;
   impressions?: number | string | null;
   views?: number | string | null;
+  search_impressions?: number | string | null;
+  search_views?: number | string | null;
   click_through_rate?: number | string | null;
   transactions?: number | string | null;
 }
@@ -49,6 +51,7 @@ export interface PeriodTotals {
   days: number;
   impression_days: number;
   impressions: number;
+  search_impressions: number;
   clicks: number;
   views: number;
   transactions: number;
@@ -228,7 +231,7 @@ export function v2Window(startedAt: string | number | Date): {
 // ------------------------------------------------------------------
 
 export function emptyTotals(): PeriodTotals {
-  return { days: 0, impression_days: 0, impressions: 0, clicks: 0, views: 0, transactions: 0, profit_cents: null };
+  return { days: 0, impression_days: 0, impressions: 0, search_impressions: 0, clicks: 0, views: 0, transactions: 0, profit_cents: null };
 }
 
 /** Sum rows with from <= metric_date <= to (inclusive). */
@@ -240,8 +243,14 @@ export function sumTraffic(rows: readonly TrafficDay[], from: string, to: string
     if (!d || d < from || d > to) continue;
     seen.add(d);
     const imp = num(r.impressions);
+    const searchImp = num(r.search_impressions);
     t.impressions += imp;
-    t.clicks += imp * num(r.click_through_rate);
+    t.search_impressions += searchImp;
+    if (r.search_views !== null && r.search_views !== undefined) {
+      t.clicks += num(r.search_views);
+    } else if (r.search_impressions !== null && r.search_impressions !== undefined) {
+      t.clicks += searchImp * num(r.click_through_rate);
+    }
     t.views += num(r.views);
     t.transactions += num(r.transactions);
     if (r.impressions !== null && r.impressions !== undefined) t.impression_days += 1;
@@ -420,7 +429,7 @@ export function pickComparisonGroup(
 export function judgedValue(step: FunnelStep, t: PeriodTotals): number | null {
   switch (step) {
     case "visibility": return t.impression_days > 0 ? t.impressions / t.impression_days : (t.days > 0 ? t.impressions / t.days : null);
-    case "click": return t.impressions > 0 ? t.clicks / t.impressions : null;
+    case "click": return t.search_impressions > 0 ? t.clicks / t.search_impressions : null;
     case "conversion": return t.views > 0 ? t.transactions / t.views : null;
     case "money": return t.impressions > 0 && t.profit_cents != null ? t.profit_cents / t.impressions : null;
   }

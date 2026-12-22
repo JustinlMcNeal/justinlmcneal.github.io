@@ -37,7 +37,10 @@ function days(from, n, f) {
   for (let i = 0; i < n; i++) {
     const d = S.addDays(from, i);
     const v = typeof f === "function" ? f(i, d) : f;
-    out.push({ metric_date: d, impressions: 0, views: 0, click_through_rate: 0, transactions: 0, ...v });
+    const row = { metric_date: d, impressions: 0, views: 0, click_through_rate: 0, transactions: 0, ...v };
+    if (row.search_impressions === undefined) row.search_impressions = row.impressions;
+    if (row.search_views === undefined) row.search_views = row.search_impressions * (row.click_through_rate || 0);
+    out.push(row);
   }
   return out;
 }
@@ -87,6 +90,12 @@ check("ET date and v2 window", () => {
 check("clicks = sum impressions x CTR; views; impression days", () => {
   const rows = days("2026-12-14", 3, { impressions: 1000, click_through_rate: 0.012, views: 30, transactions: 1 });
   const t = S.sumTraffic(rows, "2026-12-14", "2026-12-16");
+  // Regression: KK_0064 denominator-mismatch bug (TOTAL_IMPRESSION_TOTAL=440 vs search_impressions=8, search_views=1, CTR=0.13)
+  const kk64 = S.sumTraffic([{ metric_date: "2026-12-19", impressions: 440, views: 1, search_impressions: 8, search_views: 1, click_through_rate: 0.13, transactions: 0 }], "2026-12-19", "2026-12-19");
+  eq(kk64.clicks, 1); eq(kk64.search_impressions, 8);
+  eq(S.judgedValue("click", kk64), 1 / 8);
+  const noSearch = S.sumTraffic([{ metric_date: "2026-12-19", impressions: 440, views: 1, search_impressions: null, search_views: null, click_through_rate: 0.13, transactions: 0 }], "2026-12-19", "2026-12-19");
+  eq(noSearch.clicks, 0); eq(S.judgedValue("click", noSearch), null);
   eq(t.clicks, 36); eq(t.views, 90); eq(t.impression_days, 3); eq(t.transactions, 3);
   eq(S.stopProgress("clicks", t), 36);
 });
@@ -111,8 +120,8 @@ check("busy keep at day 7: target met after min -> judge -> keep target_keep (+4
   const lb = S.sumTraffic(busyRows, base.from, base.to);
   const la = S.sumTraffic(busyRows, after.from, after.to);
   // group: 5 unchanged listings, CTR 1.20% -> 1.26%
-  const gb = { ...S.emptyTotals(), impressions: 5000, clicks: 60 };
-  const ga = { ...S.emptyTotals(), impressions: 5000, clicks: 63 };
+  const gb = { ...S.emptyTotals(), impressions: 5000, search_impressions: 5000, clicks: 60 };
+  const ga = { ...S.emptyTotals(), impressions: 5000, search_impressions: 5000, clicks: 63 };
   const adj = S.adjustedLift({ step: "click", listing_before: lb, listing_after: la, group_before: gb, group_after: ga });
   if (!near(adj.adjusted_lift, 0.4286, 0.001)) throw new Error("lift " + adj.adjusted_lift);
   const j = S.judgeV2({ kind: "title", adjusted_lift: adj.adjusted_lift, profit_per_unit_cents: 300 });
@@ -174,10 +183,10 @@ check("harm passthrough and negative profit per unit revert", () => {
 
 // ---- REQUIRED: comparison cancels a sitewide drop ----
 check("comparison cancels a sitewide drop: listing -10%, group -35% -> adjusted +38.5% keep", () => {
-  const lb = { ...S.emptyTotals(), impressions: 10000, clicks: 100 };
-  const la = { ...S.emptyTotals(), impressions: 10000, clicks: 90 };
-  const gb = { ...S.emptyTotals(), impressions: 20000, clicks: 200 };
-  const ga = { ...S.emptyTotals(), impressions: 20000, clicks: 130 };
+  const lb = { ...S.emptyTotals(), impressions: 10000, search_impressions: 10000, clicks: 100 };
+  const la = { ...S.emptyTotals(), impressions: 10000, search_impressions: 10000, clicks: 90 };
+  const gb = { ...S.emptyTotals(), impressions: 20000, search_impressions: 20000, clicks: 200 };
+  const ga = { ...S.emptyTotals(), impressions: 20000, search_impressions: 20000, clicks: 130 };
   const adj = S.adjustedLift({ step: "click", listing_before: lb, listing_after: la, group_before: gb, group_after: ga });
   if (!near(adj.listing_ratio, 0.9)) throw new Error("ratio " + adj.listing_ratio);
   if (!near(adj.adjusted_lift, 0.9 / 0.65 - 1, 1e-4)) throw new Error("lift " + adj.adjusted_lift);
@@ -188,8 +197,8 @@ check("comparison cancels a sitewide drop: listing -10%, group -35% -> adjusted 
 
 // ---- REQUIRED: no-group fallback ----
 check("no-group fallback uses raw ratio and notes 'no comparison group'", () => {
-  const lb = { ...S.emptyTotals(), impressions: 10000, clicks: 100 };
-  const la = { ...S.emptyTotals(), impressions: 10000, clicks: 140 };
+  const lb = { ...S.emptyTotals(), impressions: 10000, search_impressions: 10000, clicks: 100 };
+  const la = { ...S.emptyTotals(), impressions: 10000, search_impressions: 10000, clicks: 140 };
   const adj = S.adjustedLift({ step: "click", listing_before: lb, listing_after: la });
   eq(adj.no_comparison_group, true);
   if (!near(adj.adjusted_lift, 0.4)) throw new Error("lift " + adj.adjusted_lift);
@@ -382,7 +391,12 @@ const isoDay = (d, h = "17:00:00") => d + "T" + h + ".000Z";
 // traffic for listing id from date range
 function trf(lid, code, from, n, v) {
   const out = [];
-  for (let i = 0; i < n; i++) out.push({ listing_id: lid, product_code: code, metric_date: S.addDays(from, i), impressions: 0, views: 0, click_through_rate: 0, transactions: 0, ...(typeof v === "function" ? v(i) : v) });
+  for (let i = 0; i < n; i++) {
+    const row = { listing_id: lid, product_code: code, metric_date: S.addDays(from, i), impressions: 0, views: 0, click_through_rate: 0, transactions: 0, ...(typeof v === "function" ? v(i) : v) };
+    if (row.search_impressions === undefined) row.search_impressions = row.impressions;
+    if (row.search_views === undefined) row.search_views = row.search_impressions * (row.click_through_rate || 0);
+    out.push(row);
+  }
   return out;
 }
 const prod = (id, code, extra = {}) => ({ id, code, ebay_sku: code, ebay_listing_id: "L" + id, ebay_category_id: "45237", ebay_status: "active", ebay_do_not_list: false, site_only_backorder: false, ...extra });

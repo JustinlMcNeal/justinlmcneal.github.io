@@ -372,7 +372,7 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
         read(sb, "v_brain_visibility_triage", "sku, listing_id, impressions_30d, views_30d, ctr_30d, transactions_30d, units_30d, cohort, best_quartile_ctr, site_stock"),
         read(sb, "brain_visibility_findings", "sku, cause, status", (q) => q.in("status", ["open", "handed_off"])),
         read(sb, "v_brain_traffic_summary", "scope, product_code, ebay_impressions_30d, ebay_views_30d", (q) => q.eq("scope", "product")),
-        read(sb, "brain_ebay_listing_traffic", "listing_id, product_code, metric_date, impressions, views, click_through_rate, transactions", (q) => q.gte("metric_date", since)),
+        read(sb, "brain_ebay_listing_traffic", "listing_id, product_code, metric_date, impressions, views, search_impressions, search_views, click_through_rate, transactions", (q) => q.gte("metric_date", since)),
         read(sb, "brain_sku_scores", "sku, platform, state, score", (q) => q.eq("platform", "ebay")),
         read(sb, "v_brain_label_cost", "sku, avg_label_cents, product_weight_g"),
         read(sb, "v_brain_sku_profit_unit", "sku, channel, profit_per_unit_cents, settled_units"),

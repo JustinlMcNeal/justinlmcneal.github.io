@@ -20,7 +20,7 @@ ok("no fetch call (no live API)", !/\bfetch\s*\(/.test(src));
 
 // Metric names
 ok("requests TOTAL_IMPRESSION_TOTAL", m.TRAFFIC_METRICS.includes("TOTAL_IMPRESSION_TOTAL"));
-ok("requests all five locked metrics", ["TOTAL_IMPRESSION_TOTAL","LISTING_VIEWS_TOTAL","CLICK_THROUGH_RATE","SALES_CONVERSION_RATE","TRANSACTION"].every((k) => m.TRAFFIC_METRICS.includes(k)) && m.TRAFFIC_METRICS.length === 5);
+ok("requests all seven metrics including search impressions/views", ["TOTAL_IMPRESSION_TOTAL","LISTING_VIEWS_TOTAL","LISTING_IMPRESSION_SEARCH_RESULTS_PAGE","LISTING_VIEWS_SOURCE_SEARCH_RESULTS_PAGE","CLICK_THROUGH_RATE","SALES_CONVERSION_RATE","TRANSACTION"].every((k) => m.TRAFFIC_METRICS.includes(k)) && m.TRAFFIC_METRICS.length === 7);
 
 // Query
 const q = m.buildTrafficQuery("2026-12-13");
@@ -47,15 +47,18 @@ const report = {
     metrics: [
       { key: "TRANSACTION" }, { key: "CLICK_THROUGH_RATE" }, { key: "TOTAL_IMPRESSION_TOTAL" },
       { key: "SALES_CONVERSION_RATE" }, { key: "LISTING_VIEWS_TOTAL" },
+      { key: "LISTING_IMPRESSION_SEARCH_RESULTS_PAGE" }, { key: "LISTING_VIEWS_SOURCE_SEARCH_RESULTS_PAGE" },
     ],
   },
   records: [
     { dimensionValues: [{ value: "377130200759", applicable: true }],
       metricValues: [{ value: 3, applicable: true }, { value: 0.032, applicable: true }, { value: 1200, applicable: true },
-                     { value: 0.021, applicable: true }, { value: 142, applicable: true }] },
+                     { value: 0.021, applicable: true }, { value: 142, applicable: true },
+                     { value: 500, applicable: true }, { value: 16, applicable: true }] },
     { dimensionValues: [{ value: "999", applicable: true }],
       metricValues: [{ value: 0, applicable: false }, { value: 0.5, applicable: false }, { value: "40", applicable: true },
-                     { value: null, applicable: true }, { value: 7, applicable: false }] },
+                     { value: null, applicable: true }, { value: 7, applicable: false },
+                     { value: 10, applicable: false }, { value: 2, applicable: false }] },
     { dimensionValues: [{ value: "", applicable: true }], metricValues: [] },
   ],
 };
@@ -64,6 +67,8 @@ ok("skips empty listing id", rows.length === 2);
 const a = rows[0], b = rows[1];
 ok("positional: impressions", a.impressions === 1200);
 ok("positional: views", a.views === 142);
+ok("positional: search_impressions", a.search_impressions === 500);
+ok("positional: search_views", a.search_views === 16);
 ok("positional: ctr", a.click_through_rate === 0.032);
 ok("positional: conversion", a.sales_conversion_rate === 0.021);
 ok("positional: transactions", a.transactions === 3);
@@ -71,7 +76,7 @@ ok("metric_date YYYY-MM-DD", a.metric_date === "2026-12-13");
 ok("maps listing id to product code", a.product_code === "KK-0100");
 ok("unmapped listing -> null product code", b.product_code === null);
 ok("string number parsed", b.impressions === 40);
-ok("applicable:false count -> 0", b.views === 0 && b.transactions === 0);
+ok("applicable:false count -> 0", b.views === 0 && b.transactions === 0 && b.search_impressions === 0 && b.search_views === 0);
 ok("applicable:false rate -> null", b.click_through_rate === null);
 ok("null rate -> null", b.sales_conversion_rate === null);
 const rows2 = m.parseTrafficReport(report, "2026-12-13", { "999": "KK-0200" });
