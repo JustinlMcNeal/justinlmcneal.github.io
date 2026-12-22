@@ -167,7 +167,8 @@ await check("module: no Deno, node:*, network, or marketplace call", () => {
   if (/Deno\.|from\s+["']node:|fetch\(|ebay\.com|brain-safe-act/.test(SRC)) throw new Error("forbidden token in module");
   const tables = [...SRC.matchAll(/\.from\("([^"]+)"\)/g)].map((m) => m[1]);
   const writes = [...SRC.matchAll(/\.(insert|upsert|update|delete)\(/g)].map((m) => m[1]);
-  eq(writes, ["upsert"]);
+  eq(writes, ["upsert", "delete"]); // delete = prune of stale diagnosis rows for ended listings only
+  if (!SRC.includes("sb.from(DIAGNOSIS_TABLE).delete()")) throw new Error("delete must target the diagnosis table");
   if (!SRC.includes("sb.from(DIAGNOSIS_TABLE).upsert") || !SRC.includes('brain_listing_diagnoses')) throw new Error("diagnosis table missing");
 });
 
@@ -217,7 +218,55 @@ await check("pack: without channel qty the old own-stock 0 still flags; non-bund
   if ("bundle_channel_qty" in only[0]) throw new Error("non-bundle overridden");
 });
 await check("pack: loader reads inventory_bundle_rules + v_inventory_channel_sync_candidates", () => {
-  if (!SRC.includes("inventory_bundle_rules") || !SRC.includes("v_inventory_channel_sync_candidates")) throw new Error("loader missing");
+  if (!SRC.includes("v_inventory_channel_sync_candidates")) throw new Error("loader missing");
+});
+
+// Reserve-buffer + stale ended-row fix (2026-12-22).
+const reserveSources = (stock, reserved, ebayQty) => {
+  const src = sources();
+  src.products = [prod("pr", "KK-9046", "LR")];
+  src.variants = M.applyChannelSellableStock(
+    [{ id: "vr", product_id: "pr", is_active: true, stock, unit_cost_override_cents: null, weight_g_override: null }],
+    [{ variant_id: "vr", available_qty_nonneg: Math.max(0, stock - reserved) }],
+  );
+  src.listing_health = [{ sku: "KK-9046", ebay_status: "active", ebay_listing_id: "LR", cache_available_qty: ebayQty, ebay_units_30d: 0 }];
+  src.visibility = [{ sku: "KK-9046", listing_id: "LR", impressions_30d: 900, views_30d: 12, ctr_30d: 0.0133, transactions_30d: 2, units_30d: 2, cohort: "A", best_quartile_ctr: 0.012, site_stock: stock }];
+  return M.buildListingFacts(src, NOW).find((f) => f.sku === "KK-9046");
+};
+await check("reserve: site 3, 2 reserved, eBay 1 -> expected 1 = eBay 1, not stock_mismatch", () => {
+  const f = reserveSources(3, 2, 1);
+  eq(f.kk_stock, 1);
+  if (D2.diagnoseListing(f).cause === "stock_mismatch") throw new Error("false positive");
+});
+await check("reserve: site 6, 2 reserved, eBay 4 -> not stock_mismatch", () => {
+  const f = reserveSources(6, 2, 4);
+  eq(f.kk_stock, 4);
+  if (D2.diagnoseListing(f).cause === "stock_mismatch") throw new Error("false positive");
+});
+await check("reserve: site 6, 2 reserved, eBay 6 (reserve not applied on eBay) -> still stock_mismatch", () => {
+  eq(D2.diagnoseListing(reserveSources(6, 2, 6)).cause, "stock_mismatch");
+});
+await check("reserve: site 6, 2 reserved, eBay 3 (genuine mismatch) -> still stock_mismatch", () => {
+  eq(D2.diagnoseListing(reserveSources(6, 2, 3)).cause, "stock_mismatch");
+});
+await check("stale rows: live run prunes diag_date rows whose listing id is not an active product listing", async () => {
+  const h = harness();
+  const calls = [];
+  h.io.pruneStaleDiagnoses = async (d, keep) => { calls.push([d, keep]); return 3; };
+  const res = await M.runListingDiagnose(h.io, { dryRun: false, now: NOW });
+  eq(calls.length, 1);
+  eq(calls[0][1].slice().sort(), ["L1", "L2", "L3", "L4", "L5"]);
+  eq(res.body.pruned, 3);
+});
+await check("stale rows: dry run prunes nothing", async () => {
+  const h = harness();
+  let n = 0;
+  h.io.pruneStaleDiagnoses = async () => { n++; return 0; };
+  await M.runListingDiagnose(h.io, { dryRun: true, now: NOW });
+  eq(n, 0);
+});
+await check("stale rows: prune deletes only from brain_listing_diagnoses for the diag_date", () => {
+  if (!/\.delete\(\)\.eq\("diag_date", diagDate\)\.not\("ebay_listing_id", "in", keep\)/.test(SRC)) throw new Error("prune shape");
 });
 
 console.log(out.join("\n"));

@@ -67,6 +67,8 @@ export interface DiagnosisIo {
   loadSources(): Promise<DiagnosisSources>;
   /** Upsert diagnosis rows on (diag_date, ebay_listing_id). Returns rows written. */
   writeDiagnoses(rows: DiagnosisRow[]): Promise<number>;
+  /** Delete rows for diag_date whose listing is no longer active on eBay (keep = active products' listing ids). Optional. */
+  pruneStaleDiagnoses?(diagDate: string, keepListingIds: string[]): Promise<number>;
 }
 
 export interface DiagnosisRow {
@@ -137,6 +139,16 @@ export function applyBundleChannelStock(variants: Row[], bundleVariantIds: Itera
   const qty = new Map<string, number>();
   for (const c of channelRows ?? []) { const k = str(c.variant_id); const n = num(c.available_qty_nonneg); if (k && ids.has(k) && n !== null) qty.set(k, Math.max(0, Math.trunc(n))); }
   return variants.map((v) => { const k = str(v.id); return k && qty.has(k) ? { ...v, bundle_channel_qty: qty.get(k) } : v; });
+}
+
+/**
+ * Reserve-buffer fix: expected eBay qty is the channel sellable qty
+ * (v_inventory_channel_sync_candidates.available_qty_nonneg = on-hand minus active reservations, e.g. the
+ * 2-unit eBay reserve), not raw site stock. Applies to every variant with a channel row; variants without
+ * one keep their own stock. Pure.
+ */
+export function applyChannelSellableStock(variants: Row[], channelRows: Row[]): Row[] {
+  return applyBundleChannelStock(variants, (variants ?? []).map((v) => str(v.id)), channelRows);
 }
 
 /** Build one ListingFacts per active product row from the loaded sources. Pure. */
@@ -470,7 +482,15 @@ export async function runListingDiagnose(io: DiagnosisIo, opts: { dryRun: boolea
     try { written = await io.writeDiagnoses(built.rows); }
     catch (e) { return { http: 500, body: { ok: false, ...base, ...summary, error: "diagnosis_write_failed", detail: String(e instanceof Error ? e.message : e).slice(0, 200), written: 0 } }; }
   }
-  return { http: 200, body: { ok: true, ...base, ...summary, written, diagnoses: built.rows } };
+  // Stale-row fix: a listing that ended after an earlier run keeps its old row for this diag_date (upsert
+  // never deletes). Remove rows whose eBay listing id is not an active product's listing id.
+  let pruned = 0;
+  const keepListingIds = [...new Set((src.products ?? []).filter((p) => str(p.ebay_status) === "active").map((p) => str(p.ebay_listing_id)).filter(Boolean))];
+  if (keepListingIds.length && io.pruneStaleDiagnoses) {
+    try { pruned = await io.pruneStaleDiagnoses(diagDate, keepListingIds); }
+    catch (e) { return { http: 500, body: { ok: false, ...base, ...summary, error: "diagnosis_prune_failed", detail: String(e instanceof Error ? e.message : e).slice(0, 200), written, pruned: 0 } }; }
+  }
+  return { http: 200, body: { ok: true, ...base, ...summary, written, pruned, diagnoses: built.rows } };
 }
 
 async function read(sb: Sb, table: string, cols: string, tweak?: (q: Sb) => Sb): Promise<Row[]> {
@@ -515,15 +535,15 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
         read(sb, "v_brain_search_ctr_benchmark", "basis, group_key, listing_count, p75_search_ctr, pooled_search_ctr, meets_min"),
         read(sb, "brain_experiments", "id, sku, lever, change_text, platform, policy_flags, status, outcome, is_test, closed_at", (q) => q.in("status", [...CLOSED_EXPERIMENT_STATUSES]).eq("is_test", false)),
       ]);
-      // Pack/bundle fix: replace a virtual bundle variant own 0 stock with its component-derived channel qty.
+      // Channel sellable fix: compare eBay qty with reserve-aware sellable qty (plan 48
+      // v_inventory_channel_sync_candidates.available_qty_nonneg). Covers virtual bundles (component-derived
+      // packs) and the eBay reserve held as active inventory_reservations (KK-0046, KK-0067).
       let variantsForFacts = variants;
       try {
-        const vIds = new Set(variants.map((x) => str(x.id)).filter(Boolean));
-        const rules = await read(sb, "inventory_bundle_rules", "bundle_variant_id", (q) => q.eq("rule_type", "virtual_bundle").eq("is_active", true));
-        const bundleIds = [...new Set(rules.map((r) => str(r.bundle_variant_id)).filter((x) => x && vIds.has(x)))];
-        if (bundleIds.length) {
-          const chan = await read(sb, "v_inventory_channel_sync_candidates", "variant_id, available_qty_nonneg", (q) => q.in("variant_id", bundleIds));
-          variantsForFacts = applyBundleChannelStock(variants, bundleIds, chan);
+        const vIds = [...new Set(variants.map((x) => str(x.id)).filter(Boolean))];
+        if (vIds.length) {
+          const chan = await read(sb, "v_inventory_channel_sync_candidates", "variant_id, available_qty_nonneg", (q) => q.in("variant_id", vIds));
+          variantsForFacts = applyChannelSellableStock(variants, chan);
         }
       } catch (_e) { variantsForFacts = variants; }
       // Plan 71: market comps are optional context. If the view or config cannot be read, diagnose without comps.
@@ -546,6 +566,12 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
       const r = await sb.from(DIAGNOSIS_TABLE).upsert(rows, { onConflict: DIAGNOSIS_CONFLICT });
       if (r.error) throw new Error(str(r.error.message ?? r.error));
       return rows.length;
+    },
+    async pruneStaleDiagnoses(diagDate, keepListingIds) {
+      const keep = "(" + keepListingIds.map((x) => '"' + x.replace(/"/g, "") + '"').join(",") + ")";
+      const r = await sb.from(DIAGNOSIS_TABLE).delete().eq("diag_date", diagDate).not("ebay_listing_id", "in", keep).select("id");
+      if (r.error) throw new Error(str(r.error.message ?? r.error));
+      return Array.isArray(r.data) ? r.data.length : 0;
     },
   };
 }
