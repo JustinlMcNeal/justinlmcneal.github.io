@@ -50,6 +50,43 @@ export function diagnosisInputs(rows: readonly Row[] | null | undefined): Diagno
   return out;
 }
 
+/**
+ * Variant SKU -> base product SKU key: KK_0064-PURPLE / KK-0064-PURPLE -> KK-0064.
+ * Only a KK-<digits><optional letter> prefix followed by a -suffix is stripped; other SKUs are unchanged.
+ */
+export function baseSkuKey(s: unknown): string {
+  const k = normKey(s);
+  const mm = /^(KK-\d+[A-Z]?)-.+$/.exec(k);
+  return mm ? mm[1] : k;
+}
+
+/** comps lookup: exact normalized SKU first, then the base product SKU for variant SKUs. */
+export function marketForSku<T>(markets: ReadonlyMap<string, T>, sku: unknown): T | undefined {
+  const k = normKey(sku);
+  const exact = markets.get(k);
+  if (exact) return exact;
+  const base = baseSkuKey(k);
+  return base !== k ? markets.get(base) : undefined;
+}
+
+/**
+ * SKUs to read from v_brain_market_comps_context: each candidate SKU plus its base SKU, in both
+ * "_" and "-" spellings (the view stores KK_0064 for ebay_sku KK_0064-PURPLE, and KK-0066 elsewhere).
+ */
+export function compsQuerySkus(skus: readonly unknown[]): string[] {
+  const out = new Set<string>();
+  for (const s of skus) {
+    const raw = String(s ?? "").trim();
+    if (!raw) continue;
+    for (const v of [raw, normKey(raw), baseSkuKey(raw)]) {
+      out.add(v);
+      out.add(v.replace(/_/g, "-"));
+      out.add(v.replace(/-/g, "_"));
+    }
+  }
+  return [...out];
+}
+
 export interface OfferMarketRow extends OfferMarket { our_landed_cents: number | null; }
 
 /** v_brain_market_comps_context rows -> per-SKU market (median = plan 71 top10_median_landed, cents). */
@@ -108,11 +145,11 @@ export function applyOfferContext(
   const cfg = inputs?.cfg ?? {};
   if (!inputs || cfg.offer_context_enabled !== true) return { candidates, chooser: null, applied: false };
   const markets = inputs.markets;
-  const anyUsable = candidates.some((c) => compsUsable(markets.get(normKey(c.sku)), cfg));
+  const anyUsable = candidates.some((c) => compsUsable(marketForSku(markets, c.sku), cfg));
   if (!anyUsable) return { candidates, chooser: null, applied: false };
   const ordered = orderOfferCandidates(candidates as never, inputs.diagnoses) as unknown as OfferCandidate[];
   const chooser = (c: OfferCandidate): ContextDiscount => {
-    const m = markets.get(normKey(c.sku));
+    const m = marketForSku(markets, c.sku);
     const md = typeof c.markdownPct === "number" && c.markdownPct > 0 ? c.markdownPct : 0;
     const p42 = chooseDiscount(c.listPriceCents, c.floor, md);
     const landed = m?.our_landed_cents ?? Math.floor((c.listPriceCents * (100 - md)) / 100);

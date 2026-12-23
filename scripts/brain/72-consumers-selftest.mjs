@@ -77,6 +77,20 @@ for (const [name, row] of offCases) {
   ok("p42 flag on: floor still holds (no step clears -> below_floor skip as today)", J(r.skipped.map((s) => s.reasons)) === J(base.skipped.map((s) => s.reasons)) && r.planned.length === 0, { base, r });
 }
 
+{
+  const mk = G.marketBySku([mrow("KK_0064", { top10_median_landed: 1300, active_p25_landed: 1084, our_landed_cents: 1045 }), mrow("KK_0066", { active_p25_landed: 1274, our_landed_cents: 1235 })], 7);
+  ok("variant SKU: baseSkuKey KK_0064-PURPLE -> KK-0064; KK-1013 / KK-0016B unchanged", G.baseSkuKey("KK_0064-PURPLE") === "KK-0064" && G.baseSkuKey("KK-1013") === "KK-1013" && G.baseSkuKey("KK-0016B") === "KK-0016B", [G.baseSkuKey("KK_0064-PURPLE"), G.baseSkuKey("KK-1013"), G.baseSkuKey("KK-0016B")]);
+  ok("variant SKU: marketForSku(KK_0064-PURPLE) resolves base comps KK_0064 (p25 1084)", G.marketForSku(mk, "KK_0064-PURPLE")?.p25_landed === 1084 && !mk.has("KK-0064-PURPLE"), G.marketForSku(mk, "KK_0064-PURPLE"));
+  const q = G.compsQuerySkus(["KK_0064-PURPLE", "KK_0066"]);
+  ok("variant SKU: comps query SKUs include base KK_0064 and KK-0064 spellings", q.includes("KK_0064") && q.includes("KK-0064") && q.includes("KK_0066") && q.includes("KK_0064-PURPLE"), q);
+  const vs = [cand("V1", "KK_0064-PURPLE", { listPriceCents: 1045 }), cand("V2", "KK_0066", { listPriceCents: 1235 })];
+  const { r, applied } = planWith(vs, inputs({ offer_context_enabled: true }, [mrow("KK_0064", { top10_median_landed: 1300, active_p25_landed: 1084, our_landed_cents: 1045 }), mrow("KK_0066", { top10_median_landed: 1377, active_p25_landed: 1274, our_landed_cents: 1235 })], []));
+  ok("variant SKU: KK_0064-PURPLE (1045 <= p25 1084 via base KK_0064) skipped context_at_or_below_p25", applied && r.planned.length === 0 && r.skipped.some((x) => x.listingId === "V1" && x.reasons.includes("context_at_or_below_p25")), r);
+  ok("variant SKU: KK_0066 (1235 <= p25 1274) still skipped context_at_or_below_p25", r.skipped.some((x) => x.listingId === "V2" && x.reasons.includes("context_at_or_below_p25")), r.skipped);
+  const ex = G.marketBySku([mrow("KK_0064-PURPLE", { active_p25_landed: 500 }), mrow("KK_0064", { active_p25_landed: 1084 })], 7);
+  ok("variant SKU: exact comps row wins over base row", G.marketForSku(ex, "KK_0064-PURPLE")?.p25_landed === 500, G.marketForSku(ex, "KK_0064-PURPLE"));
+}
+
 // ------------------------------------------------------------------ Plan 54
 const winnerRow = (over = {}) => ({ sku: "KK-0101", ebay_listing_id: "L1", smoothed_search_ctr: 0.05, p75_search_ctr: 0.03, sales_30d: 6, qty_available: 20, organic_rank: 8, organic_rank_date: "2026-12-21", ebay_ad_rate_pct: 4, demand_tier: null, ...over });
 const wIn = (row, over = {}) => ({

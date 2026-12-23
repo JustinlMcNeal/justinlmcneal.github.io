@@ -36,7 +36,7 @@ import {
   resolveMode,
   type SkippedOffer,
 } from "./brainSellerOfferPolicy.ts";
-import { applyOfferContext, diagnosisInputs, marketBySku, offerContextConfigFrom, type OfferContextInputs } from "./growthConsumerCore.ts";
+import { applyOfferContext, compsQuerySkus, diagnosisInputs, marketBySku, offerContextConfigFrom, type OfferContextInputs } from "./growthConsumerCore.ts";
 
 export const SELLER_OFFER_AUTO_MODE = "seller_offer_auto";
 export const SELLER_OFFER_PREVIEW_MODE = "seller_offer_preview";
@@ -117,7 +117,7 @@ async function loadOfferContextInputs(service: Db, candidates: OfferCandidate[])
     const mc = await service.from("brain_market_comps_config").select("max_comps_age_days").eq("id", 1).maybeSingle();
     const maxAge = mc.error ? null : mc.data?.max_comps_age_days ?? null;
     const ids = [...new Set(candidates.map((c) => String(c.listingId)).filter(Boolean))];
-    const skus = [...new Set(candidates.map((c) => String(c.sku)).filter(Boolean))];
+    const skus = compsQuerySkus(candidates.map((c) => String(c.sku)).filter(Boolean));
     if (!ids.length) return null;
     const dg = await service.from("brain_listing_diagnoses").select("diag_date, ebay_listing_id, sku, cause, priority_score, evidence").in("ebay_listing_id", ids).order("diag_date", { ascending: false }).limit(2000);
     if (dg.error) return null;
