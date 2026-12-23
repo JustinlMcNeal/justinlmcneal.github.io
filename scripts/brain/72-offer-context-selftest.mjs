@@ -26,8 +26,31 @@ const diags = [
   { listing_id: "E", cause: "low_conversion", flags: [], priority_score: 80 },
 ];
 const ord = orderOfferCandidates(cands, diags);
-ok("order: low_conversion + ctr_ok only, by priority_score desc", ord.map((c) => c.listingId).join("") === "BA", JSON.stringify(ord.map((c) => c.listingId)));
-ok("order: ranks assigned", ord.length === 2 && ord[0].context_rank === 1 && ord[1].context_rank === 2);
+const ordIds = ord.map((c) => c.listingId).join("");
+ok("order: low_conversion + ctr_ok first (by priority_score desc), then other eligible, non-eligible last", ordIds === "BAECD", ordIds);
+ok("order: nothing dropped (all 5 candidates kept)", ord.length === cands.length, ordIds);
+ok("order: ranks assigned", ord.length === 5 && ord.every((c, i) => c.context_rank === i + 1));
+ok("order: tier not leaked into output", ord.every((c) => !("tier" in c)));
+{
+  const mixed = [
+    { listingId: "H", sku: "KK-H", ebayEligible: true },
+    { listingId: "V", sku: "KK-V", ebayEligible: true },
+    { listingId: "N", sku: "KK-N", ebayEligible: true },
+    { listingId: "L", sku: "KK-L", ebayEligible: true },
+    { listingId: "X", sku: "KK-X", ebayEligible: false },
+  ];
+  const md = [
+    { listing_id: "H", cause: "healthy", priority_score: 3 },
+    { listing_id: "V", cause: "visibility_first", priority_score: 7 },
+    { listing_id: "L", cause: "low_conversion", flags: ["ctr_ok"], priority_score: 1 },
+  ];
+  const mo = orderOfferCandidates(mixed, md).map((c) => c.listingId).join("");
+  ok("order: healthy / visibility_first / no-diagnosis eligible kept, low_conversion+ctr_ok ahead", mo === "LVHNX", mo);
+  const none = orderOfferCandidates(mixed, []).map((c) => c.listingId).join("");
+  ok("order: no low_conversion diagnosis at all -> all eligible still kept", none === "HLNVX", none);
+  const und = orderOfferCandidates([{ listingId: "U", sku: "KK-U" }, { listingId: "W", sku: "KK-W", ebayEligible: true }], []).map((c) => c.listingId);
+  ok("order: undefined ebayEligible sorted last, kept for plan 42 not_ebay_eligible", und.join("") === "WU", und);
+}
 
 // step choice
 const c1 = chooseOfferStep(1200, fresh(), [15, 10, 5], all, on);

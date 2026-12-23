@@ -57,8 +57,10 @@ function isLowConversionCtrOk(d: DiagnosisInput): boolean {
 export interface OrderedOfferCandidate extends OfferCandInput { priority_score: number; context_rank: number; }
 
 /**
- * Keep only candidates that are eBay-eligible and diagnosed low_conversion + ctr_ok; order by plan 70
- * priority_score desc, then listingId (plan 42's tie order). Plan 42 skips are applied by plan 42 itself.
+ * Prioritize, never drop: every candidate is kept so plan 42 planOffers still reports it in planned or skipped.
+ * Order: tier 0 = eBay-eligible and diagnosed low_conversion + ctr_ok, tier 1 = other eBay-eligible listings
+ * (any other cause, or no diagnosis), tier 2 = not eBay-eligible (plan 42 marks not_ebay_eligible); then plan 70
+ * priority_score desc, then listingId (plan 42 tie order). Plan 42 skips are applied by plan 42 itself.
  */
 export function orderOfferCandidates(candidates: readonly OfferCandInput[], diagnoses: readonly DiagnosisInput[] | null | undefined): OrderedOfferCandidate[] {
   const byListing = new Map<string, DiagnosisInput>();
@@ -68,18 +70,16 @@ export function orderOfferCandidates(candidates: readonly OfferCandInput[], diag
     if (id) byListing.set(id, d);
     if (d.sku) bySku.set(String(d.sku).trim().toUpperCase().replace(/_/g, "-"), d);
   }
-  const out: OrderedOfferCandidate[] = [];
+  const out: Array<OrderedOfferCandidate & { tier: number }> = [];
   for (const c of candidates ?? []) {
-    const eligible = c.ebayEligible ?? c.ebay_eligible;
-    if (eligible !== true) continue;
+    const eligible = (c.ebayEligible ?? c.ebay_eligible) === true;
     const id = lid(c);
     const d = (id && byListing.get(id)) || (c.sku ? bySku.get(String(c.sku).trim().toUpperCase().replace(/_/g, "-")) : undefined);
-    if (!d || !isLowConversionCtrOk(d)) continue;
-    out.push({ ...c, priority_score: isNum(d.priority_score) ? d.priority_score : 0, context_rank: 0 });
+    const tier = !eligible ? 2 : d && isLowConversionCtrOk(d) ? 0 : 1;
+    out.push({ ...c, priority_score: d && isNum(d.priority_score) ? d.priority_score : 0, context_rank: 0, tier });
   }
-  out.sort((a, b) => b.priority_score - a.priority_score || lid(a).localeCompare(lid(b)));
-  out.forEach((c, i) => { c.context_rank = i + 1; });
-  return out;
+  out.sort((a, b) => a.tier - b.tier || b.priority_score - a.priority_score || lid(a).localeCompare(lid(b)));
+  return out.map(({ tier: _tier, ...c }, i) => ({ ...c, context_rank: i + 1 }));
 }
 
 export interface OfferMarket {
