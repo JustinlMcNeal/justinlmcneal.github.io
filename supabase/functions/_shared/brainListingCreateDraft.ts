@@ -1,3 +1,4 @@
+import { renderKarryKrazeEbayDescription, KK_EBAY_STORE_URL } from "./ebayDescriptionTheme.ts";
 /**
  * KK Brain listing creation pipeline -- eBay draft builder (brain/28-listing-creation-pipeline phase 6).
  * Pure module: no Deno, no URL imports, no node: imports, no I/O, no network, no eBay calls.
@@ -264,14 +265,12 @@ export function buildListingDraft(input: BuildListingDraftInput): BuildListingDr
 // Listing description (phase 14 fix, 2026-12-13): eBay refuses to publish without a description
 // (errorId 25016). products has no description column, so the text is built from the admin product
 // sections (product_section_items: description, sizing, care), plus condition and a shipping note.
-// Only facts already on the KK product page; no brand or IP claims are added. HTML-escaped, <= 4000 chars.
+// Only facts already on the KK product page; no brand or IP claims are added. HTML-escaped.
+// 2026-12-23: rendered through the shared Karry Kraze theme (_shared/ebayDescriptionTheme.ts): header card,
+// trust strip, highlights (description lines), specs grid (sizing lines), color options, care/shipping.
 // ---------------------------------------------------------------------------
 
-export const EBAY_DESCRIPTION_MAX = 4000;
-
-function escHtml(v: string): string {
-  return v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
+export const EBAY_DESCRIPTION_MAX = 24000;
 
 function sectionLines(sections: DraftSectionRow[] | null | undefined, name: string): string[] {
   return (Array.isArray(sections) ? sections : [])
@@ -281,27 +280,38 @@ function sectionLines(sections: DraftSectionRow[] | null | undefined, name: stri
     .map(({ r }) => str(r.content));
 }
 
-/** Plain, honest HTML description from product sections. Always non-empty (title + condition + shipping). */
+function specFromLine(line: string): { label: string; value: string } {
+  const m = /^([^:]{1,40}):\s*(.+)$/.exec(line);
+  return m ? { label: m[1].trim(), value: m[2].trim() } : { label: "Details", value: line };
+}
+
+/** Karry Kraze themed HTML description from product sections. Always non-empty (title + condition + shipping). */
 export function buildListingDescription(
   product: DraftProductRow | null | undefined,
   sections?: DraftSectionRow[] | null,
   variationValues?: string[] | null,
 ): string {
   const title = str(product?.name) || str(product?.code) || "Item";
-  const features = sectionLines(sections, "description");
+  let features = sectionLines(sections, "description");
   const details = sectionLines(sections, "sizing");
   const care = sectionLines(sections, "care");
   const colors = (Array.isArray(variationValues) ? variationValues : []).map(str).filter(Boolean);
-  const ul = (items: string[]) => "<ul>" + items.map((x) => "<li>" + escHtml(x) + "</li>").join("") + "</ul>";
-  const parts: string[] = ["<h2>" + escHtml(title) + "</h2>"];
-  if (features.length) parts.push("<h3>Features</h3>" + ul(features));
-  if (colors.length) parts.push("<h3>Available colors</h3><p>" + escHtml(colors.join(", ")) + ". Choose your color from the menu.</p>");
-  if (details.length) parts.push("<h3>Details</h3>" + ul(details));
-  if (care.length) parts.push("<h3>Care</h3>" + ul(care));
-  parts.push("<h3>Condition</h3><p>New.</p>");
-  parts.push("<h3>Shipping</h3><p>Ships from the United States. Handling time and shipping options are shown in the shipping section of this listing.</p>");
-  let html = parts.join("\n");
-  if (html.length > EBAY_DESCRIPTION_MAX) html = html.slice(0, EBAY_DESCRIPTION_MAX);
+  const render = () => renderKarryKrazeEbayDescription({
+    headline: title,
+    highlightsTitle: "Features",
+    highlights: features,
+    specs: details.map(specFromLine),
+    colors,
+    colorsNote: "Choose your color from the menu.",
+    care,
+    storeUrl: KK_EBAY_STORE_URL,
+  });
+  let html = render();
+  // Over the cap: drop trailing feature lines (never slice HTML mid-tag).
+  while (html.length > EBAY_DESCRIPTION_MAX && features.length > 0) {
+    features = features.slice(0, -1);
+    html = render();
+  }
   return html;
 }
 

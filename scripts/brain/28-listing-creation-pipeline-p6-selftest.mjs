@@ -24,7 +24,7 @@ function check(name, fn) {
 check("no node: / URL / Deno / fetch", () => !/node:|https?:\/\/|\bDeno\b|\bfetch\s*\(/.test(SRC));
 check("imports only brainPriceFloor + type brainPolicy", () => {
   const imps = SRC.match(/^\s*import[^\n]*$/gm) || [];
-  return imps.length > 0 && imps.every((l) => /"\.\/brainPriceFloor\.ts"/.test(l) || /^\s*import type .*"\.\/brainPolicy\.ts"/.test(l));
+  return imps.length > 0 && imps.every((l) => /"\.\/brainPriceFloor\.ts"/.test(l) || /"\.\/ebayDescriptionTheme\.ts"/.test(l) || /^\s*import type .*"\.\/brainPolicy\.ts"/.test(l));
 });
 check("calls evaluatePriceFloor", () => /evaluatePriceFloor\s*\(/.test(SRC));
 check("no backorder guard import", () => !/siteBackorderGuard/.test(SRC));

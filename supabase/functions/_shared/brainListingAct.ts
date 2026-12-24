@@ -1,3 +1,4 @@
+import { isKarryKrazeThemed, wrapLegacyDescriptionInTheme } from "./ebayDescriptionTheme.ts";
 // KK Brain listing acts -- preview / confirm core (brain/14-listing-acts phase 7).
 // Pure: no Deno, no URL imports, no node: imports, no eBay client, no network, no DB.
 // brain-safe-act (modes listing_preview / listing_confirm) does the reads and writes and
@@ -214,12 +215,18 @@ export function normalizeAfterText(lever: unknown, raw: unknown): { ok: true; te
     if (text.length > EBAY_TITLE_MAX) return listingRefusal("title_too_long");
   } else if (l === "ebay_description") {
     if (typeof raw !== "string") return listingRefusal("empty_text");
+    // 2026-12-23: descriptions are stored in the Karry Kraze theme. Tags are kept only for our own themed
+    // HTML (marker data-kk-theme); plain or other HTML is flattened to text as before, then wrapped.
+    const keepTheme = isKarryKrazeThemed(raw);
     text = raw
       .replace(/\r\n?/g, "\n")
+      .replace(/<\s*(script|style|iframe|object|embed)[\s\S]*?<\s*\/\s*\1\s*>/gi, " ")
       .replace(URL_RE, " ")
-      .replace(/[\u0000-\u0008\u000b-\u001f\u007f<>]/g, " ")
+      .replace(keepTheme ? /[\u0000-\u0008\u000b-\u001f\u007f]/g : /[\u0000-\u0008\u000b-\u001f\u007f<>]/g, " ")
       .replace(/[ \t]+/g, " ")
       .trim();
+    if (keepTheme) text = text.replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+    if (text && !keepTheme) text = wrapLegacyDescriptionInTheme(text, { storeUrl: null });
     if (!text) return listingRefusal("empty_text");
     if (text.length > EBAY_DESCRIPTION_MAX) return listingRefusal("description_too_long");
   } else {

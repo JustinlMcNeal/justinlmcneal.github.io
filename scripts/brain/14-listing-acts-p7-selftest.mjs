@@ -56,7 +56,7 @@ check("module: no URL imports", () => assert.ok(!/from\s+["']https?:/.test(MOD) 
 check("module: no node: imports", () => assert.ok(!/["']node:/.test(MOD)));
 check("module: imports only pure ./ siblings", () => {
   const froms = [...MOD.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
-  const allowed = new Set(["./brainListingGuard.ts", "./brainListingDraft.ts", "./brainImageGap.ts", "./brainExperimentCore.ts", "./brainLogCore.ts"]);
+  const allowed = new Set(["./brainListingGuard.ts", "./brainListingDraft.ts", "./brainImageGap.ts", "./brainExperimentCore.ts", "./brainLogCore.ts", "./ebayDescriptionTheme.ts"]);
   assert.ok(froms.length > 0);
   for (const f of froms) assert.ok(allowed.has(f), "unexpected import " + f);
 });

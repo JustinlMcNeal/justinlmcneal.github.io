@@ -32,11 +32,11 @@ const html = D.buildListingDescription(product, sections, ["Gold", "Black"]);
 check("description is non-empty and <= 4000", () => html.length > 0 && html.length <= D.EBAY_DESCRIPTION_MAX);
 check("description escapes HTML in the title", () => html.includes("Crocodile &lt;Chain&gt; Bracelet") && !html.includes("<Chain>"));
 check("features in position order", () => html.indexOf("First feature") < html.indexOf("Second feature"));
-check("details, care, condition New, shipping note", () => /Material: Titanium Steel/.test(html) && /Wipe clean/.test(html) && /<h3>Condition<\/h3><p>New\.<\/p>/.test(html) && /Ships from the United States/.test(html));
+check("details, care, condition New, shipping note", () => /Material/.test(html) && /Titanium Steel/.test(html) && /Wipe clean/.test(html) && /<h3>Condition<\/h3><p>New\.<\/p>/.test(html) && /Ships from the United States/.test(html));
 check("unknown sections are ignored", () => !html.includes("ignored"));
 check("colors listed for variation listings", () => /Available colors<\/h3><p>Gold, Black\./.test(html));
 check("no sections still gives a description", () => D.buildListingDescription({ name: "Belt" }, [], null).includes("<h2>Belt</h2>"));
-check("long sections are capped at 4000", () => D.buildListingDescription(product, Array.from({ length: 400 }, (_, i) => ({ section: "description", content: "x".repeat(40) + i, position: i }))).length <= 4000);
+check("long sections are capped at EBAY_DESCRIPTION_MAX (24000 since the 2026-12-23 Karry Kraze theme) without a cut tag", () => { const h = D.buildListingDescription(product, Array.from({ length: 400 }, (_, i) => ({ section: "description", content: "x".repeat(40) + i, position: i }))); return h.length <= D.EBAY_DESCRIPTION_MAX && D.EBAY_DESCRIPTION_MAX === 24000 && /<\/div>\s*$/.test(h); });
 
 // buildListingDraft uses it when products has no description
 const policy = { allowed: true, blocks: [], warns: [] };

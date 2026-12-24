@@ -1,3 +1,4 @@
+import { wrapLegacyDescriptionInTheme } from "./ebayDescriptionTheme.ts";
 // KK Brain listing acts — text draft module (brain/14-listing-acts phase 5).
 // Pure: no Deno, no URL imports, no node: imports, no model call, no eBay client.
 // Builds ONE template draft (title OR description OR aspects) from DB product fields
@@ -128,6 +129,15 @@ export function draftDescription(product: DraftProductRow, variants?: DraftVaria
   return lines.join("\n");
 }
 
+/**
+ * Karry Kraze themed HTML description draft (2026-12-23): the plain template text above, rendered through
+ * the shared theme (_shared/ebayDescriptionTheme.ts) so ebay_description drafts keep the brand design.
+ * No links here (drafts stay URL-free); the store link is added by the themed listing-create path.
+ */
+export function draftThemedDescription(product: DraftProductRow, variants?: DraftVariantRow[] | null): string {
+  return wrapLegacyDescriptionInTheme(draftDescription(product, variants), { headline: cleanText(product.name), storeUrl: null });
+}
+
 /** Build one template draft for one lever. Never calls a model or eBay. Never includes image URLs. */
 export function buildListingDraft(input: DraftInput): ListingDraft {
   const lever = isListingLever(input?.lever) ? input.lever : null;
@@ -144,8 +154,8 @@ export function buildListingDraft(input: DraftInput): ListingDraft {
     after = draftTitle(product, input.variants);
     reason = "template title from products.name + single-value variant options, max " + EBAY_TITLE_MAX + " chars; live title is only on eBay";
   } else if (lever === "ebay_description") {
-    after = draftDescription(product, input.variants);
-    reason = "template description from products.name, variant options, and SKU; live description is only on eBay";
+    after = draftThemedDescription(product, input.variants);
+    reason = "template description from products.name, variant options, and SKU, in the Karry Kraze description theme; live description is only on eBay";
   } else {
     const aspects = collectAspects(input.variants);
     if (Object.keys(aspects).length === 0) return refuse(lever, "no variant options to draft aspects from");

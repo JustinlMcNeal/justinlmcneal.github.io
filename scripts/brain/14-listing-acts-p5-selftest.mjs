@@ -27,7 +27,7 @@ function check(name, fn) {
 check("source: no Deno", () => assert.ok(!/\bDeno\b/.test(code)));
 check("source: no URL imports", () => assert.ok(!/from\s+["']https?:/.test(code) && !/import\(\s*["']https?:/.test(code)));
 check("source: no node: imports", () => assert.ok(!/["']node:/.test(code)));
-check("source: no imports at all", () => assert.ok(!/^\s*import\s/m.test(code)));
+check("source: no imports except the shared Karry Kraze description theme (2026-12-23)", () => { const imps = [...code.matchAll(/^\s*import\s[^;]*from\s+["']([^"']+)["']/gm)].map((m) => m[1]); assert.ok(imps.every((p) => p === "./ebayDescriptionTheme.ts"), imps.join(", ")); });
 check("source: no fetch / model / eBay client", () => {
   assert.ok(!/\bfetch\s*\(/.test(code));
   assert.ok(!/openai|anthropic|xai|grok|gemini|createClient|ebay-manage-listing|update_item/i.test(code));

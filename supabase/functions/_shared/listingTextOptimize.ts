@@ -1,3 +1,4 @@
+import { wrapLegacyDescriptionInTheme } from "./ebayDescriptionTheme.ts";
 /**
  * KK Brain plan 49 -- listing text optimizer, I/O layer (brain/49-listing-text-optimizer phase 4).
  *
@@ -842,7 +843,8 @@ export async function runListingAutoWrite(deps: ListingAutoDeps, b: Record<strin
     }
     return refusal("draft_refused", "The drafted text failed validation: " + v.reason + ".", { ...base, refusal_reason: v.reason, detail: v.detail ?? null, draft_failed: true, title_refused: lever === "ebay_title" });
   }
-  const afterText = v.text;
+  // 2026-12-23: validated description copy is wrapped in the shared Karry Kraze theme before it is written.
+  const afterText = lever === "ebay_description" ? wrapLegacyDescriptionInTheme(v.text, { headline: live.title }) : v.text;
   const fp = v.fingerprint;
   // Plan 64: never copy a sibling's live title or the teacher's text.
   {
