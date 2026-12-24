@@ -61,6 +61,12 @@ export const QTY_RPC = "get_channel_sync_available_qty";
 export const MARKS_TABLE = "brain_bundle_pack_marks";
 export const OPEN_MARK_STATUSES: readonly string[] = ["marked", "checking", "held"];
 export const OPEN_EXPERIMENT_STATUSES: readonly string[] = ["proposed", "active"];
+/** Revive's own proposed bundle row for the single is the queued pack request, not a blocking experiment (same rule as listingDiagnosisMode.ts). */
+export function isReviveBundleQueueRow(e: { status?: unknown; lever?: unknown; policy_flags?: unknown }): boolean {
+  if (String(e?.status ?? "").trim() !== "proposed" || String(e?.lever ?? "").trim() !== "bundle") return false;
+  const f = e?.policy_flags && typeof e.policy_flags === "object" ? (e.policy_flags as Record<string, unknown>) : {};
+  return f.revive === true && f.revive_route === "plan53_bundle_mark";
+}
 export const EBAY_TITLE_MAX = 80;
 const LIVE_STATUSES = ["active", "listed", "published"];
 
@@ -568,8 +574,9 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
   if (!shell && kind.kind === "same_2pack" && !shellCodeFor(single.code, [])) return { ...item, outcome: "refused", reason: "locked_pack" };
 
   // Open experiments (fail closed on a read error).
-  const ex = await service.from("brain_experiments").select("sku").in("sku", [...byCode.keys(), packCode]).in("status", [...OPEN_EXPERIMENT_STATUSES]).eq("is_test", false);
-  const openSkus = new Set<string>(ex.error ? [...byCode.keys(), packCode] : (ex.data || []).map((r: { sku: unknown }) => normCode(r.sku)));
+  const ex = await service.from("brain_experiments").select("sku, lever, status, policy_flags").in("sku", [...byCode.keys(), packCode]).in("status", [...OPEN_EXPERIMENT_STATUSES]).eq("is_test", false);
+  // The single's own Revive proposed bundle row is the queued pack request, not a blocking experiment.
+  const openSkus = new Set<string>(ex.error ? [...byCode.keys(), packCode] : (ex.data || []).filter((r: { sku: unknown; lever: unknown; status: unknown; policy_flags: unknown }) => !(normCode(r.sku) === normCode(single.code) && isReviveBundleQueueRow(r))).map((r: { sku: unknown }) => normCode(r.sku)));
 
   const guardMembers: GuardMember[] = memberProducts.map((p) => ({
     code: str(p.code), name: str(p.name),

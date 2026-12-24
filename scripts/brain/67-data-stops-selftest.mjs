@@ -142,14 +142,14 @@ check("quiet listing holds below target, then cap -> inconclusive not_enough_tra
 });
 
 // ---- REQUIRED: start-gate refuse ----
-check("start gate refuses quiet listing (56 days > 30) with visibility_first; busy passes", () => {
-  const q = days("2026-12-06", 7, { impressions: 500 / 7, click_through_rate: 0.01 });
+check("start gate refuses quiet listing (under 100 impressions / 30d) with visibility_first; busy passes", () => {
+  const q = days("2026-12-06", 7, { impressions: 20 / 7, click_through_rate: 0.01 });
   const g = S.startGate({ step: "click", rows: q, as_of: "2026-12-12", imported_days: 7 });
   eq(g.allowed, false); eq(g.hold_reason, "visibility_first");
-  if (!near(g.projected_days, 56, 0.01)) throw new Error("projected " + g.projected_days);
+  if (g.projected_days !== null && !near(g.projected_days, 105, 0.01)) throw new Error("projected " + g.projected_days);
   const b = days("2026-12-06", 7, { impressions: 10000 / 7, click_through_rate: 0.01 });
   const gb = S.startGate({ step: "click", rows: b, as_of: "2026-12-12", imported_days: 7 });
-  eq(gb.allowed, true); if (!near(gb.projected_days, 2.8, 0.01)) throw new Error("busy projected " + gb.projected_days);
+  eq(gb.allowed, true); if (!near(gb.projected_days, 0.21, 0.01)) throw new Error("busy projected " + gb.projected_days);
   const zero = S.startGate({ step: "money", rows: days("2026-12-06", 7, { impressions: 900 }), as_of: "2026-12-12" });
   eq(zero.allowed, false); eq(zero.hold_reason, "visibility_first");
   eq(S.startGate({ step: "visibility", rows: [], as_of: "2026-12-12" }).allowed, true);
@@ -586,7 +586,7 @@ function startSeed(trafficFor) {
   };
   return seed;
 }
-const startTraffic = { busy: { impressions: 1500, click_through_rate: 0.01, views: 60 }, quiet: { impressions: 70, click_through_rate: 0.01, views: 2 } };
+const startTraffic = { busy: { impressions: 1500, click_through_rate: 0.01, views: 60 }, quiet: { impressions: 2, click_through_rate: 0.01, views: 0 } };
 
 const paths = [
   { name: "plan 49 text title", lever: "title", change_text: "title: Better title", flags: { listing_lever: "ebay_title" }, step: "click", metric: "clicks", target: 40 },
@@ -654,7 +654,7 @@ await checkAsync("p3 start gate: busy fixture starts", async () => {
   if (!pr.ok) throw new Error(JSON.stringify(pr));
   eq(db.tables.brain_experiments.length, 1);
 });
-await checkAsync("p3 start gate: quiet description refused (conversion, 200 views)", async () => {
+await checkAsync("p3 start gate: quiet description refused (conversion, under 300 impressions / 30d)", async () => {
   const db = db67(startSeed(startTraffic));
   const pr = await X.proposeExperiment(db, { sku: "KK-QUIET2", lever: "title", change_text: "description: Quiet", policy_flags: { listing_lever: "ebay_description" } });
   if (pr.ok || pr.refused !== "visibility_first") throw new Error(JSON.stringify(pr));
@@ -680,6 +680,54 @@ await checkAsync("p3 start gate: caller pre-write check refuses quiet, allows bu
   eq(b.allowed, true);
 });
 
+
+// ---- Store-sized start gate (Justin 2026-12-23) ----
+check("store gate: title/photo/description pass at >= 300 impressions / 30d even with few clicks; fail below", () => {
+  // 10 days, 100 impressions total = 300 / 30d pace; 2 search clicks would have failed the old 40-click gate.
+  const hi = days("2026-12-13", 10, { impressions: 10, search_views: 0.2, views: 0 });
+  for (const step of ["click", "conversion"]) { const g = S.startGate({ step, rows: hi, as_of: "2026-12-22", imported_days: 10 }); eq(g.allowed, true, step); }
+  const lo = days("2026-12-13", 10, { impressions: 9, search_views: 3, views: 3 });
+  for (const step of ["click", "conversion"]) { const g = S.startGate({ step, rows: lo, as_of: "2026-12-22", imported_days: 10 }); eq(g.allowed, false, step); eq(g.hold_reason, "visibility_first"); }
+});
+check("store gate: price/ads/Best Offer/bundle pass at >= 15 views / 30d; 0-view and invisible listings stay gated", () => {
+  // KK-0046-like: 9 views over 10 days = 27 / 30d; KK-0010-like: 6 views = 18 / 30d.
+  for (const v of [9, 6, 5]) { const g = S.startGate({ step: "money", rows: days("2026-12-13", 10, { impressions: 40, views: v / 10 }), as_of: "2026-12-22", imported_days: 10 }); eq(g.allowed, true, "views " + v); }
+  eq(S.startGate({ step: "money", rows: days("2026-12-13", 10, { impressions: 40, views: 0.4 }), as_of: "2026-12-22", imported_days: 10 }).allowed, false, "12 views / 30d");
+  eq(S.startGate({ step: "money", rows: days("2026-12-13", 10, { impressions: 400, views: 0 }), as_of: "2026-12-22", imported_days: 10 }).allowed, false, "0 views");
+  // Under 100 impressions / 30d stays visibility_first even with views.
+  eq(S.startGate({ step: "money", rows: days("2026-12-13", 10, { impressions: 3, views: 2 }), as_of: "2026-12-22", imported_days: 10 }).allowed, false, "invisible");
+  eq(S.startGate({ step: "visibility", rows: [], as_of: "2026-12-22" }).allowed, true);
+});
+
+// ---- Revive proposed bundle row must not self-block the pack (KK-0010 / KK-0028) ----
+{
+  const DM = await import(pathToFileURL(join(SHARED, "listingDiagnosisMode.ts")).href);
+  const BC = await import(pathToFileURL(join(SHARED, "bundleListingCreate.ts")).href);
+  const reviveRow = { id: "r1", sku: "KK-1001", lever: "bundle", status: "proposed", is_test: false, policy_flags: { revive: true, revive_route: "plan53_bundle_mark" } };
+  check("revive bundle queue row detected; active bundle / other proposed rows are not", () => {
+    for (const F of [DM.isReviveBundleQueueRow, BC.isReviveBundleQueueRow]) {
+      eq(F(reviveRow), true);
+      eq(F({ ...reviveRow, status: "active" }), false);
+      eq(F({ ...reviveRow, lever: "title" }), false);
+      eq(F({ ...reviveRow, policy_flags: { revive: true, revive_route: "proposal_only" } }), false);
+      eq(F({ ...reviveRow, policy_flags: null }), false);
+    }
+  });
+  check("diagnosis: Revive proposed bundle row does not stamp open_experiment; a real open experiment still does", () => {
+    const src = { experiments: [reviveRow] };
+    const f1 = DM.buildListingFacts({ ...src, products: [{ id: "p1", code: "KK-1001", ebay_sku: "KK-1001", ebay_status: "active", ebay_listing_id: "L1", ebay_do_not_list: false, site_only_backorder: false, is_active: true }] }, new Date("2026-12-23T08:15:00Z")).find((f) => f.sku === "KK-1001");
+    eq(f1 ? f1.open_experiment : "no-facts", null);
+    const f2 = DM.buildListingFacts({ products: [{ id: "p1", code: "KK-1001", ebay_sku: "KK-1001", ebay_status: "active", ebay_listing_id: "L1", ebay_do_not_list: false, site_only_backorder: false, is_active: true }], experiments: [reviveRow, { id: "a1", sku: "KK-1001", lever: "title", status: "active", is_test: false }] }, new Date("2026-12-23T08:15:00Z")).find((f) => f.sku === "KK-1001");
+    eq(f2.open_experiment && f2.open_experiment.lever, "title");
+    const f3 = DM.buildListingFacts({ products: [{ id: "p1", code: "KK-1001", ebay_sku: "KK-1001", ebay_status: "active", ebay_listing_id: "L1", ebay_do_not_list: false, site_only_backorder: false, is_active: true }], experiments: [{ ...reviveRow, status: "active" }] }, new Date("2026-12-23T08:15:00Z")).find((f) => f.sku === "KK-1001");
+    eq(f3.open_experiment && f3.open_experiment.lever, "bundle");
+  });
+  check("bundle builder ignores only the single's own Revive proposed bundle row", () => {
+    const src = read(join(SHARED, "bundleListingCreate.ts"));
+    if (!src.includes("isReviveBundleQueueRow(r)")) throw new Error("bundle open-experiment guard not updated");
+    if (!src.includes("select(\"sku, lever, status, policy_flags\")")) throw new Error("bundle guard does not read lever/status/policy_flags");
+  });
+}
 for (const r of results) console.log(r);
 console.log((failed ? "FAILED" : "PASSED") + ": " + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

@@ -27,6 +27,16 @@ export const DIAGNOSIS_TABLE = "brain_listing_diagnoses";
 export const DIAGNOSIS_CONFLICT = "diag_date,ebay_listing_id";
 export const RULES_VERSION = 3;
 export const OPEN_EXPERIMENT_STATUSES: readonly string[] = ["proposed", "active"];
+/**
+ * Revive (plan 58) queues a plan 53 pack mark and logs a proposed bundle row for the same single.
+ * That row is the pack request itself, not a running experiment, so it must not stamp open_experiment
+ * (which left the reviewed lever empty and made bundle_create_auto skip the pack: KK-0010 / KK-0028).
+ */
+export function isReviveBundleQueueRow(e: { status?: unknown; lever?: unknown; policy_flags?: unknown }): boolean {
+  if (String(e?.status ?? "").trim() !== "proposed" || String(e?.lever ?? "").trim() !== "bundle") return false;
+  const f = e?.policy_flags && typeof e.policy_flags === "object" ? (e.policy_flags as Record<string, unknown>) : {};
+  return f.revive === true && f.revive_route === "plan53_bundle_mark";
+}
 export const CLOSED_EXPERIMENT_STATUSES: readonly string[] = ["reverted", "inconclusive"];
 // Visibility cohort B is impressions_30d < 50 (v_brain_visibility_triage); used as the low band.
 export const IMPRESSIONS_LOW_BAND = 50;
@@ -187,6 +197,7 @@ export function buildListingFacts(src: DiagnosisSources, now: Date = new Date())
   const openExp = new Map<string, Row>();
   for (const e of src.experiments ?? []) {
     if (e.is_test === true || !OPEN_EXPERIMENT_STATUSES.includes(str(e.status))) continue;
+    if (isReviveBundleQueueRow(e)) continue;
     const k = normSku(e.sku); if (k && !openExp.has(k)) openExp.set(k, e);
   }
   const closedBySku = new Map<string, ExhaustionExperimentRow[]>();
@@ -528,7 +539,7 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
         read(sb, "v_brain_label_cost", "sku, avg_label_cents, product_weight_g"),
         read(sb, "v_brain_sku_profit_unit", "sku, channel, profit_per_unit_cents, settled_units"),
         read(sb, "v_brain_order_profit_parts", "order_date, channel, profit_cents, sale_fee_cents, per_order_ad_fee_cents, label_cost_cents, label_status, refund_status, product_codes", (q) => q.eq("channel", "ebay").order("order_date", { ascending: false })),
-        read(sb, "brain_experiments", "id, sku, lever, status, is_test", (q) => q.in("status", [...OPEN_EXPERIMENT_STATUSES]).eq("is_test", false)),
+        read(sb, "brain_experiments", "id, sku, lever, status, is_test, policy_flags", (q) => q.in("status", [...OPEN_EXPERIMENT_STATUSES]).eq("is_test", false)),
         read(sb, "brain_family_members", "sku, family_key, role"),
         read(sb, "brain_family_refusals", "family_key, lever, active, is_test", (q) => q.eq("active", true)),
         read(sb, "v_brain_search_ctr_30d", "listing_id, product_code, ebay_category_id, search_impressions_30d, search_views_30d, search_days, search_ctr_30d, usable"),

@@ -19,6 +19,10 @@ export const CAP_DAYS = 30;
 export const BASELINE_MAX_DAYS = 60;
 export const PACE_DAYS = 14;
 export const START_GATE_MAX_DAYS = 30;
+/** Store-sized start gate (Justin 2026-12-23): minimum 30-day paces to start an experiment. */
+export const START_GATE_TEXT_IMPRESSIONS_30D = 300;
+export const START_GATE_MONEY_VIEWS_30D = 15;
+export const START_GATE_INVISIBLE_IMPRESSIONS_30D = 100;
 export const KEEP_MIN_ADJUSTED_LIFT = 0.3;
 export const COMPARISON_MIN_CATEGORY = 3;
 export const BAND_LOW = 0.5;
@@ -336,17 +340,21 @@ export function startGate(input: {
   imported_days?: number | null;
 }): { allowed: boolean; hold_reason: string | null; pace_per_day: number; projected_days: number | null; days_used: number } {
   if (input.step === "visibility") return { allowed: true, hold_reason: null, pace_per_day: 0, projected_days: null, days_used: 0 };
-  const spec = stepSpec(input.step);
   const to = String(input.as_of).slice(0, 10);
   const from = addDays(to, -(PACE_DAYS - 1));
   const t = sumTraffic(input.rows, from, to);
   const days = input.imported_days != null ? Math.min(PACE_DAYS, Math.max(0, num(input.imported_days))) : Math.min(PACE_DAYS, t.days);
-  const total = stopProgress(spec.stop_metric, t);
+  // Store-sized start gate (Justin 2026-12-23): title / photo / description (click, conversion) need a 30-day
+  // impression pace >= 300; price / ads / Best Offer / bundle / multi-buy (money) need a 30-day views pace >= 15.
+  // Listings under 100 impressions per 30 days stay visibility_first for every gated lever.
+  const textStep = input.step === "click" || input.step === "conversion";
+  const total = textStep ? t.impressions : t.views;
+  const target = textStep ? START_GATE_TEXT_IMPRESSIONS_30D : START_GATE_MONEY_VIEWS_30D;
   const pace = days > 0 ? total / days : 0;
-  if (pace <= 0) return { allowed: false, hold_reason: VISIBILITY_FIRST, pace_per_day: 0, projected_days: null, days_used: days };
-  const projected = spec.sample_target / pace;
-  const allowed = projected <= START_GATE_MAX_DAYS;
-  return { allowed, hold_reason: allowed ? null : VISIBILITY_FIRST, pace_per_day: round4(pace), projected_days: round4(projected), days_used: days };
+  const impPace30 = days > 0 ? (t.impressions / days) * START_GATE_MAX_DAYS : 0;
+  const projected = pace > 0 ? target / pace : null;
+  const allowed = days > 0 && pace * START_GATE_MAX_DAYS >= target && impPace30 >= START_GATE_INVISIBLE_IMPRESSIONS_30D;
+  return { allowed, hold_reason: allowed ? null : VISIBILITY_FIRST, pace_per_day: round4(pace), projected_days: projected === null ? null : round4(projected), days_used: days };
 }
 
 // ------------------------------------------------------------------
