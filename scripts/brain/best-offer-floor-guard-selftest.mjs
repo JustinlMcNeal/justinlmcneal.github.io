@@ -106,6 +106,10 @@ const src = readFileSync(new URL("../../supabase/functions/ebay-manage-listing/i
 ok("index.ts imports guard", src.includes('from "../_shared/bestOfferFloorGuard.ts"'));
 ok("index.ts calls guard in update_offer", src.includes("guardBestOfferOnPriceChange({") && src.includes("appliedPriceUpdate && bestOfferTerms === undefined"));
 ok("index.ts returns bestOfferAutoAdjusted", src.includes("bestOfferAutoAdjusted: bestOfferGuardApplied"));
+// 14) regression: update_offer must declare minOfferFloorCents (dropped by 54c025e -> ReferenceError)
+const uoStart = src.indexOf('if (action === "update_offer")');
+const uoDecl = uoStart >= 0 ? src.slice(uoStart, src.indexOf(';', uoStart) + 1) : '';
+ok('update_offer destructures minOfferFloorCents from body', /const \{[^}]*\bminOfferFloorCents\b[^}]*\} = body;/.test(uoDecl), uoDecl);
 
 console.log(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

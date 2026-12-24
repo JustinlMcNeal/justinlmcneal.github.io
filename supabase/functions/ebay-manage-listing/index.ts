@@ -1441,7 +1441,7 @@ async function writeOfferListingDescription(accessToken: string, offer: SingleSk
 
     // ── UPDATE OFFER (price, quantity) ──────────────────────
     if (action === "update_offer") {
-      const { offerId, sku, expectedSku, listingId, priceCents, quantity, categoryId, policies, bestOfferTerms, storeCategoryNames, listingDescription } = body;
+      const { offerId, sku, expectedSku, listingId, priceCents, quantity, categoryId, policies, bestOfferTerms, storeCategoryNames, listingDescription, minOfferFloorCents } = body;
       if (!offerId) throw new Error("offerId is required");
 
       // First GET current offer to preserve fields we're not changing
