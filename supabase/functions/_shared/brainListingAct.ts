@@ -643,7 +643,13 @@ export function readLiveListing(
   const ship = avail && typeof avail === "object" ? (avail.shipToLocationAvailability as Record<string, unknown> | undefined) : undefined;
   const q = ship && typeof ship === "object" ? Number(ship.quantity) : NaN;
   if (!Number.isInteger(q) || q < 0) return listingRefusal("quantity_unreadable");
-  const raw = (product as Record<string, unknown>)[LEVER_FIELD[lever]];
+  let raw = (product as Record<string, unknown>)[LEVER_FIELD[lever]];
+  // Single-SKU listings can carry the buyer-facing HTML on offer.listingDescription (ebay-manage-listing
+  // get_item returns it as listingDescription). Prefer it so optimizers and rollback snapshots see it.
+  if (lever === "ebay_description") {
+    const offerDesc = (r as Record<string, unknown>).listingDescription;
+    if (typeof offerDesc === "string" && offerDesc.trim() !== "") raw = offerDesc;
+  }
   const beforeText = raw === undefined || raw === null ? null : canonicalLeverText(lever, raw);
   return { ok: true, beforeText, quantity: q };
 }

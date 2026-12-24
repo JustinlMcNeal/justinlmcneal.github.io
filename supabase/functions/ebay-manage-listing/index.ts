@@ -12,6 +12,10 @@ import {
 import { replacePromotionDiscount } from "../_shared/ebayPromoReplace.ts";
 import { isServiceRoleBearer } from "../_shared/amazonAuthUtils.ts";
 import { guardBestOfferOnPriceChange } from "../_shared/bestOfferFloorGuard.ts";
+import {
+  needsOfferListingDescription,
+  plainDescriptionSummary,
+} from "../_shared/ebaySingleSkuDescription.ts";
 
 function constantTimeEqualStr(a: string, b: string): boolean {
   if (!a || !b || a.length !== b.length) return false;
@@ -931,8 +935,48 @@ serve(async (req) => {
           { headers: corsHeaders }
         );
       }
-      return new Response(JSON.stringify({ success: true, item: result.data }), { headers: corsHeaders });
+      // Single-SKU buyer-facing description lives on offer.listingDescription when set; expose it so
+      // readLiveListing (optimizers, rollback snapshots) sees what buyers see.
+      let offerListingDescription: string | null = null;
+      let offerListingDescriptionOfferId: string | null = null;
+      for (const o of await singleSkuOffersForSku(accessToken, sku)) {
+        if (typeof o.listingDescription === "string" && o.listingDescription.trim() !== "") {
+          offerListingDescription = o.listingDescription;
+          offerListingDescriptionOfferId = typeof o.offerId === "string" ? o.offerId : null;
+          break;
+        }
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        item: result.data,
+        ...(offerListingDescription !== null ? { listingDescription: offerListingDescription, listingDescriptionOfferId: offerListingDescriptionOfferId } : {}),
+      }), { headers: corsHeaders });
     }
+
+// ── SINGLE-SKU DESCRIPTION ROUTING (2026-12-23) ───────────
+// product.description is capped at 4000 chars (error 25718); offer.listingDescription holds up to 500k and is
+// what buyers see when set. Long or Karry Kraze themed HTML is written to the single-SKU offer, and the
+// inventory item keeps a plain-text summary of at most 4000 chars.
+type SingleSkuOffer = Record<string, unknown>;
+async function singleSkuOffersForSku(accessToken: string, sku: string): Promise<SingleSkuOffer[]> {
+  const r = await ebayFetch(accessToken, "GET", `${INV_API}/offer?sku=${encodeURIComponent(sku)}`);
+  if (!r.ok || !isRecord(r.data) || !Array.isArray(r.data.offers)) return [];
+  return (r.data.offers as unknown[]).filter((o): o is SingleSkuOffer =>
+    isRecord(o) && o.sku === sku && !(typeof o.inventoryItemGroupKey === "string" && o.inventoryItemGroupKey.trim())
+  );
+}
+async function writeOfferListingDescription(accessToken: string, offer: SingleSkuOffer, html: string): Promise<{ ok: boolean; offerId: string | null; error?: string }> {
+  const offerId = typeof offer.offerId === "string" ? offer.offerId : null;
+  if (!offerId) return { ok: false, offerId, error: "offer has no offerId" };
+  if (offer.listingDescription === html) return { ok: true, offerId };
+  const cur = await ebayFetch(accessToken, "GET", `${INV_API}/offer/${encodeURIComponent(offerId)}`);
+  if (!cur.ok || !isRecord(cur.data)) return { ok: false, offerId, error: `get offer failed (${cur.status})` };
+  const upd: Record<string, unknown> = { ...cur.data, listingDescription: html };
+  for (const k of ["offerId", "listing", "statusEnum", "auditInfo", "format", "marketplaceId"]) delete upd[k];
+  const put = await ebayFetch(accessToken, "PUT", `${INV_API}/offer/${encodeURIComponent(offerId)}`, upd);
+  if (!put.ok && put.status !== 204) return { ok: false, offerId, error: `offer listingDescription update failed (${put.status}): ${JSON.stringify(put.data)}` };
+  return { ok: true, offerId };
+}
 
     // ── CREATE / UPDATE INVENTORY ITEM ──────────────────────
     if (action === "create_item" || action === "update_item") {
@@ -966,8 +1010,18 @@ serve(async (req) => {
       // (listingDescription). Only send description when there is a non-empty one; otherwise omit it
       // so a title-only change does not fail and no description is invented.
       const descCandidate = product.description ?? existingProduct.description;
+      // Only a description sent in THIS request is routed to the offer; a carried-over summary is left alone.
+      const requestedDescription = typeof product.description === "string" && product.description.trim() !== ""
+        ? product.description
+        : null;
+      let routeDescriptionToOffer = false;
       if (typeof descCandidate === "string" && descCandidate.trim() !== "") {
-        mergedProduct.description = descCandidate;
+        if (requestedDescription !== null && needsOfferListingDescription(requestedDescription)) {
+          mergedProduct.description = plainDescriptionSummary(descCandidate, product.title ?? existingProduct.title);
+          routeDescriptionToOffer = requestedDescription !== null;
+        } else {
+          mergedProduct.description = descCandidate;
+        }
       } else {
         delete mergedProduct.description;
       }
@@ -1006,6 +1060,21 @@ serve(async (req) => {
         throw new Error(`Create inventory item failed (${result.status}): ${JSON.stringify(result.data)}`);
       }
 
+      // Route the buyer-facing description to the offer when the offer already exists (update_item on a
+      // live single-SKU listing, or the publish step that re-sends the built description). Also keep an
+      // existing offer.listingDescription in sync when a new short description is sent.
+      const listingDescriptionOfferIds: string[] = [];
+      if (requestedDescription !== null) {
+        const skuOffers = await singleSkuOffersForSku(accessToken, sku);
+        for (const o of skuOffers) {
+          const hasListingDesc = typeof o.listingDescription === "string" && o.listingDescription.trim() !== "";
+          if (!routeDescriptionToOffer && !hasListingDesc) continue;
+          const w = await writeOfferListingDescription(accessToken, o, requestedDescription);
+          if (!w.ok) throw new Error(w.error || "offer listingDescription update failed");
+          if (w.offerId) listingDescriptionOfferIds.push(w.offerId);
+        }
+      }
+
       // Update products table
       // Only set ebay_status=draft when CREATING — never downgrade an already-published listing
       const itemDbUpdates: Record<string, unknown> = {
@@ -1019,14 +1088,14 @@ serve(async (req) => {
         .eq("code", sku);
 
       return new Response(
-        JSON.stringify({ success: true, sku, action }),
+        JSON.stringify({ success: true, sku, action, ...(listingDescriptionOfferIds.length ? { listingDescriptionOfferIds } : {}) }),
         { headers: corsHeaders }
       );
     }
 
     // ── CREATE OFFER ────────────────────────────────────────
     if (action === "create_offer") {
-      const { sku, categoryId, priceCents, quantity, policies, bestOfferTerms, storeCategoryNames } = body;
+      const { sku, categoryId, priceCents, quantity, policies, bestOfferTerms, storeCategoryNames, listingDescription } = body;
       if (!sku || !categoryId) throw new Error("sku and categoryId are required");
       if (!Number.isFinite(priceCents) || priceCents <= 0) throw new Error("priceCents must be greater than 0");
 
@@ -1059,6 +1128,9 @@ serve(async (req) => {
 
       if (storeCategoryNames?.length) {
         offer.storeCategoryNames = storeCategoryNames;
+      }
+      if (typeof listingDescription === "string" && listingDescription.trim() !== "") {
+        offer.listingDescription = listingDescription;
       }
 
       const result = await ebayFetch(
@@ -1369,7 +1441,7 @@ serve(async (req) => {
 
     // ── UPDATE OFFER (price, quantity) ──────────────────────
     if (action === "update_offer") {
-      const { offerId, sku, expectedSku, listingId, priceCents, quantity, categoryId, policies, bestOfferTerms, storeCategoryNames, minOfferFloorCents } = body;
+      const { offerId, sku, expectedSku, listingId, priceCents, quantity, categoryId, policies, bestOfferTerms, storeCategoryNames, listingDescription } = body;
       if (!offerId) throw new Error("offerId is required");
 
       // First GET current offer to preserve fields we're not changing
@@ -1482,6 +1554,9 @@ serve(async (req) => {
         updatedOffer.storeCategoryNames = storeCategoryNames;
       } else if (storeCategoryNames !== undefined) {
         updatedOffer.storeCategoryNames = [];
+      }
+      if (typeof listingDescription === "string" && listingDescription.trim() !== "") {
+        updatedOffer.listingDescription = listingDescription;
       }
 
       const existingLocationKey = typeof existing.merchantLocationKey === "string" ? existing.merchantLocationKey.trim() : "";
