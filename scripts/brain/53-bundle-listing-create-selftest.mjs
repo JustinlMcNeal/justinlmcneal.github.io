@@ -163,6 +163,49 @@ function fakeService(settings) {
   check("p4: dry run with no candidates writes nothing", () => r2.body.ok === true && r2.body.published === 0 && published === 0 && !svc2.calls.includes("brain_notifications"));
 }
 
+// Revive queued pack marks bypass only the diagnosed pack-lever routing (Justin 2026-12-23).
+{
+  const PC_PATH = join(SHARED, "listingDiagnosisMultiBuyPackConsumer.ts");
+  const PC = await import(pathToFileURL(PC_PATH).href);
+  const reviveMark = { last_result: { step: "queued", by: "revive", plan: "brain/58" } };
+  check("revive mark detected from last_result.by; team / profit-check marks are not", () =>
+    R.isReviveQueuedMark(reviveMark) === true && R.isReviveQueuedMark({ last_result: { step: "queued" } }) === false && R.isReviveQueuedMark({ last_result: null }) === false);
+  const dRow = (sku, cause, lever, x = {}) => ({ sku, cause, lever, rank: 1, review_status: "confirmed", reviewed_lever: null, reviewed_rank: null, ebay_item_group_key: null, evidence: {}, ...x });
+  const prods = ["KK-0010", "KK-0028", "KK-0030", "KK-0040"].map((code, i) => ({ id: "p" + i, code, ebay_sku: code, ebay_do_not_list: false, site_only_backorder: false }));
+  const rows = [
+    dRow("KK-0010", "healthy", null),
+    dRow("KK-0028", "visibility_first", "category"),
+    dRow("KK-0030", "label_cost", "pack", { evidence: { open_experiment: { lever: "title" } } }),
+    dRow("KK-0040", "healthy", null),
+  ];
+  const cands = prods.map((p) => ({ product_id: p.id, sku: p.code, kind: "pack" }));
+  const g = PC.gateMultiBuyPackWrites(cands, rows, prods);
+  const skip = (code) => g.skipBy[code];
+  const diag = { held: g.held };
+  check("revive marks for KK-0010 (healthy) and KK-0028 (category) bypass the pack-lever skip", () =>
+    String(skip("KK-0010")).startsWith("lever_") && String(skip("KK-0028")).startsWith("lever_")
+    && R.reviveMarkBypassesDiagnosis({ reviveQueued: true }, diag, skip("KK-0010"))
+    && R.reviveMarkBypassesDiagnosis({ reviveQueued: true }, diag, skip("KK-0028")));
+  check("non-Revive mark with the same lever skip does not bypass", () =>
+    !R.reviveMarkBypassesDiagnosis({ reviveQueued: false }, diag, skip("KK-0040")) && !R.reviveMarkBypassesDiagnosis({}, diag, skip("KK-0040")));
+  check("revive mark still blocked by another open experiment", () =>
+    skip("KK-0030") === "open_experiment" && !R.reviveMarkBypassesDiagnosis({ reviveQueued: true }, diag, skip("KK-0030")));
+  const dnl = PC.gateMultiBuyPackWrites([{ product_id: "p0", sku: "KK-0010", kind: "pack" }], rows, prods.map((p) => p.code === "KK-0010" ? { ...p, ebay_do_not_list: true } : p));
+  check("revive mark still blocked by ebay_do_not_list (protected)", () =>
+    dnl.skipBy["KK-0010"] === "protected" && !R.reviveMarkBypassesDiagnosis({ reviveQueued: true }, { held: dnl.held }, dnl.skipBy["KK-0010"]));
+  const held = PC.gateMultiBuyPackWrites(cands, [], prods);
+  check("revive mark does not bypass a diagnosis hold (no diagnosis today)", () =>
+    !!held.held && !R.reviveMarkBypassesDiagnosis({ reviveQueued: true }, { held: held.held }, "diagnosis_hold"));
+  check("runner wires the bypass and still runs processCandidate guards (do-not-list, stock, floor)", () =>
+    /reviveMarkBypassesDiagnosis\(c, diagnosis, diagnosis\.skipById\.get\(c\.singleProductId\)\)/.test(RUN_SRC)
+    && /reviveQueued: isReviveQueuedMark\(m\)/.test(RUN_SRC)
+    && /decidePack\(/.test(RUN_SRC) && /no_stock/.test(RUN_SRC));
+  // Safety guards after the bypass: do-not-list and an unrelated open experiment still refuse the pack.
+  const guardBase = { packCode: "KK-0010B", packTitle: "KK item 2 pack", packDoNotList: false, members: [{ code: "KK-0010", name: "KK item", ebayDoNotList: false, backorder: false, hackOrder: false, openExperiment: false }] };
+  check("guards: do-not-list member refused", () => C.checkGuards({ ...guardBase, members: [{ ...guardBase.members[0], ebayDoNotList: true }] }).reason === "do_not_list");
+  check("guards: open experiment on member refused", () => C.checkGuards({ ...guardBase, members: [{ ...guardBase.members[0], openExperiment: true }] }).reason === "open_experiment");
+  check("guards: clean member passes", () => C.checkGuards(guardBase).ok === true);
+}
 // Wiring (text checks; Deno files are not executed here).
 const SAFE_SRC = readFileSync(join(ROOT, "supabase", "functions", "brain-safe-act", "index.ts"), "utf8");
 const PULSE_SRC = readFileSync(join(ROOT, "supabase", "functions", "brain-ebay-pulse", "index.ts"), "utf8");

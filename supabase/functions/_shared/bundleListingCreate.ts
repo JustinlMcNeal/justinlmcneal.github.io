@@ -61,6 +61,19 @@ export const QTY_RPC = "get_channel_sync_available_qty";
 export const MARKS_TABLE = "brain_bundle_pack_marks";
 export const OPEN_MARK_STATUSES: readonly string[] = ["marked", "checking", "held"];
 export const OPEN_EXPERIMENT_STATUSES: readonly string[] = ["proposed", "active"];
+/** A pack mark queued by Revive (plan 58 queueReviveBundleMark writes last_result.by = "revive"). */
+export function isReviveQueuedMark(m: { last_result?: unknown }): boolean {
+  const lr = m?.last_result && typeof m.last_result === "object" ? (m.last_result as Record<string, unknown>) : {};
+  return str(lr.by).toLowerCase() === "revive";
+}
+/**
+ * Justin 2026-12-23: a queued Revive pack mark bypasses only the diagnosed pack-lever routing
+ * (reviewed lever not pack, e.g. healthy / category). Diagnosis holds, protected, frozen, family freeze and
+ * open-experiment skips still apply, and processCandidate keeps do-not-list, stock, floor and profit guards.
+ */
+export function reviveMarkBypassesDiagnosis(c: { reviveQueued?: boolean }, diagnosis: { held: unknown }, skipReason: string | undefined): boolean {
+  return c.reviveQueued === true && !diagnosis.held && typeof skipReason === "string" && skipReason.startsWith("lever_");
+}
 /** Revive's own proposed bundle row for the single is the queued pack request, not a blocking experiment (same rule as listingDiagnosisMode.ts). */
 export function isReviveBundleQueueRow(e: { status?: unknown; lever?: unknown; policy_flags?: unknown }): boolean {
   if (String(e?.status ?? "").trim() !== "proposed" || String(e?.lever ?? "").trim() !== "bundle") return false;
@@ -331,6 +344,8 @@ interface Candidate {
   markedKind: string | null;
   memberIds: string[];
   singleSales: number | null;
+  /** Queued by Revive (plan 58): last_result.by = revive. */
+  reviveQueued?: boolean;
 }
 
 interface Item {
@@ -437,7 +452,7 @@ async function countPublishedTonight(service: Svc, nowMs: number): Promise<numbe
 async function loadCandidates(service: Svc, b: Record<string, unknown>, nowMs: number, failures: string[]): Promise<Candidate[]> {
   const out: Candidate[] = [];
   const markId = str(b.mark_id);
-  let mq = service.from(MARKS_TABLE).select("id, single_product_id, member_product_ids, kind, source, status");
+  let mq = service.from(MARKS_TABLE).select("id, single_product_id, member_product_ids, kind, source, status, last_result");
   mq = markId ? mq.eq("id", markId) : mq.in("status", [...OPEN_MARK_STATUSES]).order("created_at", { ascending: true }).limit(CANDIDATE_POOL);
   const marks = await mq;
   if (marks.error) failures.push("marks_read: " + errMsg(marks.error));
@@ -446,6 +461,7 @@ async function loadCandidates(service: Svc, b: Record<string, unknown>, nowMs: n
     out.push({
       markId: m.id, singleProductId: m.single_product_id, source: m.source === "profit_check" ? "profit_check" : "team_mark",
       markedKind: str(m.kind) || null, memberIds: Array.isArray(m.member_product_ids) ? m.member_product_ids : [], singleSales: null,
+      reviveQueued: isReviveQueuedMark(m),
     });
   }
   // Profit-check marks (held/checking from an earlier night) still need their single's sale count.
@@ -832,8 +848,9 @@ export async function runBundleCreateAuto(service: Svc, body: unknown, deps: Bun
   // Plan 66 phase 12: diagnosis gate. Missing diagnosis holds every pack create; other reviewed levers skip.
   // Pack profit check, floor and the nightly cap stay in processCandidate / bundleGate.
   const diagnosis = await gatePackCandidates(service, loaded, nowMs);
-  const candidates = loaded.filter((c) => diagnosis.allowedIds.has(c.singleProductId));
-  for (const c of loaded) if (!diagnosis.allowedIds.has(c.singleProductId)) {
+  const candidates = loaded.filter((c) => diagnosis.allowedIds.has(c.singleProductId)
+    || reviveMarkBypassesDiagnosis(c, diagnosis, diagnosis.skipById.get(c.singleProductId)));
+  for (const c of loaded) if (!candidates.includes(c)) {
     items.push({ single: diagnosis.codeById.get(c.singleProductId) ?? null, pack_code: null, source: c.source, outcome: "skipped",
       reason: diagnosis.held ? "diagnosis_hold:" + diagnosis.held.reason : "diagnosis_" + (diagnosis.skipById.get(c.singleProductId) ?? "skip") });
   }
