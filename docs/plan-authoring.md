@@ -53,6 +53,7 @@ Optional: `EVIDENCE.md`, research notes, inventories, profit matrices.
 ```
 
 Planning chat may edit `README.md` / `PHASES.md` / `roadmap.md` / index notes. It must **not** implement feature code or run marketplace `--apply` / live mutations unless the owner explicitly spikes a named phase.
+- **Mid-phase checkpoint (long phases only):** Normal phases finish in one chat/wake. If a chunky phase grows long enough that context bloat would waste tokens, stop at a clean green checkpoint (code compiles/tests pass so far), update that `PHASES.md` row's Status to `In progress (checkpoint: <what's done>; next: <what's left>)` — **never** `Done` until the full Exit check passes — and let a fresh chat pick up from that checkpoint. Do **not** pass `-Chain` on a checkpoint stop.
 
 ---
 
