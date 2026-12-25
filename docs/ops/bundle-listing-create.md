@@ -20,7 +20,7 @@ Never Amazon. Never ends, withdraws, reprices or relists a listing. A weak pack 
 
 | Guard | Result |
 |---|---|
-| Frozen coins KK-0067, KK-0069, KK-0067-0069B (as pack or member) | refused `frozen_coin` |
+| Frozen adult coins KK-0025, KK-0034, KK-0034B, KK-0054 (as pack or member) | refused `frozen_coin` |
 | Locked packs KK-0016B, KK-0017B, KK-0059B | refused `locked_pack` (never repriced or relisted) |
 | `ebay_do_not_list` not exactly `false` on the pack or any member | refused `do_not_list` |
 | Backorder / hack-order member | refused `backorder` (KK site only) |

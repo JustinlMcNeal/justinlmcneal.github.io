@@ -131,3 +131,13 @@ export async function fetchLatestRestockProposal() {
   if (error) throw new Error(error.message || "Load Brain restock proposal failed");
   return data || null;
 }
+
+/**
+ * Brain's low-cover candidates (same RPC + 45-day cover the restock proposal uses).
+ * @returns {Promise<object[]>}
+ */
+export async function fetchBrainRestockCover() {
+  const { data, error } = await supabase.rpc("brain_restock_cover", { p_cover_days: 45 });
+  if (error) throw new Error(error.message || "Load Brain restock candidates failed");
+  return data || [];
+}

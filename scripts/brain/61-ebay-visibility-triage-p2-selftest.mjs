@@ -25,12 +25,12 @@ function check(name, fn) {
 const BENCH = 0.01;
 
 // --- refusals
-check("frozen coin KK-0067 refused", () => { const r = T.triageOne({ sku: "KK-0067", impressions_30d: 929, views_30d: 4 }, BENCH); return r.verdict === "refuse" && /frozen/.test(r.reason) && r.cause === null; });
-check("frozen underscore / KK-0069 / Lucky Set refused", () => ["kk_0069", "KK-0069", "KK-0067-0069B"].every((s) => T.triageOne({ sku: s, impressions_30d: 10 }, BENCH).verdict === "refuse"));
+check("frozen adult coin KK-0025 refused", () => { const r = T.triageOne({ sku: "KK-0025", impressions_30d: 929, views_30d: 4 }, BENCH); return r.verdict === "refuse" && /frozen/.test(r.reason) && r.cause === null; });
+check("frozen adult pack refused; sellable coins not frozen", () => T.triageOne({ sku: "KK-0034B", impressions_30d: 10 }, BENCH).verdict === "refuse" && ["KK-0067", "KK-0069", "KK-0067-0069B"].every((s) => T.triageOne({ sku: s, impressions_30d: 10, views_30d: 1 }, BENCH).verdict !== "refuse"));
 check("do-not-list refused", () => T.triageOne({ sku: "KK-0025", ebay_do_not_list: true, impressions_30d: 900 }, BENCH).verdict === "refuse");
 check("backorder refused", () => T.triageOne({ sku: "KK-0500", site_only_backorder: true, impressions_30d: 900 }, BENCH).verdict === "refuse");
 check("missing sku refused", () => T.triageOne({ impressions_30d: 10 }, BENCH).verdict === "refuse");
-check("refused rows never in queue", () => { const q = T.rankQueue([{ sku: "KK-0067", impressions_30d: 5000 }, { sku: "KK-0017", impressions_30d: 1863, views_30d: 3 }]); return q.queue.length === 1 && q.queue[0].sku === "KK-0017" && q.refused.length === 1; });
+check("refused rows never in queue", () => { const q = T.rankQueue([{ sku: "KK-0025", impressions_30d: 5000 }, { sku: "KK-0017", impressions_30d: 1863, views_30d: 3 }]); return q.queue.length === 1 && q.queue[0].sku === "KK-0017" && q.refused.length === 1; });
 
 // --- zero impressions
 check("zero-impression listing: cohort B, ctr null, lost 0, not NaN", () => { const r = T.triageOne({ sku: "KK-0099", impressions_30d: 0, views_30d: 0 }, BENCH); return r.verdict === "rank" && r.cohort === "B" && r.ctr === null && r.lost_clicks === 0; });
@@ -39,7 +39,7 @@ check("all-zero set gives bench 0 and no NaN", () => { const q = T.rankQueue([{ 
 
 // --- cohorts + bench + lost clicks
 check("cohort edges 49/50/499/500", () => ["B", "M", "M", "A"].join() === [49, 50, 499, 500].map(T.cohortOf).join());
-check("best quartile ignores < 100 imp and blocked", () => { const b = T.bestQuartileCtr([{ sku: "a", impressions_30d: 100, views_30d: 1 }, { sku: "b", impressions_30d: 100, views_30d: 2 }, { sku: "c", impressions_30d: 100, views_30d: 3 }, { sku: "d", impressions_30d: 100, views_30d: 4 }, { sku: "e", impressions_30d: 10, views_30d: 9 }, { sku: "KK-0067", impressions_30d: 1000, views_30d: 900 }]); return Math.abs(b - 0.0325) < 1e-9; });
+check("best quartile ignores < 100 imp and blocked", () => { const b = T.bestQuartileCtr([{ sku: "a", impressions_30d: 100, views_30d: 1 }, { sku: "b", impressions_30d: 100, views_30d: 2 }, { sku: "c", impressions_30d: 100, views_30d: 3 }, { sku: "d", impressions_30d: 100, views_30d: 4 }, { sku: "e", impressions_30d: 10, views_30d: 9 }, { sku: "KK-0025", impressions_30d: 1000, views_30d: 900 }]); return Math.abs(b - 0.0325) < 1e-9; });
 check("lost clicks = round(imp * bench) - views, floor 0", () => T.lostClicks({ impressions_30d: 1863, views_30d: 3 }, BENCH) === 16 && T.lostClicks({ impressions_30d: 100, views_30d: 9 }, BENCH) === 0);
 check("queue sorted by lost clicks desc", () => { const q = T.rankQueue([{ sku: "KK-0072", impressions_30d: 543, views_30d: 1 }, { sku: "KK-0017", impressions_30d: 1863, views_30d: 3 }, { sku: "KK-0016", impressions_30d: 1359, views_30d: 2 }, { sku: "KK-0001", impressions_30d: 1625, views_30d: 9 }, { sku: "X", impressions_30d: 200, views_30d: 4 }]); return q.queue[0].sku === "KK-0017" && q.queue[1].sku === "KK-0016"; });
 check("limit caps queue", () => T.rankQueue([{ sku: "a", impressions_30d: 9 }, { sku: "b", impressions_30d: 8 }], { limit: 1 }).queue.length === 1);
@@ -68,7 +68,7 @@ check("view revokes PUBLIC and anon", () => /REVOKE ALL ON TABLE public\.v_brain
 check("view grants SELECT to authenticated (admin RLS) and service_role", () => /GRANT SELECT ON TABLE public\.v_brain_visibility_triage TO service_role/.test(VIEW) && /GRANT SELECT ON TABLE public\.v_brain_visibility_triage TO authenticated/.test(VIEW));
 check("view never grants anon", () => !/GRANT[^;]*TO[^;]*\banon\b/.test(VIEW));
 check("view has required columns", () => ["impressions_30d", "views_30d", "ctr_30d", "units_30d", "price_cents", "cohort", "best_quartile_ctr", "lost_clicks", "rank_lost", "traffic_days", "window_ok"].every((c) => VIEW.includes(c)));
-check("view excludes do-not-list, blocks backorder + frozen", () => /NOT coalesce\(p\.ebay_do_not_list, false\)/.test(VIEW) && /site_only_backorder/.test(VIEW) && /'KK-0067', 'KK-0069', 'KK-0067-0069B'/.test(VIEW));
+check("view excludes do-not-list, blocks backorder + frozen", () => /NOT coalesce\(p\.ebay_do_not_list, false\)/.test(VIEW) && /site_only_backorder/.test(VIEW) && /'KK-0025', 'KK-0034', 'KK-0034B', 'KK-0054'/.test(VIEW));
 check("view cohort thresholds 500 / 50", () => />= 500 THEN 'A'/.test(VIEW) && /< 50\s+THEN 'B'/.test(VIEW));
 check("view is read-only", () => !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE)\b/i.test(VIEW));
 

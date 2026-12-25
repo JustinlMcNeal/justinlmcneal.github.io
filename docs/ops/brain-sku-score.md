@@ -1,6 +1,6 @@
 # Brain SKU score: ops runbook
 
-Plan: [`docs/plans/brain/06-sku-score`](../plans/brain/06-sku-score/README.md) · accuracy: [`43-sku-score-accuracy`](../plans/brain/43-sku-score-accuracy/README.md) · weights lock: [`SKU-SCORE.md`](../plans/brain/01-foundation/SKU-SCORE.md) · do-not-list: [`DO-NOT-LIST.md`](../plans/brain/01-foundation/DO-NOT-LIST.md) · usage: [`USAGE.md`](../plans/brain/01-foundation/USAGE.md) · decision log: [`brain-decision-log.md`](brain-decision-log.md)
+Plain-English guide (factors, chart score moves): [`brain-sku-score-guide.md`](brain-sku-score-guide.md) · Plan: [`docs/plans/brain/06-sku-score`](../plans/brain/06-sku-score/README.md) · accuracy: [`43-sku-score-accuracy`](../plans/brain/43-sku-score-accuracy/README.md) · weights lock: [`SKU-SCORE.md`](../plans/brain/01-foundation/SKU-SCORE.md) · do-not-list: [`DO-NOT-LIST.md`](../plans/brain/01-foundation/DO-NOT-LIST.md) · usage: [`USAGE.md`](../plans/brain/01-foundation/USAGE.md) · decision log: [`brain-decision-log.md`](brain-decision-log.md)
 
 The nightly SKU score gives every product a `0-100` score per platform, plus subscores, a confidence level, 7-day deltas, and a structured `why` JSON. Pulse uses it to rank items. Scoring is read-only against marketplaces: it makes no eBay/Amazon/TikTok API calls, no repricing, and never ends listings.
 
@@ -24,7 +24,8 @@ The nightly SKU score gives every product a `0-100` score per platform, plus sub
   1. update `brainScoreCore.ts` and bump `COEFFICIENTS_VERSION` (e.g. `2026-12-v2`),
   2. pass `node scripts/brain/brain-score-selftest.mjs`,
   3. get redeployed in `brain-ebay-pulse`, then run `--mode score --dry-run` and compare the before/after distributions,
-  4. record the change in the plan `README.md`, `EVIDENCE.md`, and this file.
+  4. record the change in the plan `README.md`, `EVIDENCE.md`, and this file,
+  5. mirror weights in `js/admin/brain/scoreChangeExplain.js` (`FACTORS`, `CROSS_WEIGHT`) and update `scoreGuide.js` + [`brain-sku-score-guide.md`](brain-sku-score-guide.md), so the Performance chart's score-move breakdown stays correct.
   Weight changes (not just bug fixes) need Justin's OK first, since `SKU-SCORE.md` is a brain lock.
 - Deltas across a version bump are not apples to apples. Readers comparing `delta_7d` should check that `coefficients_version` matches.
 
@@ -53,7 +54,7 @@ The nightly SKU score gives every product a `0-100` score per platform, plus sub
 - DB `CHECK`: numeric `score` (`0..100`) **if and only if** `state = 'scored'`. Every other state has `score IS NULL` and `confidence = 'none'`. The core mirrors this in `validateScoreRow`.
 - `platform` is one of `overall / ebay / site / amazon / tiktok`.
 - Unlisted or ended eBay products → `insufficient_data`. `site` / `amazon` / `tiktok` → `unscored` until their pods ship.
-- `brain_sku_scores` keeps one current row per `(sku, platform)`. `brain_sku_score_history` is `UNIQUE (sku, platform, score_date)` (`America/New_York` date) and stores only `overall`, `ebay` and (plan 43) `site` rows in `scored` or `excluded` state. Same-day re-runs upsert and never duplicate. Rows carry `delta_prev` and `delta_7d`.
+- `brain_sku_scores` keeps one current row per `(sku, platform)`. `brain_sku_score_history` is `UNIQUE (sku, platform, score_date)` (`America/New_York` date) and stores only `overall`, `ebay` and (plan 43) `site` rows in `scored` or `excluded` state. Same-day re-runs upsert and never duplicate. History rows keep `subscores`, `why` and `coefficients_version` (the chart's score-move breakdown reads them); `delta_prev` / `delta_7d` live only on `brain_sku_scores`.
 - RLS: both tables are admin-only `SELECT` (`COALESCE(public.is_admin(), false)`), `service_role` ALL, `PUBLIC` and `anon` revoked. `v_brain_sku_scores_heat` is `security_invoker = true`.
 
 ## Plan 43: accuracy (`2026-12-v2`)

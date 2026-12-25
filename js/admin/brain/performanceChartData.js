@@ -5,7 +5,10 @@
  * phase 1 found no honest per-SKU daily profit series, so it is omitted (never faked).
  * Markers: applied changes from v_brain_activity grouped per ET day; one shape per change type,
  * several changes on one day = one combined hexagon. Reads only, no AI.
+ * Score moves (>= 1 pt day over day) come from scoreChangeExplain.js using the stored subscores/why.
  */
+
+import { scoreMoves } from "./scoreChangeExplain.js";
 
 export const WINDOWS = [
   { key: "30", label: "30 days", days: 30 },
@@ -148,26 +151,36 @@ export function groupMarkers(rows, start, cap = MARKER_CAP) {
   });
 }
 
-/** Chart model for a window: { start, end, score, units, markers, empty }. */
+/**
+ * Store-change marker days that can explain a score move: applied on or after the previous score day and
+ * before the move day (scores run at 02:00 ET, so a change on day D first shows in D+1's score).
+ */
+export function changesBefore(markers, move) {
+  return (Array.isArray(markers) ? markers : []).filter((m) => m.day >= move.prevDay && m.day < move.day);
+}
+
+/** Chart model for a window: { start, end, score, units, markers, moves, empty }. */
 export function chartModel(data, platform, winKey, now = new Date()) {
   const end = etDay(now);
   const ws = windowStart(winKey, now);
   const score = scoreSeries(data?.history, platform, ws);
   const markers = groupMarkers(data?.changes, ws);
+  const allMarkers = groupMarkers(data?.changes, null, Infinity);
+  const moves = scoreMoves(data?.history, platform, etDay, ws).map((m) => ({ ...m, changes: changesBefore(allMarkers, m) }));
   let start = ws;
   if (!start) {
     const firsts = [score[0]?.day, markers[0]?.day].filter(Boolean).sort();
     start = firsts[0] || addDays(end, -29);
   }
   const units = unitsSeries(data?.lines, start, end);
-  return { start, end, score, units, markers, empty: !score.length && !units.length && !markers.length };
+  return { start, end, score, units, markers, moves, empty: !score.length && !units.length && !markers.length };
 }
 
 /** Load history, units and change rows for one SKU. Each source fails soft (its line is just omitted). */
 export async function loadChartData(sb, sku) {
   const soft = (p) => p.then((r) => (r && !r.error ? r.data || [] : null), () => null);
   const [history, lines, changes] = await Promise.all([
-    soft(sb.from("brain_sku_score_history").select("platform, score_date, score, state").eq("sku", sku)
+    soft(sb.from("brain_sku_score_history").select("platform, score_date, score, state, subscores, why, coefficients_version").eq("sku", sku)
       .order("score_date", { ascending: true }).limit(3000)),
     soft(sb.from("line_items_raw").select("quantity, order_date").eq("product_id", sku)
       .order("order_date", { ascending: false }).limit(3000)),

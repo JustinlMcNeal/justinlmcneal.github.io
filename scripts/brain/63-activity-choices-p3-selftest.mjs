@@ -147,8 +147,9 @@ check("autofill", "every DO-NOT-LIST SKU refuses (KK-0025, KK-0034, KK-0034B, KK
 });
 check("autofill", "null do-not-list flag fails closed", () => eq(H.refusalFor({ code: "KK-1", doNotList: null, realPhotos: 1, stock: 1 }), "do_not_list"));
 check("autofill", "frozen coins / Lucky Set, backorder, IP, no photo, 0 stock refuse", () => {
-  eq(H.refusalFor({ code: "KK-0067", doNotList: false, realPhotos: 1, stock: 1 }), "frozen_coin");
-  eq(H.refusalFor({ code: "KK-9", name: "Lucky Set coin", doNotList: false, realPhotos: 1, stock: 1 }), "frozen_coin");
+  eq(H.refusalFor({ code: "KK-0025", doNotList: false, realPhotos: 1, stock: 1 }), "frozen_coin");
+  eq(H.refusalFor({ code: "KK-9", name: "Heads I Get Tail coin", doNotList: false, realPhotos: 1, stock: 1 }), "frozen_coin");
+  eq(H.refusalFor({ code: "KK-0067", name: "Lucky Set coin", doNotList: false, realPhotos: 1, stock: 1 }), null);
   eq(H.refusalFor({ code: "KK-9", doNotList: false, backorder: true, realPhotos: 1, stock: 1 }), "backorder");
   eq(H.refusalFor({ code: "KK-9", doNotList: false, ipRisk: true, realPhotos: 1, stock: 1 }), "ip_risk");
   eq(H.refusalFor({ code: "KK-9", doNotList: false, realPhotos: 0, stock: 1 }), "no_real_photo");

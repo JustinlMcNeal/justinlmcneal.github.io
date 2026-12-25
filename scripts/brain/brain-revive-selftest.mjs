@@ -358,6 +358,14 @@ const expRow = (closedDaysAgo, reason = "decision_expired") => ({
   closed_at: ago(closedDaysAgo),
 });
 
+check("expiry: owner waiver retries immediately", () => {
+  const waived = { ...expRow(1, "owner_manual_undo"), policy_flags: { expiry_cooldown_waived: true } };
+  const a = resolveNextReviveAction(resolveIn({ cycle_rows: [waived] }));
+  assert.equal(a.action, "propose_step");
+  assert.equal(a.step, 1);
+  assert.equal(a.retry, 1);
+});
+
 check("expiry: 7d cooldown hold, then retry same step (retry 1, retry 2)", () => {
   const hold = resolveNextReviveAction(resolveIn({ cycle_rows: [expRow(3)] }));
   assert.equal(hold.action, "pause");

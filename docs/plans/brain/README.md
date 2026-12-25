@@ -80,6 +80,7 @@ New plans ship with `Auto-chain: off`. Flip a plan to `on` only when you promote
 | [`70-smart-ctr-and-nonblocking-multibuy/`](70-smart-ctr-and-nonblocking-multibuy/) | Done (2026-12-21) | Judge CTR on eBay search CTR against our own category or store benchmark with a floor, stop repeating failed CTR experiments, and make multi-buy store hygiene that never holds the experiment slot |
 | [`71-ebay-market-comps/`](71-ebay-market-comps/) | Done (2026-12-22) | Official eBay Browse API active-competition comps plus cached, capped free-tier sold comps (CompSniper / Soldgraph), fed into listing diagnosis as evidence and flags only; $0, no scraping |
 | [`72-winner-cloning-and-impression-growth/`](72-winner-cloning-and-impression-growth/) | Done (2026-12-22) | Rank clone proposals when a hero-photo or title change wins, fill Recommended item specifics, boost ads only on proven converters inside plan 54 limits, and order / size watcher offers with plan 71 price position; proposals first, every live write gated |
+| [`73-crew-parcel-draft-and-incoming/`](73-crew-parcel-draft-and-incoming/) | Not started | Crew writes its parcel draft straight into Plan Next Parcel (only its own rows), counts stock on the way, lists products missing a ¥ price with a quote box, and adds an Incoming tab with tracking, ETA and provisional landed cost; 1688 lookup deferred |
 
 **Status** values: `Not started` · `Active` · `Paused` · `Done (YYYY-MM-DD)`. Keep in sync with the top index and each plan README — [`.cursor/rules/plans.mdc`](../../../.cursor/rules/plans.mdc).
 

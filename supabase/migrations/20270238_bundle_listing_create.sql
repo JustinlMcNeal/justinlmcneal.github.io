@@ -19,7 +19,7 @@
 --      RLS on: admin SELECT, service role ALL. Writes only via service role or
 --      mark_bundle_pack (admin or service).
 --   2. brain_bundle_pack_refuse_reason(p_codes text[])  pure code guard:
---      frozen coins KK-0067, KK-0069, KK-0067-0069B -> frozen_coin;
+--      frozen adult coins KK-0025, KK-0034, KK-0034B, KK-0054 -> frozen_coin;
 --      locked packs KK-0016B, KK-0017B, KK-0059B -> locked_pack.
 --   3. brain_bundle_pack_member_refuse(p_product_ids uuid[])  DB guard over
 --      members: missing product, ebay_do_not_list not false (fail closed),
@@ -125,7 +125,7 @@ SET search_path = public
 AS $$
   SELECT CASE
     WHEN EXISTS (SELECT 1 FROM unnest(COALESCE(p_codes, '{}'::text[])) c
-                  WHERE upper(btrim(c)) IN ('KK-0067', 'KK-0069', 'KK-0067-0069B')) THEN 'frozen_coin'
+                  WHERE upper(btrim(c)) IN ('KK-0025', 'KK-0034', 'KK-0034B', 'KK-0054')) THEN 'frozen_coin'
     WHEN EXISTS (SELECT 1 FROM unnest(COALESCE(p_codes, '{}'::text[])) c
                   WHERE upper(btrim(c)) IN ('KK-0016B', 'KK-0017B', 'KK-0059B')) THEN 'locked_pack'
     ELSE NULL
@@ -133,7 +133,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION public.brain_bundle_pack_refuse_reason(text[]) IS
-  'Plan 53: frozen_coin for KK-0067, KK-0069, KK-0067-0069B; locked_pack for KK-0016B, KK-0017B, KK-0059B; else null. Service role only.';
+  'Plan 53: frozen_coin for KK-0025, KK-0034, KK-0034B, KK-0054; locked_pack for KK-0016B, KK-0017B, KK-0059B; else null. Service role only.';
 
 REVOKE ALL ON FUNCTION public.brain_bundle_pack_refuse_reason(text[]) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.brain_bundle_pack_refuse_reason(text[]) TO service_role;

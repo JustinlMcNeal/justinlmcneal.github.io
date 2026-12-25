@@ -28,8 +28,8 @@ const flat = { confirmedFlat: ["KK-0018"] };
 // --- refusals
 check("null weight refuses", () => { const r = P({ sku: "KK-0018", weight_g: null, price_cents: 899 }, flat); return r.verdict === "refuse" && r.service === null && /weight/.test(r.reason); });
 check("zero / junk weight refuses", () => P({ sku: "KK-0018", weight_g: 0 }, flat).verdict === "refuse" && P({ sku: "KK-0018", weight_g: "abc" }, flat).verdict === "refuse");
-check("frozen coin KK-0067 refuses even at 38 g flat", () => { const r = P({ sku: "KK-0067", weight_g: 38, price_cents: 999 }, { confirmedFlat: ["KK-0067"] }); return r.verdict === "refuse" && /frozen/.test(r.reason); });
-check("frozen coin underscore / Lucky Set refuse", () => P({ sku: "kk_0069", weight_g: 30, price_cents: 999 }).verdict === "refuse" && P({ sku: "KK-0067-0069B", weight_g: 60 }).verdict === "refuse");
+check("frozen adult coin KK-0025 refuses even at 38 g flat", () => { const r = P({ sku: "KK-0025", weight_g: 38, price_cents: 999 }, { confirmedFlat: ["KK-0025"] }); return r.verdict === "refuse" && /frozen/.test(r.reason); });
+check("frozen adult pack refuses; sellable coin is not frozen", () => P({ sku: "KK-0034B", weight_g: 30, price_cents: 999 }).verdict === "refuse" && P({ sku: "KK-0067", weight_g: 60, price_cents: 1299 }).reason !== "frozen coin");
 check("do-not-list refuses", () => P({ sku: "KK-0025", weight_g: 30, price_cents: 999, ebay_do_not_list: true }, { confirmedFlat: ["KK-0025"] }).verdict === "refuse");
 check("backorder refuses", () => P({ sku: "KK-0018", weight_g: 5, price_cents: 899, site_only_backorder: true }, flat).verdict === "refuse");
 check("missing sku refuses", () => P({ weight_g: 10 }).verdict === "refuse");
@@ -55,7 +55,7 @@ check("view grants SELECT to service_role", () => /GRANT SELECT ON TABLE public\
 check("view never grants anon", () => !/GRANT[^;]*TO[^;]*\banon\b/.test(SQL));
 check("view has required columns", () => ["ebay_orders", "labels_paid", "avg_label_cents", "product_weight_g", "service_mix", "light_tier", "saving_per_order_cents", "cheapest_eligible_service"].every((c) => SQL.includes(c)));
 check("view light tier is <= 85 g", () => /weight_g <= 85/.test(SQL));
-check("view blocks do-not-list, backorder, frozen coins", () => /ebay_do_not_list/.test(SQL) && /site_only_backorder/.test(SQL) && /'KK-0067', 'KK-0069', 'KK-0067-0069B'/.test(SQL));
+check("view blocks do-not-list, backorder, frozen coins", () => /ebay_do_not_list/.test(SQL) && /site_only_backorder/.test(SQL) && /'KK-0025', 'KK-0034', 'KK-0034B', 'KK-0054'/.test(SQL));
 check("view envelope only <= $20 at $1.07", () => /item_price_cents <= 2000/.test(SQL) && /THEN 107/.test(SQL));
 check("view is read-only (no DML / DDL beyond view)", () => !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE)\b/i.test(SQL));
 

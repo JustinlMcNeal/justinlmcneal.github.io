@@ -296,7 +296,7 @@ check("edge: image section never calls update_item_group, ends a listing, or sen
   assert.ok(!/loadEbayDoNotListProductIds|isEbayDoNotListProductCode/.test(section), "empty-on-error helper used");
 });
 check("edge: eBay calls only through callImageListing (checkImageEbayAction)", () => {
-  assert.ok(/callManageListing\(ctx, body, checkImageEbayAction\)/.test(section));
+  assert.ok(/callManageListing\(ctx, body, actionCheck\)/.test(section) && /actionCheck: \(action: unknown\) => \{ ok: true \} \| \{ ok: false; reason: string \} = checkImageEbayAction/.test(section));
   const calls = [...section.matchAll(/callManageListing\(/g)].length;
   assert.equal(calls, 1);
 });
@@ -341,7 +341,7 @@ check("edge: undo writes the decision before eBay and sends before_urls with the
 });
 check("edge: no new function folder and no Deno in the pure module import list", () => {
   assert.ok(/from "\.\.\/_shared\/brainImageAct\.ts"/.test(edgeCode));
-  assert.ok(/import \{ planImageExperimentForSku \} from "\.\.\/_shared\/brainImageExperiment\.ts"/.test(edgeCode));
+  assert.ok(/import \{[^}]*\bplanImageExperimentForSku\b[^}]*\} from "\.\.\/_shared\/brainImageExperiment\.ts"/.test(edgeCode));
 });
 
 console.log("\n" + passed + " passed, " + failed + " failed");

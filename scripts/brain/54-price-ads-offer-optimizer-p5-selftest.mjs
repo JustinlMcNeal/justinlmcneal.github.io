@@ -29,7 +29,7 @@ const iso = (ms) => new Date(ms).toISOString();
 // ---------------------------------------------------------------------------
 // Purity
 // ---------------------------------------------------------------------------
-check("nightly: only sibling core import", () => /from "\.\/priceOfferOptimizeCore\.ts";/.test(NIGHTLY_SRC) && !/from "(?!\.\/priceOfferOptimizeCore\.ts")[^"]*"/.test(NIGHTLY_SRC));
+check("nightly: only sibling core and cap imports", () => /from "\.\/priceOfferOptimizeCore\.ts";/.test(NIGHTLY_SRC) && /from "\.\/optimizerDailyCap\.ts";/.test(NIGHTLY_SRC) && !/from "(?!\.\/(priceOfferOptimizeCore|optimizerDailyCap)\.ts")[^"]*"/.test(NIGHTLY_SRC));
 check("nightly: no Deno, node:, URL imports, fetch", () => !/Deno\.|from "node:|from "https?:|\bfetch\(|jsr:|npm:|require\(/.test(NIGHTLY_SRC));
 check("pulse: no node: imports", () => !/from "node:/.test(PULSE));
 
@@ -54,9 +54,9 @@ const ALL_ON = { ebay_price_optimize_auto: true, ebay_ads_optimize_auto: true, e
 const S = (over = {}) => ({ settingsReadable: true, acts_enabled: true, awayKnownOff: true, act_type_enabled: { ...ALL_ON }, daily_caps: {}, ...over });
 const T = (product_id, lever, ms, extra = {}) => ({ product_id, lever, kind: "forward", status: "live", is_test: false, written_at: iso(ms), ...extra });
 
-check("gate: all flags on, nothing today => 4 levers open, budget 3", () => {
+check("gate: all flags on, nothing today => 4 levers open, budget 12", () => {
   const g = N.nightlyGate(S(), [], NOW);
-  return g.ok && g.open.length === 4 && g.budget === 3 && g.away === false;
+  return g.ok && g.open.length === 4 && g.budget === 12 && g.away === false;
 });
 check("gate: unreadable settings close everything", () => { const g = N.nightlyGate({ settingsReadable: false }, [], NOW); return !g.ok && g.code === "settings_unavailable" && g.open.length === 0; });
 check("gate: null settings close everything", () => { const g = N.nightlyGate(null, [], NOW); return !g.ok && g.open.length === 0; });
@@ -65,21 +65,23 @@ check("gate: missing flag = off", () => { const g = N.nightlyGate(S({ act_type_e
 check("gate: Amazon flag never opens a lever", () => { const g = N.nightlyGate(S({ act_type_enabled: { amazon_price_optimize_auto: true } }), [], NOW); return !g.ok && g.open.length === 0; });
 check("gate: away mode keeps only Best Offer", () => { const g = N.nightlyGate(S({ awayKnownOff: false }), [], NOW); return g.ok && g.away && g.open.join() === "ebay_best_offer" && g.closed.ebay_price === "away_mode" && g.closed.ebay_ads === "away_mode" && g.closed.site_price === "away_mode"; });
 check("gate: away unknown treated as away", () => { const g = N.nightlyGate(S({ awayKnownOff: undefined }), [], NOW); return g.away && g.open.join() === "ebay_best_offer"; });
-check("gate: per-lever daily cap (ads 2) closes ads only", () => {
-  const g = N.nightlyGate(S(), [T("a", "ebay_ads", NOW - 3600e3), T("b", "ebay_ads", NOW - 1800e3)], NOW);
-  return g.ok && !g.open.includes("ebay_ads") && g.closed.ebay_ads === "daily_cap_reached" && g.budget === 1;
+check("gate: per-lever daily cap (ads 8) closes ads only", () => {
+  const ads = Array.from({ length: 8 }, (_, i) => T("a" + i, "ebay_ads", NOW - (i + 1) * 1000));
+  const g = N.nightlyGate(S(), ads, NOW);
+  return g.ok && !g.open.includes("ebay_ads") && g.closed.ebay_ads === "daily_cap_reached" && g.budget === 4;
 });
-check("gate: brain_settings cap overrides default", () => { const g = N.nightlyGate(S({ daily_caps: { ebay_price_optimize_auto: 1 } }), [T("a", "ebay_price", NOW - 3600e3)], NOW); return g.closed.ebay_price === "daily_cap_reached"; });
-check("gate: 3 writes today => nightly cap reached", () => {
-  const g = N.nightlyGate(S(), [T("a", "ebay_price", NOW - 3e6), T("b", "ebay_price", NOW - 2e6), T("c", "site_price", NOW - 1e6)], NOW);
+check("gate: settings cap 0 stops that lever", () => { const g = N.nightlyGate(S({ daily_caps: { ebay_price_optimize_auto: 0 } }), [], NOW); return g.closed.ebay_price === "daily_cap_reached"; });
+check("gate: 12 writes today => nightly cap reached", () => {
+  const writes = Array.from({ length: 12 }, (_, i) => T("p" + i, i % 2 ? "ebay_price" : "site_price", NOW - (i + 1) * 1000));
+  const g = N.nightlyGate(S(), writes, NOW);
   return !g.ok && g.code === "nightly_cap_reached" && g.budget === 0 && g.open.length === 0;
 });
-check("gate: nightly cap setting can lower but never raise above 3", () => N.nightlyGate(S({ daily_caps: { price_offer_optimize_nightly: 1 } }), [], NOW).budget === 1 && N.nightlyGate(S({ daily_caps: { price_offer_optimize_nightly: 9 } }), [], NOW).budget === 3);
+check("gate: settings nightly cap 0 stops writes; a positive stored cap does not shrink the scaled cap", () => N.nightlyGate(S({ daily_caps: { price_offer_optimize_nightly: 0 } }), [], NOW).budget === 0 && N.nightlyGate(S({ daily_caps: { price_offer_optimize_nightly: 9 } }), [], NOW).budget === 12);
 check("gate: yesterday's and test writes do not count", () => {
   const g = N.nightlyGate(S(), [T("a", "ebay_price", NOW - DAY), T("b", "ebay_price", NOW - 1e6, { is_test: true }), T("c", "ebay_price", NOW - 1e6, { status: "refused" }), T("d", "ebay_price", NOW - 1e6, { kind: "restore" })], NOW);
-  return g.writesTonight === 0 && g.budget === 3;
+  return g.writesTonight === 0 && g.budget === 12;
 });
-check("writesLeft: min(3, budget) minus run writes", () => N.writesLeft({ budget: 3 }, 1) === 2 && N.writesLeft({ budget: 9 }, 0) === 3 && N.writesLeft({ budget: 1 }, 2) === 0);
+check("writesLeft: remaining budget minus run writes", () => N.writesLeft({ budget: 12 }, 1) === 11 && N.writesLeft({ budget: 9 }, 0) === 9 && N.writesLeft({ budget: 1 }, 2) === 0);
 
 // ---------------------------------------------------------------------------
 // Candidates
@@ -210,7 +212,7 @@ check("pulse: dry_run forwarded to every call", () => (block.match(/dry_run: opt
 check("pulse: written count 0 on dry_run", () => /written: opts\.dryRun \? 0 : written/.test(block));
 check("pulse: health note never on dry_run and inside try", () => /if \(reason && !opts\.dryRun\) \{\s*\n\s*try \{\s*\n\s*healthNote = await writePriceOptimizeHealthNote/.test(block));
 check("pulse: hour guard returns not_eastern_run_hour", () => /not_eastern_run_hour/.test(block) && /priceShouldRunAtHour\(/.test(block));
-check("pulse: write cap from the nightly gate (max 3)", () => /priceWritesLeft\(/.test(block) && /written >= writeCap/.test(block));
+check("pulse: write cap from the nightly gate", () => /priceWritesLeft\(/.test(block) && /written >= writeCap/.test(block) && /activeListings/.test(block));
 check("pulse: no direct eBay or marketplace route in the block", () => !/ebay-manage-listing|ebay-manage-ads|api\.ebay\.com|EBAY_API|getAccessToken/.test(block));
 check("pulse: no products.price / ebay_price_cents writes in the block", () => !/\.update\(|\.upsert\(|\.insert\(|\.delete\(/.test(block));
 check("pulse: no buyer names selected", () => !/buyer_name|buyer_username|ship_to_name|customer_name/.test(block));

@@ -40,7 +40,7 @@ SELECT 'check_3_board' AS check_name,
 
 -- check_4: frozen coins and do-not-list never have an open revive step.
 SELECT 'check_4_guards' AS check_name,
-       count(*) FILTER (WHERE sku IN ('KK-0067', 'KK-0069', 'KK-0067-0069B')
+       count(*) FILTER (WHERE sku IN ('KK-0025', 'KK-0034', 'KK-0034B', 'KK-0054')
                           AND current_status IN ('proposed', 'active')) AS frozen_coins_on_board_open,
        count(*) FILTER (WHERE ebay_do_not_list IS TRUE
                           AND current_status IN ('proposed', 'active')) AS do_not_list_open

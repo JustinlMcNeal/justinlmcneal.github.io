@@ -66,10 +66,14 @@ check("site-only backorder (true or unknown) skipped", () => {
   const r = N.buildNightlyCandidates(input({ products: [P("p1", "KK-0001", { site_only_backorder: true }), P("p2", "KK-0002", { site_only_backorder: null }), P("p3", "KK-0003")] }), NOW);
   return skus(r).join(",") === "KK-0003" && r.skipped.site_only_backorder === 1 && r.skipped.site_only_backorder_unknown === 1;
 });
-check("variation group, no stock, open experiment, not active skipped", () => {
+check("variation group stays eligible; no stock, open experiment, not active skipped", () => {
   const products = [P("p1", "KK-0001", { ebay_item_group_key: "G1" }), P("p2", "KK-0002"), P("p3", "KK-0003"), P("p4", "KK-0004", { ebay_status: "ended" }), P("p5", "KK-0005")];
   const r = N.buildNightlyCandidates(input({ products, sellable: new Map([["p1", 2], ["p2", 0], ["p3", 3], ["p4", 3], ["p5", 1]]), open: new Set(["KK-0003"]) }), NOW);
-  return skus(r).join(",") === "KK-0005" && r.skipped.variation_group === 1 && r.skipped.no_stock === 1 && r.skipped.open_experiment === 1 && r.skipped.not_active === 1;
+  return skus(r).join(",") === "KK-0001,KK-0005" && !r.skipped.variation_group && r.skipped.no_stock === 1 && r.skipped.open_experiment === 1 && r.skipped.not_active === 1;
+});
+check("group with product code and no parent ebay_sku stays eligible", () => {
+  const r = N.buildNightlyCandidates(input({ products: [P("p1", "KK-0016", { ebay_sku: null, ebay_item_group_key: "KK-0016-GROUP" })] }), NOW);
+  return skus(r).join(",") === "KK-0016";
 });
 check("14-day churn: a forward write 5 days ago skips; a restore does not count; test trials ignored", () => {
   const trials = [
@@ -117,8 +121,8 @@ check("classify draft failures (model + validation) and title_refused", () => {
 });
 check("classify plain refusal (edited_elsewhere) is not a failure", () => N.classifyAutoResult(200, { ok: false, error: "edited_elsewhere" }).kind === "refused");
 check("classify 401/403 auth_failed, 500 / timeout failed", () => N.classifyAutoResult(401, { ok: false, error: "unauthorized" }).kind === "auth_failed" && N.classifyAutoResult(500, { ok: false, error: "listing_auto_failed" }).kind === "failed" && N.classifyAutoResult(null, null).kind === "failed");
-check("write budget: never above 3, cap remaining respected", () => N.nightlyWriteBudget(5) === 3 && N.nightlyWriteBudget(2) === 2 && N.nightlyWriteBudget(0) === 0 && N.nightlyWriteBudget(null) === 0 && N.nightlyWriteBudget(-1) === 0);
-check("max calls bounded", () => N.NIGHTLY_MAX_CALLS >= C.MAX_WRITES_PER_NIGHT && N.NIGHTLY_MAX_CALLS <= 6);
+check("write budget: cap remaining respected", () => N.nightlyWriteBudget(5) === 5 && N.nightlyWriteBudget(2) === 2 && N.nightlyWriteBudget(0) === 0 && N.nightlyWriteBudget(null) === 0 && N.nightlyWriteBudget(-1) === 0);
+check("max calls bounded", () => N.NIGHTLY_MAX_CALLS >= 12 && N.NIGHTLY_MAX_CALLS <= 24);
 check("hour: 09:00Z in December = 4 AM EST runs; 08:00Z (3 AM) skips", () => N.shouldRunAtHour(Date.parse("2026-12-14T09:00:00Z")) && !N.shouldRunAtHour(Date.parse("2026-12-14T08:00:00Z")));
 check("hour: 08:00Z in July = 4 AM EDT runs; 09:00Z skips", () => N.shouldRunAtHour(Date.parse("2027-07-14T08:00:00Z")) && !N.shouldRunAtHour(Date.parse("2027-07-14T09:00:00Z")));
 check("hour: dry_run and force skip the guard", () => N.shouldRunAtHour(Date.parse("2026-12-14T15:00:00Z"), { dryRun: true }) && N.shouldRunAtHour(Date.parse("2026-12-14T15:00:00Z"), { force: true }));

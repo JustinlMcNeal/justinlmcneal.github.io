@@ -1,0 +1,24 @@
+---
+description: KK repo map — where things live, so chats don't explore to find them
+alwaysApply: true
+---
+
+# Project map (Karry Kraze)
+
+Static site on GitHub Pages (`CNAME`) + Supabase backend. eBay / Amazon / site sales run through Supabase Edge functions and the Brain.
+
+| Area | Path |
+|---|---|
+| Storefront JS (one folder per page, `index.js` entry) | `js/<page>/` — shared code in `js/shared/` |
+| Admin UI | `pages/admin/*.html` + `js/admin/<page>/` |
+| Theme CSS | `css/theme/base.css`, `css/theme/components.css` |
+| Edge functions (Deno TS, ~100) | `supabase/functions/<name>/index.ts`; shared helpers `supabase/functions/_shared/` |
+| DB migrations | `supabase/migrations/YYYYMMDD*_name.sql` (add new; never edit applied ones) |
+| Phase selftests | `node scripts/brain/<NN>-<plan>-selftest.mjs` |
+| One-off Supabase scripts | `scripts/supabase/` (`_tmp-*` = scratch, skip) |
+| Crew dispatch | `scripts/kk-crew-dispatch/` (`next.ps1`, `mark-phase.ps1`) |
+| Plans | `docs/plans/<domain>/<NN-kebab>/` (README, PHASES, PROMPTS); index `docs/plans/README.md` |
+| Ops docs / backlog | `docs/ops/`, `docs/todo.md`, `docs/todoPersonal.md`, `docs/tempPlan.md` |
+| Usage budget | `docs/plans/brain/01-foundation/USAGE.md` |
+
+Find a function or table by grepping its name under these paths before reading anything else. If this map is wrong, fix the row (in a rules-only chat) rather than working around it.

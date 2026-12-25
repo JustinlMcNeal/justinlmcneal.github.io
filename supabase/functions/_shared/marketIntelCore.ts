@@ -23,7 +23,7 @@ export type MarketSource = (typeof ALLOWED_SOURCES)[number];
 export const PASTE_SOURCES: readonly MarketSource[] = ["seller_hub_export_paste", "terapeak_export_paste", "own_sales"];
 
 /** Frozen coin listings: may appear in views, never targeted by a proposal. */
-export const FROZEN_SKUS: readonly string[] = ["KK-0067", "KK-0069", "KK-0067-0069B"];
+export const FROZEN_SKUS: readonly string[] = ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"];
 
 export const MAX_INGEST_ROWS = 500;
 export const MAX_PASTE_CHARS = 200_000;

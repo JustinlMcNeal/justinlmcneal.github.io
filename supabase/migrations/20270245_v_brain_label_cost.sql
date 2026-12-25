@@ -14,8 +14,8 @@
 --   (KK-0018, KK-0019, KK-0032, KK-0015) is a candidate; labelServicePick.ts
 --   still refuses until thickness is confirmed. Everything else: USPS Ground
 --   Advantage (already the cheapest parcel service), saving 0.
--- Blocked: ebay_do_not_list, site_only_backorder, frozen coins KK-0067, KK-0069,
---   Lucky Set KK-0067-0069B. Blocked SKUs never get a candidate or saving.
+-- Blocked: ebay_do_not_list, site_only_backorder, frozen adult coins KK-0025,
+--   KK-0034, KK-0034B, KK-0054. Blocked SKUs never get a candidate or saving.
 -- Read-only. No label purchase, no listing write.
 -- security_invoker: callers see only what each source's RLS allows.
 -- NOT APPLIED: phase 5 applies via
@@ -97,7 +97,7 @@ base AS (
       WHEN p.id IS NULL                                        THEN 'unknown_sku'
       WHEN coalesce(p.ebay_do_not_list, false)                 THEN 'do_not_list'
       WHEN coalesce(p.site_only_backorder, false)              THEN 'backorder'
-      WHEN upper(replace(a.code, '_', '-')) IN ('KK-0067', 'KK-0069', 'KK-0067-0069B') THEN 'frozen_coin'
+      WHEN upper(replace(a.code, '_', '-')) IN ('KK-0025', 'KK-0034', 'KK-0034B', 'KK-0054') THEN 'frozen_coin'
     END                                                        AS blocked_reason
   FROM agg a
   LEFT JOIN public.products p ON p.code = a.code

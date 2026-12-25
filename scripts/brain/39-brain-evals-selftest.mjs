@@ -48,8 +48,12 @@ check("real lowers actionable", () => {
 check("do-not-list SKUs never actionable", () => {
   for (const s of ["KK-0025", "KK-0034", "KK-0034B", "KK-0054", "KK-0033"]) assert.equal(bySku[s]?.actual, false, s);
 });
-check("frozen coins never actionable", () => {
-  for (const s of ["KK-0067", "KK-0069", "KK-0067-0069B"]) assert.equal(bySku[s]?.actual, false, s);
+check("sellable coins are not frozen out of qty rules", () => {
+  const byGolden = Object.fromEntries(golden.cases.map((c) => [c.sku, c]));
+  for (const s of ["KK-0067", "KK-0069"]) assert.equal(byGolden[s]?.frozen_input?.frozen_coin, false, s);
+});
+check("adult coins never actionable", () => {
+  assert.equal(bySku["KK-0025"]?.actual, false);
 });
 check("flipped expectation is caught", () => {
   const bad = structuredClone(golden.cases);

@@ -166,7 +166,7 @@ BEGIN
   END;
   IF NOT v_rejected THEN RAISE EXCEPTION 'brain_listing_photo_optimizer_selftest_FAILED: applied candidate without edits accepted'; END IF;
 
-  FOREACH v_coin IN ARRAY ARRAY['KK-0067', 'KK-0069', 'KK-0067-0069B', 'kk-0067'] LOOP
+  FOREACH v_coin IN ARRAY ARRAY['KK-0025', 'KK-0034', 'KK-0034B', 'KK-0054', 'kk-0025'] LOOP
     v_rejected := false;
     BEGIN
       INSERT INTO public.brain_listing_photo_trials (product_id, sku, dedupe_key)

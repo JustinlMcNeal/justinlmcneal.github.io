@@ -79,9 +79,13 @@ BEGIN
   END IF;
 
   -- 3. Code guard
-  IF public.brain_bundle_pack_refuse_reason(ARRAY['KK-0067']) IS DISTINCT FROM 'frozen_coin'
-     OR public.brain_bundle_pack_refuse_reason(ARRAY['kk-0069']) IS DISTINCT FROM 'frozen_coin'
-     OR public.brain_bundle_pack_refuse_reason(ARRAY['KK-0067-0069B']) IS DISTINCT FROM 'frozen_coin'
+  IF public.brain_bundle_pack_refuse_reason(ARRAY['KK-0025']) IS DISTINCT FROM 'frozen_coin'
+     OR public.brain_bundle_pack_refuse_reason(ARRAY['kk-0034']) IS DISTINCT FROM 'frozen_coin'
+     OR public.brain_bundle_pack_refuse_reason(ARRAY['KK-0034B']) IS DISTINCT FROM 'frozen_coin'
+     OR public.brain_bundle_pack_refuse_reason(ARRAY['KK-0054']) IS DISTINCT FROM 'frozen_coin'
+     OR public.brain_bundle_pack_refuse_reason(ARRAY['KK-0067']) IS NOT NULL
+     OR public.brain_bundle_pack_refuse_reason(ARRAY['KK-0069']) IS NOT NULL
+     OR public.brain_bundle_pack_refuse_reason(ARRAY['KK-0067-0069B']) IS NOT NULL
      OR public.brain_bundle_pack_refuse_reason(ARRAY['KK-0016B']) IS DISTINCT FROM 'locked_pack'
      OR public.brain_bundle_pack_refuse_reason(ARRAY['KK-0017B']) IS DISTINCT FROM 'locked_pack'
      OR public.brain_bundle_pack_refuse_reason(ARRAY['KK-0059B']) IS DISTINCT FROM 'locked_pack'
@@ -150,7 +154,7 @@ BEGIN
   UPDATE public.products SET site_only_backorder = false WHERE id = v_b;
 
   -- 5. Trigger
-  SELECT id INTO v_coin FROM public.products WHERE upper(code) IN ('KK-0067', 'KK-0069') LIMIT 1;
+  SELECT id INTO v_coin FROM public.products WHERE upper(code) IN ('KK-0025', 'KK-0034', 'KK-0034B', 'KK-0054') LIMIT 1;
   IF v_coin IS NOT NULL THEN
     v_rejected := false;
     BEGIN

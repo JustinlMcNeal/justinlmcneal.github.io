@@ -212,6 +212,6 @@ check("p5 site fire sale uses landed CPI (supplier ship) and label", () => {
   const landed = SS.fireSaleProfitCents(10, F.conservativeLandedUsd({ unit_cost: 2, weight_g: 100 }, []), 20, F.conservativeLabelUsd(100));
   return landed < bare - 485 && /conservativeLandedUsd\(p, p\.product_variants\)/.test(rd(SH("brainSiteSensors.ts"))) && /conservativeLandedUsd\(product, product\.product_variants\)/.test(rd(SH("brainSiteActCore.ts")));
 });
-check("p5 protected coins still refused by the shared core", () => C.isProtectedCoinListing(null, "KK-0067") && C.isProtectedCoinListing(null, "KK-0069"));
+check("p5 adult coins still refused, sellable coins allowed", () => C.isProtectedCoinListing(null, "KK-0025") && C.isProtectedCoinListing(null, "KK-0054") && !C.isProtectedCoinListing(null, "KK-0067") && !C.isProtectedCoinListing(null, "KK-0069"));
 console.log((failed ? "FAILED " : "ok ") + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

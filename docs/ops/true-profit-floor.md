@@ -32,7 +32,7 @@ eBay experiment windows and 90-day profit count a sale only after label cost is 
 
 ## Caps and skips
 
-Reuse plan 54: price 3/day, nightly 3, max 10% move, one lever, 14-day lever churn, one open experiment per SKU. Frozen coins KK-0067 / KK-0069 / Lucky Set, do-not-list, and backorder stay refused. Nightly pick ranks under-floor listings first. Missing floor skips `floor_unreachable`. One 10% step that cannot reach the floor still takes the capped step; the SKU stays eligible on a later night after churn.
+Reuse plan 54: price 3/day, nightly 3, max 10% move, one lever, 14-day lever churn, one open experiment per SKU. Adult coins KK-0025 / KK-0034 / KK-0034B / KK-0054, do-not-list, and backorder stay refused. Sellable novelty coins use the same floor as other listings. Nightly pick ranks under-floor listings first. Missing floor skips `floor_unreachable`. One 10% step that cannot reach the floor still takes the capped step; the SKU stays eligible on a later night after churn.
 
 Leave the live KK-0059 $12.35 experiment alone until its label is bought and the current judge runs. No manual listing edits.
 

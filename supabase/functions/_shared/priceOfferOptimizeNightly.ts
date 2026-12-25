@@ -14,7 +14,6 @@
  */
 
 import {
-  DAILY_CAPS,
   checkFloor,
   eligibility,
   healthDedupeKey,
@@ -22,20 +21,20 @@ import {
   LEVER_FLAG,
   leverInChurn,
   LEVERS,
-  NIGHTLY_WRITE_CAP,
   rankCandidates,
   type Candidate,
   type Channel,
   type Lever,
 } from "./priceOfferOptimizeCore.ts";
+import { liveOptimizerCap, moneyLeverDailyCap, moneyNightlyCap } from "./optimizerDailyCap.ts";
 
 export const PULSE_MODE = "price_offer_optimize";
 export const CRON_JOB_NAME = "brain-price-offer-optimize-daily";
 export const CRON_SCHEDULE = "15 10,11 * * *";
 export const NIGHTLY_RUN_HOUR_ET = 6;
 /** price_auto_apply write calls per run (writes stay at NIGHTLY_WRITE_CAP; refusals use the rest). */
-export const NIGHTLY_MAX_CALLS = 10;
-export const NIGHTLY_CANDIDATE_POOL = 12;
+export const NIGHTLY_MAX_CALLS = 24;
+export const NIGHTLY_CANDIDATE_POOL = 36;
 export const NIGHTLY_CALL_TIMEOUT_MS = 60_000;
 /** Cron timeout is 300000 ms; leave headroom for settle, judge_site and the reply. */
 export const NIGHTLY_RUN_BUDGET_MS = 270_000;
@@ -141,13 +140,12 @@ function writtenToday(t: NightlyTrial, dayStartMs: number): boolean {
  * price_auto_apply settle). Away mode (or unknown) closes price, ads and site price; Best Offer stays open.
  * Missing flag = off. Lever cap = daily_caps.<flag> when valid, else the plan default; nightly cap 3.
  */
-export function nightlyGate(s: GateSettings | null, trials: readonly NightlyTrial[], nowMs: number): NightlyGate {
+export function nightlyGate(s: GateSettings | null, trials: readonly NightlyTrial[], nowMs: number, activeListings: unknown = 0): NightlyGate {
   const dayStart = easternDayStartMs(nowMs);
   const today = trials.filter((t) => writtenToday(t, dayStart));
   const perLeverToday: Partial<Record<Lever, number>> = {};
   for (const t of today) if (isLever(t.lever)) perLeverToday[t.lever] = (perLeverToday[t.lever] ?? 0) + 1;
-  const capCfg = num(s?.daily_caps?.["price_offer_optimize_nightly"]);
-  const nightlyCap = capCfg !== null && capCfg >= 0 ? Math.min(Math.floor(capCfg), NIGHTLY_WRITE_CAP) : NIGHTLY_WRITE_CAP;
+  const nightlyCap = liveOptimizerCap(s?.daily_caps?.["price_offer_optimize_nightly"], moneyNightlyCap(activeListings));
   const writesTonight = today.length;
   const away = !(s?.awayKnownOff === true);
   const leverCaps: Partial<Record<Lever, number>> = {};
@@ -164,8 +162,7 @@ export function nightlyGate(s: GateSettings | null, trials: readonly NightlyTria
   }
   for (const l of LEVERS) {
     const flag = LEVER_FLAG[l];
-    const c = num(s.daily_caps?.[flag]);
-    const cap = c !== null && c >= 0 ? Math.floor(c) : DAILY_CAPS[l];
+    const cap = liveOptimizerCap(s.daily_caps?.[flag], moneyLeverDailyCap(activeListings));
     leverCaps[l] = cap;
     if (s.act_type_enabled?.[flag] !== true) closed[l] = "flag_off";
     else if (away && l !== "ebay_best_offer") closed[l] = "away_mode";
@@ -286,7 +283,7 @@ export function buildPriceNightlyCandidates(
       const code = str(p.code);
       const ebaySku = str(p.ebay_sku);
       if (!id) continue;
-      if (ch === "ebay" && (!ebaySku || str(p.ebay_status) !== "active")) continue;
+      if (ch === "ebay" && (!(ebaySku || code) || str(p.ebay_status) !== "active")) continue;
       if (ch === "site" && (!code || p.is_active !== true)) continue;
       considered++;
       const sku = ch === "ebay" ? (code || ebaySku) : code;
@@ -397,7 +394,7 @@ export function nightlyHealthReason(s: { runFailures: readonly string[]; readbac
   return null;
 }
 
-/** Remaining nightly write budget after this run's writes (dry_run previews count so a dry run mirrors 3). */
+/** Remaining nightly write budget after this run's writes. */
 export function writesLeft(gate: Pick<NightlyGate, "budget">, writtenThisRun: number): number {
-  return Math.max(0, Math.min(NIGHTLY_WRITE_CAP, gate.budget) - writtenThisRun);
+  return Math.max(0, Math.floor(gate.budget) - writtenThisRun);
 }

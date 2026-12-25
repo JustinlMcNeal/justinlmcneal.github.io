@@ -58,7 +58,7 @@ await check("plan: every skip reason", () => {
   const promos = [{ id: "s1", name: "manual prod", scope_type: "product", scope_data: ["p9"], requires_code: false, is_active: true }];
   const plan = F.planAutoFireSales({ now: NOW, promos, candidates: [
     cand(prod("p1", "KK-0001", 9, { is_active: false })),
-    cand(prod("p2", "KK-0067", 9)),
+    cand(prod("p2", "KK-0025", 9)),
     cand(prod("p3", "KK-0003", 9), { site_units_30d: 1 }),
     cand(prod("p4", "KK-0004", 4)),
     cand(prod("p5", "KK-0005", 6), { units_90d: 20 }),
@@ -69,7 +69,7 @@ await check("plan: every skip reason", () => {
     cand(prod("pa", "KK-0010", 9), { open_experiment: true }),
   ] });
   const r = Object.fromEntries(plan.skips.map((s) => [s.code, s.reason]));
-  assert.deepEqual(r, { "KK-0001": "product_inactive", "KK-0067": "frozen_coin", "KK-0003": "site_sales_30d", "KK-0004": "stock_below_min",
+  assert.deepEqual(r, { "KK-0001": "product_inactive", "KK-0025": "frozen_coin", "KK-0003": "site_sales_30d", "KK-0004": "stock_below_min",
     "KK-0005": "cover_too_short", "KK-0006": "soft_bar_not_cleared", "KK-0007": "profit_unknown", "KK-0008": "fire_sale_cooldown",
     "KK-0009": "stacked_promo", "KK-0010": "open_experiment" });
   assert.equal(plan.picks.length, 0);

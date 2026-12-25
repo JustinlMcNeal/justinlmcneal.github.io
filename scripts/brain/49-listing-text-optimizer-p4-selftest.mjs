@@ -121,7 +121,7 @@ function seed(over = {}) {
 }
 
 function makeEbay(init) {
-  const s = { title: init.title, description: init.description ?? "<p>Black leather card wallet.</p>", qty: init.qty ?? 4, calls: [], updates: [], failPlan: init.failPlan ? [...init.failPlan] : [], getFail: init.getFail ? [...init.getFail] : [], applyOnFail: init.applyOnFail === true, readbackLie: init.readbackLie === true };
+  const s = { title: init.title, description: init.description ?? "<p>Black leather card wallet.</p>", qty: init.qty ?? 4, images: init.images ?? ["https://img.example/a.jpg"], calls: [], updates: [], failPlan: init.failPlan ? [...init.failPlan] : [], getFail: init.getFail ? [...init.getFail] : [], applyOnFail: init.applyOnFail === true, readbackLie: init.readbackLie === true };
   s.call = async (body) => {
     s.calls.push(body);
     if (body.action === "get_item") {
@@ -139,6 +139,16 @@ function makeEbay(init) {
       }
       if (body.product.title !== undefined) s.title = body.product.title;
       if (body.product.description !== undefined) s.description = body.product.description;
+      return { httpStatus: 200, data: { success: true }, threw: null };
+    }
+    if (body.action === "get_item_group") {
+      const title = s.readbackLie && s.updates.length ? "Someone else wrote this" : s.title;
+      return { httpStatus: 200, data: { success: true, itemGroup: { title, description: s.description, imageUrls: s.images, aspects: { Material: ["Fuzzy"] }, variantSKUs: ["KK-0016-BLACK", "KK-0016-WHITE"], variesBy: { specifications: [{ name: "Color", values: ["Black", "White"] }] } } }, threw: null };
+    }
+    if (body.action === "update_item_group") {
+      s.updates.push(body);
+      if (body.title !== undefined) s.title = body.title;
+      if (body.description !== undefined) s.description = body.description;
       return { httpStatus: 200, data: { success: true }, threw: null };
     }
     return { httpStatus: 0, data: null, threw: "ebay_action_not_allowed:" + body.action };
@@ -166,15 +176,15 @@ const LIVE_TITLE = "Card Wallet Black Leather";
 // ---------------------------------------------------------------------------
 await check("module: no node:, Deno, URL, jsr or npm imports", () => !/from "node:|Deno\.|from "https?:|jsr:|npm:|require\(/.test(MOD_SRC));
 await check("module: only sibling .ts imports", () => MOD_SRC.split("\n").filter((l) => /^\s*import\s/.test(l) || /^\} from /.test(l)).every((l) => !/from "/.test(l) || /from "\.\/[A-Za-z]+\.ts";$/.test(l)));
-await check("module: never ends, deletes or withdraws a listing", () => !/withdraw|delete_item|delete_offer|end_listing|update_item_group/.test(MOD_SRC));
-await check("module: never touches price, ads or images in a write", () => !/price_cents|ebay_ads|imageUrls|image_urls/.test(MOD_SRC));
+await check("module: never ends, deletes or withdraws a listing", () => !/\b(withdraw|delete_item|delete_offer|end_listing)\b/.test(MOD_SRC));
+await check("module: never touches price or ads in a write", () => !/price_cents|ebay_ads/.test(MOD_SRC));
 await check("module: existing OpenAI chat path + model as ebay-ai-autofill", () => MOD_SRC.includes("https://api.openai.com/v1/chat/completions") && M.DRAFT_MODEL === "gpt-5-mini" && /response_format: \{ type: "json_object" \}/.test(MOD_SRC));
 await check("module: comps and traffic marked absent in the brief", () => { const b = M.buildBrief({ lever: "ebay_title", sku: "S", product: { name: "N" }, live: { title: "t", description: "d", aspects: null } }); return b.comps.status === "absent" && b.traffic.status === "absent" && b.trailing_90d.status === "absent"; });
 await check("module: health dedupe listing-text-optimize-fail:<eastern_date>", () => C.healthDedupeKey(NOW) === "listing-text-optimize-fail:2026-12-14" && /healthDedupeKey\(nowMs\)/.test(MOD_SRC));
 await check("index: listing_auto runs only in the cron/service branch (before admin auth)", () => { const h = SA.slice(SA.indexOf("async function handle(req: Request)")); const a = h.indexOf("autoBody?.mode === LISTING_AUTO_MODE"); const r = h.indexOf("requireAdminJson("); return a > 0 && r > a && h.indexOf("isListingCreateAutoCaller(req, supabaseServiceKey)") < a; });
 await check("index: admin JWT asking listing_auto gets 401", () => /if \(mode === "listing_auto"\) \{[\s\S]{0,200}refuse\("unauthorized"[\s\S]{0,120}401\)/.test(SA));
 await check("index: listing_create_auto refusal text kept for other auto modes", () => /autoBody\?\.mode !== "listing_create_auto"/.test(SA) && /auto_caller_mode_refused/.test(SA));
-await check("index: wrapper injects guarded callManageListing + policy guard + key", () => { const i = SA.indexOf("async function handleListingAuto("); const s = SA.slice(i, SA.indexOf("\n}\n", i)); return /callManageListing\(ctx, b\)/.test(s) && /policyGuard\(service/.test(s) && /OPENAI_API_KEY/.test(s); });
+await check("index: wrapper injects guarded callManageListing + policy guard + key", () => { const i = SA.indexOf("async function handleListingAuto("); const s = SA.slice(i, SA.indexOf("\n}\n", i)); return /callManageListing\(ctx, b, checkListingAutoEbayAction\)/.test(s) && /policyGuard\(service/.test(s) && /OPENAI_API_KEY/.test(s); });
 await check("index: manual listing_confirm / preview / undo do not call listing_auto code", () => { for (const fn of ["handleListingPreview(", "handleListingConfirm(", "handleListingUndo("]) { const i = SA.indexOf("async function " + fn); const s = SA.slice(i, SA.indexOf("\n}\n", i)); if (/runListingAuto|listingTextOptimize|LISTING_AUTO_MODE/.test(s)) return false; } return true; });
 
 // ---------------------------------------------------------------------------
@@ -217,14 +227,20 @@ await check("guard: act_type_enabled.ebay_listing_text_auto false refuses", asyn
 await check("guard: is_test smoke runs while the flag is false", async () => { const db = makeDb(seed({ settings: { act_type_enabled: { ebay_listing_text_auto: false } } })); const eb = makeEbay({ title: LIVE_TITLE }); const r = await M.runListingAuto(deps(db, eb), { product_id: PID, is_test: true }); return r.body.ok === true && r.body.written === true && db.t.brain_listing_text_trials[0].is_test === true && db.t.brain_experiments[0].is_test === true; });
 await check("guard: is_test still blocked by kill switch", async () => (await refusedWith("kill_switch_off", { settings: { acts_enabled: false, act_type_enabled: {} } }, {}, { is_test: true })).ok);
 await check("guard: daily cap missing refuses", async () => (await refusedWith("daily_cap_unconfigured", { settings: { daily_caps: {} } })).ok);
-await check("guard: daily cap reached refuses", async () => { const db = makeDb(seed({ settings: { daily_caps: { ebay_listing_text_auto: 1 } } })); db.t.brain_act_log.push({ id: "a1", act_type: "ebay_listing_text_auto", status: "applied", created_at: new Date(NOW).toISOString() }); const eb = makeEbay({ title: LIVE_TITLE }); const r = await M.runListingAuto(deps(db, eb), { product_id: PID }); return r.body.error === "daily_cap_reached" && eb.updates.length === 0; });
+await check("guard: daily cap 0 refuses", async () => { const db = makeDb(seed({ settings: { daily_caps: { ebay_listing_text_auto: 0 } } })); const eb = makeEbay({ title: LIVE_TITLE }); const r = await M.runListingAuto(deps(db, eb), { product_id: PID }); return r.body.error === "daily_cap_reached" && eb.updates.length === 0; });
+await check("guard: scaled daily cap reached refuses", async () => { const db = makeDb(seed()); for (let i = 0; i < 12; i++) db.t.brain_act_log.push({ id: "a" + i, act_type: "ebay_listing_text_auto", status: "applied", created_at: new Date(NOW).toISOString() }); const eb = makeEbay({ title: LIVE_TITLE }); const r = await M.runListingAuto(deps(db, eb), { product_id: PID }); return r.body.error === "daily_cap_reached" && eb.updates.length === 0; });
 await check("guard: ebay_do_not_list true refuses", async () => (await refusedWith("do_not_list", { product: { ebay_do_not_list: true } })).ok);
 await check("guard: ebay_do_not_list null fails closed", async () => (await refusedWith("do_not_list", { product: { ebay_do_not_list: null } })).ok);
 await check("guard: deny code (KK-0025) fails closed even if flag false", async () => (await refusedWith("do_not_list", { product: { code: "KK-0025", ebay_do_not_list: false } })).ok);
 await check("guard: products unreadable fails closed", async () => { const db = makeDb(seed()); db.failTables.add("products"); const eb = makeEbay({ title: LIVE_TITLE }); const r = await M.runListingAuto(deps(db, eb), { product_id: PID }); return r.body.ok === false && eb.updates.length === 0 && eb.calls.length === 0; });
 await check("guard: site-only backorder refuses", async () => (await refusedWith("site_only_backorder", { product: { site_only_backorder: true } })).ok);
 await check("guard: site-only backorder null fails closed", async () => (await refusedWith("site_only_backorder", { product: { site_only_backorder: null } })).ok);
-await check("guard: item group refuses", async () => (await refusedWith("variation_group", { product: { ebay_item_group_key: "G1" } })).ok);
+await check("guard: variation group writes the group title and keeps group photos", async () => {
+  const db = makeDb(seed({ product: { ebay_sku: null, ebay_item_group_key: "KK-0016-GROUP" } }));
+  const eb = makeEbay({ title: LIVE_TITLE });
+  const r = await M.runListingAuto(deps(db, eb), { product_id: PID });
+  return r.body.ok === true && r.body.written === true && eb.calls.some((c) => c.action === "get_item_group") && eb.updates.length === 1 && eb.updates[0].action === "update_item_group" && eb.updates[0].title === r.body.after_text && eb.updates[0].imageUrls[0] === "https://img.example/a.jpg" && eb.updates[0].variantSKUs.length === 2;
+});
 await check("guard: no stock refuses", async () => (await refusedWith("no_stock", { qty: 0 })).ok);
 await check("guard: open real experiment refuses", async () => (await refusedWith("open_experiment", { experiments: [{ id: "e0", sku: "KK-0101", status: "active", is_test: false }] })).ok);
 await check("guard: trials table missing (migration not applied) refuses", async () => { const db = makeDb(seed()); db.failTables.add("brain_listing_text_trials"); const eb = makeEbay({ title: LIVE_TITLE }); const r = await M.runListingAuto(deps(db, eb), { product_id: PID }); return r.body.error === "trials_unavailable" && eb.updates.length === 0; });

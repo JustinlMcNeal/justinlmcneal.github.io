@@ -2,7 +2,7 @@
 description: KK plans — one-and-done authoring, one phase per chat, parallel rules (max 3)
 globs:
   - docs/plans/**
-alwaysApply: true
+alwaysApply: false
 ---
 
 # Plans and phases

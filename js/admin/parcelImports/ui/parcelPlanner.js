@@ -2,6 +2,7 @@
 
 import {
   deletePlanItem,
+  fetchBrainRestockCover,
   fetchLastPurchase,
   fetchLatestRestockProposal,
   fetchPlanItems,
@@ -46,6 +47,8 @@ let items = [];
 let suggestions = [];
 /** Latest Brain restock bell row (theme restock), read-only. @type {object | null} */
 let brainRestock = null;
+/** Brain low-cover candidates (brain_restock_cover), used to list SKUs missing data. @type {object[]} */
+let brainCover = [];
 /** @type {ReturnType<typeof fitShippingModel> | null} */
 let fittedModel = null;
 let settings = loadSettings();
@@ -70,7 +73,7 @@ export async function initParcelPlanner({ authed }) {
 async function reloadAll() {
   setStatus("Loading plan…");
   try {
-    const [planRows, history, restock, brainRow] = await Promise.all([
+    const [planRows, history, restock, brainRow, coverRows] = await Promise.all([
       fetchPlanItems(),
       fetchShippingHistory(),
       fetchRestockSuggestions().catch((err) => {
@@ -81,11 +84,16 @@ async function reloadAll() {
         console.warn("[parcelPlanner] brain restock proposal", err);
         return null;
       }),
+      fetchBrainRestockCover().catch((err) => {
+        console.warn("[parcelPlanner] brain restock candidates", err);
+        return [];
+      }),
     ]);
     items = planRows;
     fittedModel = fitShippingModel(history);
     suggestions = restock;
     brainRestock = brainRow;
+    brainCover = coverRows;
     renderAll();
     setStatus("");
   } catch (err) {
@@ -267,7 +275,7 @@ function renderBrainRestock() {
   if (!el) return;
   const row = brainRestock;
   if (!row) {
-    el.innerHTML = `<p class="text-xs text-gray-400">No Brain restock proposal yet. Brain stays quiet when every selling product has enough cover.</p>`;
+    el.innerHTML = `<p class="text-xs text-gray-400">No Brain restock proposal yet. Brain stays quiet when every selling product has enough cover.</p>${brainMissingDataHtml()}`;
     return;
   }
   const p = row.payload && typeof row.payload === "object" ? row.payload : {};
@@ -324,7 +332,45 @@ function renderBrainRestock() {
           </table></div>`
         : `<p class="mt-3 text-xs text-gray-400">No lines in this proposal.</p>`
     }
+    ${brainMissingDataHtml()}
     <p class="mt-3 text-[10px] text-gray-500">Brain only proposes. It never orders, checks out, or contacts a supplier — add lines to the plan above and order on Baestao yourself.</p>`;
+}
+
+/** Low-cover SKUs Brain wants to restock but skips for missing weight / ¥ price / sell price (same checks as parcelProposalCore lineSkipReason). */
+function brainMissingDataHtml() {
+  const pos = (v) => Number.isFinite(Number(v)) && Number(v) > 0;
+  const rows = brainCover
+    .map((c) => {
+      const missing = [];
+      if (!pos(c.unit_weight_g)) missing.push("weight (g)");
+      if (!pos(c.last_unit_price_cny)) missing.push("¥ price");
+      if (!pos(c.sell_price_usd)) missing.push("sell price");
+      return { c, missing };
+    })
+    .filter((r) => r.missing.length);
+  if (!rows.length) return "";
+  const body = rows
+    .map(
+      ({ c, missing }) => `<tr class="align-top">
+        <td class="px-2 py-1.5"><p class="font-bold leading-snug">${escapeHtml(c.code || "")}</p><p class="text-[10px] text-gray-500">${escapeHtml(c.name || "")}</p></td>
+        <td class="px-2 py-1.5 text-right font-mono">${Number(c.units_30d) || 0} / ${Number(c.units_90d) || 0}</td>
+        <td class="px-2 py-1.5 text-right font-mono">${Number(c.sellable) || 0}</td>
+        <td class="px-2 py-1.5 text-right font-mono">${Number(c.suggested_qty) || 0}</td>
+        <td class="px-2 py-1.5 font-bold text-red-700">${escapeHtml(missing.join(", "))}</td>
+      </tr>`,
+    )
+    .join("");
+  return `
+    <div class="mt-4 border-2 border-amber-400 bg-amber-50 rounded-xl p-3">
+      <p class="text-xs font-black uppercase tracking-[.1em] text-amber-900">Needs data before Brain can propose (${rows.length})</p>
+      <p class="text-[10px] text-amber-900 mt-1">Brain wants to restock these but skips them. The ¥ price comes from the last parcel import line matched to the product; weight comes from that line or the product's weight.</p>
+      <div class="mt-2 overflow-x-auto"><table class="w-full text-xs min-w-[480px]">
+        <thead><tr class="text-[9px] font-black uppercase tracking-[.1em] text-gray-500 text-left">
+          <th class="px-2 py-1">Product</th><th class="px-2 py-1 text-right">Sold 30d / 90d</th><th class="px-2 py-1 text-right">On hand</th><th class="px-2 py-1 text-right">Suggested qty</th><th class="px-2 py-1">Missing</th>
+        </tr></thead>
+        <tbody class="divide-y divide-amber-200">${body}</tbody>
+      </table></div>
+    </div>`;
 }
 
 function renderSettings() {

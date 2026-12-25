@@ -90,13 +90,14 @@ check("one proposal per SKU per day (price + keywords merged)", () => {
 });
 check("proposals are proposed + propose_only", () => { const p = C.buildGapProposals({ prices: [price("KK-0100", "below")], gaps: [], etDate: ET }).proposals[0]; return p.status === "proposed" && p.usage_class === "light" && p.policy_flags.propose_only === true && /no price or listing change/.test(p.rationale); });
 check("in_band / unknown price gives no proposal", () => C.buildGapProposals({ prices: [price("KK-0100", "in_band"), price("KK-0101", "unknown")], gaps: [], etDate: ET }).proposals.length === 0);
-check("frozen coins never targeted", () => { const r = C.buildGapProposals({ prices: [price("KK-0067", "above"), price("kk-0069", "below")], gaps: [gap("KK-0067-0069B", "lucky")], etDate: ET }); return r.proposals.length === 0 && r.skipped.every((s) => s.reason === "frozen_coin") && r.skipped.length === 3; });
-check("DO-NOT-LIST true skipped", () => C.buildGapProposals({ prices: [price("KK-0025", "above", { ebay_do_not_list: true })], gaps: [], etDate: ET }).skipped[0].reason === "do_not_list");
+check("frozen adult coins never targeted", () => { const r = C.buildGapProposals({ prices: [price("KK-0025", "above"), price("kk-0034", "below")], gaps: [gap("KK-0034B", "adult")], etDate: ET }); return r.proposals.length === 0 && r.skipped.every((s) => s.reason === "frozen_coin") && r.skipped.length === 3; });
+check("sellable coins can be market targets", () => C.buildGapProposals({ prices: [price("KK-0067", "above")], gaps: [], etDate: ET }).proposals.length === 1);
+check("DO-NOT-LIST true skipped", () => C.buildGapProposals({ prices: [price("KK-0033", "above", { ebay_do_not_list: true })], gaps: [], etDate: ET }).skipped[0].reason === "do_not_list");
 check("DO-NOT-LIST null fails closed", () => C.buildGapProposals({ prices: [], gaps: [gap("KK-0200", "x", 3, { ebay_do_not_list: null })], etDate: ET }).skipped[0].reason === "do_not_list");
 check("backorder skipped", () => C.buildGapProposals({ prices: [price("KK-0300", "above", { site_only_backorder: true })], gaps: [], etDate: ET }).skipped[0].reason === "backorder");
 check("dedupe: already today skipped", () => { const r = C.buildGapProposals({ prices: [price("KK-0100", "above")], gaps: [], etDate: ET, existingKeys: ["market_intel:KK-0100:" + ET] }); return r.proposals.length === 0 && r.skipped[0].reason === "already_today"; });
 check("keywords capped at 5", () => C.buildGapProposals({ prices: [], gaps: ["a1x", "b2x", "c3x", "d4x", "e5x", "f6x"].map((k) => gap("KK-0100", k)), etDate: ET }).proposals[0].metrics_before.keywords.length === 5);
-check("frozen helper", () => C.isFrozenSku("kk-0067") && C.isFrozenSku("KK-0067-0069B") && !C.isFrozenSku("KK-0068"));
+check("frozen helper", () => C.isFrozenSku("kk-0025") && C.isFrozenSku("KK-0034B") && !C.isFrozenSku("KK-0067") && !C.isFrozenSku("KK-0068"));
 
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

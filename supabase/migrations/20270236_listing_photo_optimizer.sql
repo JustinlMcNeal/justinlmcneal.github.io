@@ -17,7 +17,7 @@
 --      drafting records source_url (a real photo of the item), a non-empty
 --      edit_list of allowed ops (reorder, crop, brighten, resize,
 --      jpeg_encode), provenance = real_item_photo and output_format = jpeg.
---      Frozen coins KK-0067, KK-0069, KK-0067-0069B are refused by CHECK.
+--      Frozen adult coins KK-0025, KK-0034, KK-0034B, KK-0054 are refused by CHECK.
 --      Same product, channel and forward fingerprint applied at most once.
 --   Both: RLS on, admin SELECT (authenticated + is_admin()), service role
 --   ALL, anon and PUBLIC revoked, authenticated read-only.
@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS public.brain_listing_photo_champions (
   CONSTRAINT brain_listing_photo_champions_urls_check
     CHECK (cardinality(champion_urls) >= 1 AND btrim(champion_fingerprint) <> ''),
   CONSTRAINT brain_listing_photo_champions_coin_check
-    CHECK (upper(btrim(sku)) NOT IN ('KK-0067', 'KK-0069', 'KK-0067-0069B')),
+    CHECK (upper(btrim(sku)) NOT IN ('KK-0025', 'KK-0034', 'KK-0034B', 'KK-0054')),
   CONSTRAINT brain_listing_photo_champions_lost_check
     CHECK (challenges_lost >= 0),
   CONSTRAINT brain_listing_photo_champions_product_channel_key UNIQUE (product_id, channel)
@@ -170,7 +170,7 @@ CREATE TABLE IF NOT EXISTS public.brain_listing_photo_trials (
                AND jsonb_array_length(edit_list) >= 1
                AND output_format = 'jpeg')),
   CONSTRAINT brain_listing_photo_trials_coin_check
-    CHECK (upper(btrim(sku)) NOT IN ('KK-0067', 'KK-0069', 'KK-0067-0069B')),
+    CHECK (upper(btrim(sku)) NOT IN ('KK-0025', 'KK-0034', 'KK-0034B', 'KK-0054')),
   CONSTRAINT brain_listing_photo_trials_refused_reason_check
     CHECK (status <> 'refused' OR NULLIF(btrim(COALESCE(refusal_reason, '')), '') IS NOT NULL),
   CONSTRAINT brain_listing_photo_trials_written_check

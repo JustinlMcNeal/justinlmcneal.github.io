@@ -775,7 +775,10 @@ function _renderFulfillmentAddrHint(container) {
     _shippingValidation.sessionId === sessionId &&
     _shippingValidation.is_valid
   ) {
-    mount.innerHTML = renderAddressStatusHtml({ isValid: true });
+    mount.innerHTML = renderAddressStatusHtml({
+      isValid: true,
+      messages: _shippingValidation.messages || [],
+    });
     return;
   }
 

@@ -41,7 +41,7 @@ export const COHORT_B_MAX = 50;
 export const BENCH_MIN_IMPRESSIONS = 100;
 export const LOW_IMAGE_MAX = 3;
 export const WINDOW_MIN_DAYS = 7;
-export const FROZEN_SKUS: readonly string[] = ["KK-0067", "KK-0069", "KK-0067-0069B"];
+export const FROZEN_SKUS: readonly string[] = ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"];
 // Phase 1 suspects (verify with get_item before any phase 5 fix).
 export const CATEGORY_SUSPECTS: readonly string[] = ["KK-0018", "KK-0019", "KK-0009", "KK-0028", "KK-0099"];
 export const ASPECT_SUSPECTS: readonly string[] = ["KK-0031", "KK-0029", "KK-0020", "KK-0051"];

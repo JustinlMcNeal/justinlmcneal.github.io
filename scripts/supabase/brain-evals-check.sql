@@ -35,7 +35,7 @@ SELECT 'check_2_grants' AS check_name, t.obj,
 SELECT 'check_3_seeds' AS check_name,
        count(*) FILTER (WHERE (sku IN ('KK-0012','KK-0035','KK-0059B','KK-0017B','KK-0016B',
                                        'KK-0025','KK-0034','KK-0034B','KK-0054','KK-0033',
-                                       'KK-0067','KK-0069','KK-0067-0069B') AND NOT expected_actionable)
+                                       'KK-0067','KK-0069') AND NOT expected_actionable)
                           OR (sku IN ('KK-0002','KK-0006','KK-0010','KK-0059') AND expected_actionable)) AS locked_seeds,
        count(*) FILTER (WHERE sku IN ('KK-0025','KK-0034','KK-0034B','KK-0054','KK-0033')
                           AND expected_actionable) AS dnl_actionable,

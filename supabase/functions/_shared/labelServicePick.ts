@@ -14,7 +14,7 @@ export const ENVELOPE_LABEL_CENTS = 107;
 export const SERVICE_ENVELOPE = "eBay Standard Envelope";
 export const SERVICE_GROUND = "USPS Ground Advantage";
 export const CONFIRMED_SERVICES: readonly string[] = [SERVICE_ENVELOPE, SERVICE_GROUND];
-export const FROZEN_COIN_SKUS: readonly string[] = ["KK-0067", "KK-0069", "KK-0067-0069B"];
+export const FROZEN_COIN_SKUS: readonly string[] = ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"];
 export const LIKELY_FLAT_SKUS: readonly string[] = ["KK-0018", "KK-0019", "KK-0032", "KK-0015"];
 export const CONFIRMED_FLAT_SKUS: readonly string[] = [];
 

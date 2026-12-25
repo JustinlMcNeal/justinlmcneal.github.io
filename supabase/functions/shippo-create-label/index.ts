@@ -17,6 +17,10 @@ import {
   validateShippingAddressWithShippo,
 } from "../_shared/shippoAddressValidation.ts";
 import {
+  recipientAddressForLabel,
+  shippoPurchaseExtras,
+} from "../_shared/shippoPurchaseAddress.js";
+import {
   buyEbayLabelFromQuote,
   createEbayShippingQuote,
   downloadEbayLabelFile,
@@ -187,6 +191,7 @@ async function loadLabelContext(
     preset: preset as LabelPreset,
     weightG: weightG || 100,
     weightOz,
+    addressCheck,
   };
 }
 
@@ -207,16 +212,7 @@ async function quoteShippoRate(
       phone: fromAddr.phone,
       email: fromAddr.email,
     },
-    address_to: {
-      name: `${order.first_name || ""} ${order.last_name || ""}`.trim(),
-      street1: order.street_address,
-      city: order.city,
-      state: order.state,
-      zip: order.zip,
-      country: order.country || "US",
-      phone: order.phone_number || "",
-      email: order.email || "",
-    },
+    address_to: recipientAddressForLabel(order, null),
     parcels: [{
       length: String(preset.length_in),
       width: String(preset.width_in),
@@ -645,17 +641,9 @@ Deno.serve(async (req) => {
         phone:   fromAddr.phone,
         email:   fromAddr.email,
       },
-      address_to: {
-        name:    `${order.first_name || ""} ${order.last_name || ""}`.trim(),
-        street1: order.street_address,
-        city:    order.city,
-        state:   order.state,
-        zip:     order.zip,
-        country: order.country || "US",
-        phone:   order.phone_number || "",
-        email:   order.email || "",
-      },
+      address_to: recipientAddressForLabel(order, addressCheck),
       parcels: [parcel],
+      extra: shippoPurchaseExtras(addressCheck) || undefined,
       async: false,
     });
 

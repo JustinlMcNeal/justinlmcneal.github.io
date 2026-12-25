@@ -46,7 +46,7 @@ SELECT 'check_3_flags' AS check_name,
 -- query_to_xml keeps this runnable before the tables exist.
 SELECT 'check_4_guards' AS check_name,
        CASE WHEN to_regclass('public.brain_listing_photo_trials') IS NULL THEN NULL ELSE
-         (xpath('/row/n/text()', query_to_xml('SELECT count(*) AS n FROM public.brain_listing_photo_trials t WHERE upper(btrim(t.sku)) IN (''KK-0067'', ''KK-0069'', ''KK-0067-0069B'')', false, true, '')))[1]::text::bigint END AS coin_rows,
+         (xpath('/row/n/text()', query_to_xml('SELECT count(*) AS n FROM public.brain_listing_photo_trials t WHERE upper(btrim(t.sku)) IN (''KK-0025'', ''KK-0034'', ''KK-0034B'', ''KK-0054'')', false, true, '')))[1]::text::bigint END AS coin_rows,
        CASE WHEN to_regclass('public.brain_listing_photo_trials') IS NULL THEN NULL ELSE
          (xpath('/row/n/text()', query_to_xml('SELECT count(*) AS n FROM public.brain_listing_photo_trials t JOIN public.products p ON p.id = t.product_id WHERE t.channel = ''ebay'' AND t.kind = ''forward'' AND t.written_at IS NOT NULL AND COALESCE(p.ebay_do_not_list, false)', false, true, '')))[1]::text::bigint END AS do_not_list_writes,
        CASE WHEN to_regclass('public.brain_listing_photo_trials') IS NULL THEN NULL ELSE

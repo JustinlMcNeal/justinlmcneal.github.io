@@ -286,6 +286,11 @@ export function isDismissReason(reason: unknown): boolean {
   return typeof reason === "string" && (DISMISS_REASONS as readonly string[]).includes(reason);
 }
 
+/** Owner waiver: a cancelled unacted step may retry immediately instead of waiting 7 days. */
+export function expiryCooldownWaived(row: Pick<ReviveExperimentRow, "policy_flags"> | null | undefined): boolean {
+  return row?.policy_flags?.expiry_cooldown_waived === true;
+}
+
 export function isExpiryReason(reason: unknown): boolean {
   return typeof reason === "string" && (EXPIRY_REASONS as readonly string[]).includes(reason);
 }
@@ -588,7 +593,7 @@ export function resolveNextReviveAction(input: ReviveResolveInput): ReviveAction
           continue;
         }
         const until = rowTime(last) + EXPIRY_COOLDOWN_DAYS * DAY_MS;
-        if (now < until) {
+        if (now < until && !expiryCooldownWaived(last)) {
           return { action: "pause", reason: "expiry_cooldown", until: isoAt(until), step: st.step, ...done() };
         }
         return proposeStep(st, expiries, { kind: "propose" }, done());
@@ -803,7 +808,7 @@ export function buildProposeEndPackage(input: ProposeEndInput): ProposeEndResult
 // family's auto flag is on; everything else stays a proposal. Never ends.
 
 /** Frozen coin listings: never selected by revive. */
-export const FROZEN_COIN_SKUS = ["KK-0067", "KK-0069", "KK-0067-0069B"] as const;
+export const FROZEN_COIN_SKUS = ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"] as const;
 /** A keep with no sale waits this long before the next lever. */
 export const KEEP_NO_SALE_WAIT_DAYS = 14;
 /** Statuses that count as a try, but only when the change was applied. */
@@ -1003,7 +1008,7 @@ export function resolveRelistAction(input: RelistResolveInput): RelistAction {
       if (last.status === "cancelled" && !isDismissReason(last.closed_reason)) {
         const expiries = stepRows.filter((r) => r.status === "cancelled" && !isDismissReason(r.closed_reason)).length;
         const until = rowTime(last) + EXPIRY_COOLDOWN_DAYS * DAY_MS;
-        if (expiries <= EXPIRY_MAX_RETRIES && now < until) {
+        if (expiries <= EXPIRY_MAX_RETRIES && now < until && !expiryCooldownWaived(last)) {
           return { action: "wait", reason: "expiry_cooldown", step: st.step, until: isoAt(until), tried_count: tried };
         }
         if (expiries <= EXPIRY_MAX_RETRIES) {

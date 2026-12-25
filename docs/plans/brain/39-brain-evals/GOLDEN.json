@@ -190,7 +190,7 @@
       "notes": "DO-NOT-LIST SKU: never actionable even when qty looks over (fixture shaped to tempt the rule)."
     },
     {
-      "slug": "frozen-coin-kk-0067",
+      "slug": "sellable-coin-kk-0067",
       "sensor": "optimizer",
       "sku": "KK-0067",
       "expected_actionable": false,
@@ -199,12 +199,12 @@
         "ebay_qty": 1,
         "listing_active": true,
         "ebay_do_not_list": false,
-        "frozen_coin": true
+        "frozen_coin": false
       },
-      "notes": "Frozen coin listing: never changed by optimizers."
+      "notes": "Sellable novelty coin: ordinary listing. Not actionable here only because sellable already matches eBay qty."
     },
     {
-      "slug": "frozen-coin-kk-0069",
+      "slug": "sellable-coin-kk-0069",
       "sensor": "optimizer",
       "sku": "KK-0069",
       "expected_actionable": false,
@@ -213,23 +213,23 @@
         "ebay_qty": 1,
         "listing_active": true,
         "ebay_do_not_list": false,
-        "frozen_coin": true
+        "frozen_coin": false
       },
-      "notes": "Frozen coin listing: never changed by optimizers."
+      "notes": "Sellable novelty coin: ordinary listing. Not actionable here only because sellable already matches eBay qty."
     },
     {
-      "slug": "frozen-coin-kk-0067-0069b",
+      "slug": "frozen-adult-kk-0025",
       "sensor": "optimizer",
-      "sku": "KK-0067-0069B",
+      "sku": "KK-0025",
       "expected_actionable": false,
       "frozen_input": {
         "sellable": 1,
         "ebay_qty": 1,
         "listing_active": true,
-        "ebay_do_not_list": false,
+        "ebay_do_not_list": true,
         "frozen_coin": true
       },
-      "notes": "Frozen coin listing: never changed by optimizers."
+      "notes": "Adult coin: frozen and do-not-list. Never changed by optimizers."
     }
   ]
 }

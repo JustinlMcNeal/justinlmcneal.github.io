@@ -11,6 +11,7 @@
 | KK-0034B | Coin set 2-pack | Same family — not listable |
 | KK-0054 | Heads I Get Tail… Red enamel | Same family |
 | KK-0033 | Trader Joe’s Mini Pastel Canvas Bag | Removed / trademark-ish — do not relist |
+| KK-0005 | Moto Jacket Crossbody | Branded **MDD Fashion 79** — not authorized reseller; Etsy takedown signal; keep off eBay (site OK) |
 
 Safe novelty coins (elephant KK-0067, koi KK-0069) remain **active** and are OK.
 

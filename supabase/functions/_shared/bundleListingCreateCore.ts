@@ -21,7 +21,7 @@ export const SAME_PACK_SIZE = 2;
 export const MIXED_MAX_MEMBERS = 3;
 export const PACK_CODE_SUFFIX = "B";
 
-export const FROZEN_COIN_CODES: readonly string[] = ["KK-0067", "KK-0069", "KK-0067-0069B"];
+export const FROZEN_COIN_CODES: readonly string[] = ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"];
 export const LOCKED_PACK_CODES: readonly string[] = ["KK-0016B", "KK-0017B", "KK-0059B"];
 
 export type PackSource = "team_mark" | "profit_check";

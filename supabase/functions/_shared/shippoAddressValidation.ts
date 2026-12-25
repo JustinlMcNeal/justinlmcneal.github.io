@@ -19,6 +19,8 @@ export type AddressValidationMessage = {
 
 export type AddressValidationResult = {
   is_valid: boolean;
+  shippo_valid: boolean;
+  accepted_by_fallback: boolean;
   local_issues: string[];
   messages: AddressValidationMessage[];
   suggested?: Partial<ShippingAddressFields>;
@@ -239,6 +241,8 @@ export async function validateShippingAddressWithShippo(
   if (local_issues.length) {
     return {
       is_valid: false,
+      shippo_valid: false,
+      accepted_by_fallback: false,
       local_issues,
       messages: local_issues.map((text) => ({ source: "Karry Kraze", text })),
     };
@@ -270,7 +274,9 @@ export async function validateShippingAddressWithShippo(
   }
 
   const validation = (data as Record<string, unknown>).validation_results as Record<string, unknown> | undefined;
-  let is_valid = validation?.is_valid === true;
+  const shippo_valid = validation?.is_valid === true;
+  let is_valid = shippo_valid;
+  let accepted_by_fallback = false;
   const messages = mapShippoMessages(validation?.messages);
   const suggested = suggestedFromShippo(data as Record<string, unknown>);
 
@@ -282,6 +288,7 @@ export async function validateShippingAddressWithShippo(
       const ratesOk = censusOk && await uspsCanRateAddress(normalized, shippoKey, fromAddr);
       if (censusOk && ratesOk) {
         is_valid = true;
+        accepted_by_fallback = true;
         messages.push({
           source: "Karry Kraze",
           text: "Shippo could not confirm this street, but the Census address match and USPS rates both succeeded.",
@@ -294,6 +301,8 @@ export async function validateShippingAddressWithShippo(
 
   return {
     is_valid,
+    shippo_valid,
+    accepted_by_fallback,
     local_issues: [],
     messages: messages.length
       ? messages

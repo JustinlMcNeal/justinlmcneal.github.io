@@ -713,6 +713,31 @@ async function ensurePublishQuantity(accessToken: string, offerId: string, fallb
   return { ok: true, sku: offerSku, quantity: repairedQuantity || desiredQuantity || undefined };
 }
 
+/** Unpublished group republish may keep a sibling at 0 when live offer and inventory quantity are already 0. Never raise that sibling. */
+async function confirmAlreadyZeroQuantity(accessToken: string, offerId: string, fallbackSku: string | undefined): Promise<{ ok: boolean; sku?: string; error?: string; details?: Record<string, unknown> }> {
+  const currentOffer = await ebayFetch(accessToken, "GET", `${INV_API}/offer/${offerId}`);
+  if (!currentOffer.ok) {
+    return { ok: false, error: `Get offer failed (${currentOffer.status})`, details: { offerId, upstreamStatus: currentOffer.status, upstream: currentOffer.data } };
+  }
+  const offer = isRecord(currentOffer.data) ? currentOffer.data : {};
+  const offerSku = typeof offer.sku === "string" && offer.sku.trim() ? offer.sku.trim() : fallbackSku;
+  const offerQty = quantityValue(offer.availableQuantity) ?? 0;
+  if (offerQty !== 0) {
+    return { ok: false, sku: offerSku, error: "Zero-stock sibling still has offer quantity above 0; publish refused so stock is not oversold.", details: { offerId, sku: offerSku, availableQuantity: offer.availableQuantity } };
+  }
+  if (offerSku) {
+    const currentItem = await ebayFetch(accessToken, "GET", `${INV_API}/inventory_item/${encodeURIComponent(offerSku)}`);
+    if (!currentItem.ok) {
+      return { ok: false, sku: offerSku, error: `Get inventory item failed (${currentItem.status})`, details: { offerId, sku: offerSku, upstreamStatus: currentItem.status } };
+    }
+    const itemQty = quantityValue(isRecord(currentItem.data) ? inventoryItemQuantity(currentItem.data) : null) ?? 0;
+    if (itemQty !== 0) {
+      return { ok: false, sku: offerSku, error: "Zero-stock sibling still has inventory quantity above 0; publish refused so stock is not oversold.", details: { offerId, sku: offerSku, inventoryQuantity: itemQty } };
+    }
+  }
+  return { ok: true, sku: offerSku };
+}
+
 function structuredOfferFailure(
   code: string,
   message: string,
@@ -1315,50 +1340,88 @@ async function writeOfferListingDescription(accessToken: string, offer: SingleSk
         "GET",
         `${INV_API}/offer?inventory_item_group_key=${encodeURIComponent(inventoryItemGroupKey)}`,
       );
+      let groupOffers: Record<string, unknown>[] = [];
       if (offersForGroup.ok) {
-        const groupOffers = isRecord(offersForGroup.data) && Array.isArray(offersForGroup.data.offers) ? offersForGroup.data.offers.filter(isRecord) : [];
-        if (groupOffers.length < 2) {
+        groupOffers = isRecord(offersForGroup.data) && Array.isArray(offersForGroup.data.offers) ? offersForGroup.data.offers.filter(isRecord) : [];
+      } else {
+        const groupLookup = await getVariantSkusForGroup(accessToken, inventoryItemGroupKey);
+        if (!groupLookup.ok || groupLookup.skus.length < 2) {
           return structuredOfferFailure(
-            "PUBLISH_GROUP_REQUIRES_VARIATIONS",
-            "This saved eBay group has fewer than two variant offers. Publish it as a normal offer or rebuild it in a category that supports multi-variation listings.",
-            { inventoryItemGroupKey, sku, offerCount: groupOffers.length },
+            "PUBLISH_GROUP_OFFERS_UNREADABLE",
+            "Could not load the variation offers for this group. Publish was refused so eBay quantity was left unchanged.",
+            { inventoryItemGroupKey, sku, groupLookupStatus: groupLookup.status ?? null, groupOfferLookupStatus: offersForGroup.status, upstream: offersForGroup.data },
           );
         }
-        if (grpPriceCents && grpPriceCents > 0) {
-          for (const offer of groupOffers) {
-            const offerId = offerIdValue(offer);
-            if (!offerId) continue;
-            const priceSync = await syncOfferPriceCents(accessToken, offerId, grpPriceCents);
-            if (!priceSync.ok) {
-              return structuredOfferFailure(
-                "PUBLISH_PRICE_SYNC_FAILED",
-                priceSync.error || "Could not apply the listing price to a variant offer before publish.",
-                { inventoryItemGroupKey, sku, offerId, priceCents: grpPriceCents, ...priceSync.details },
-              );
-            }
-          }
+        const bySku = await getOffersBySkus(accessToken, groupLookup.skus);
+        const foundSkus = new Set(bySku.offers.map((offer) => typeof offer.sku === "string" ? offer.sku.trim() : "").filter(Boolean));
+        const missingSkus = groupLookup.skus.filter((variantSku) => !foundSkus.has(variantSku));
+        if (!bySku.ok || missingSkus.length) {
+          return structuredOfferFailure(
+            "PUBLISH_GROUP_OFFERS_UNREADABLE",
+            "Could not load every variation offer for this group. Publish was refused so eBay quantity was left unchanged.",
+            { inventoryItemGroupKey, sku, groupOfferLookupStatus: offersForGroup.status, missingSkus, failures: bySku.failures },
+          );
         }
+        groupOffers = await hydrateOfferSkuFields(accessToken, mergeOffersByIdentity(bySku.offers), groupLookup.skus);
+      }
+      if (groupOffers.length < 2) {
+        return structuredOfferFailure(
+          "PUBLISH_GROUP_REQUIRES_VARIATIONS",
+          "This saved eBay group has fewer than two variant offers. Publish it as a normal offer or rebuild it in a category that supports multi-variation listings.",
+          { inventoryItemGroupKey, sku, offerCount: groupOffers.length },
+        );
+      }
+      if (grpPriceCents && grpPriceCents > 0) {
         for (const offer of groupOffers) {
           const offerId = offerIdValue(offer);
-          const offerSku = typeof offer.sku === "string" ? offer.sku : undefined;
           if (!offerId) continue;
-          const desiredQty = isRecord(variantQuantities) && offerSku ? positiveQuantity(variantQuantities[offerSku]) : null;
-          const quantityCheck = await ensurePublishQuantity(accessToken, offerId, offerSku, desiredQty);
-          if (!quantityCheck.ok) {
+          const priceSync = await syncOfferPriceCents(accessToken, offerId, grpPriceCents);
+          if (!priceSync.ok) {
             return structuredOfferFailure(
-              "PUBLISH_QUANTITY_REQUIRED",
-              `${quantityCheck.error || "Publish requires every variant quantity to be greater than 0."} Set variant quantity greater than 0, then publish again.`,
-              { inventoryItemGroupKey, offerId, sku: offerSku, variantQuantities, ...quantityCheck.details },
+              "PUBLISH_PRICE_SYNC_FAILED",
+              priceSync.error || "Could not apply the listing price to a variant offer before publish.",
+              { inventoryItemGroupKey, sku, offerId, priceCents: grpPriceCents, ...priceSync.details },
             );
           }
-          const aspectCheck = await ensureInventoryItemRequiredAspects(accessToken, quantityCheck.sku || offerSku);
-          if (!aspectCheck.ok) {
-            return structuredOfferFailure(
-              "PUBLISH_ASPECTS_REQUIRED",
-              `${aspectCheck.error || "A required item specific is missing."} Add the missing item specific to this variant and try publishing again.`,
-              { inventoryItemGroupKey, offerId, sku: offerSku, ...aspectCheck.details },
-            );
-          }
+        }
+      }
+      let positiveVariantCount = 0;
+      for (const offer of groupOffers) {
+        const offerId = offerIdValue(offer);
+        const offerSku = typeof offer.sku === "string" ? offer.sku : undefined;
+        if (!offerId) continue;
+        const requestedQty = isRecord(variantQuantities) && offerSku ? quantityValue(variantQuantities[offerSku]) : null;
+        const desiredQty = requestedQty !== null && requestedQty > 0 ? requestedQty : null;
+        const quantityCheck = requestedQty === 0
+          ? await confirmAlreadyZeroQuantity(accessToken, offerId, offerSku)
+          : await ensurePublishQuantity(accessToken, offerId, offerSku, desiredQty);
+        if (!quantityCheck.ok) {
+          return structuredOfferFailure(
+            "PUBLISH_QUANTITY_REQUIRED",
+            `${quantityCheck.error || "Publish requires every in-stock variant quantity to be greater than 0."} Set in-stock variant quantity greater than 0, then publish again.`,
+            { inventoryItemGroupKey, offerId, sku: offerSku, variantQuantities, ...quantityCheck.details },
+          );
+        }
+        if (requestedQty === null || requestedQty > 0) positiveVariantCount++;
+      }
+      if (positiveVariantCount < 1) {
+        return structuredOfferFailure(
+          "PUBLISH_QUANTITY_REQUIRED",
+          "Publish requires at least one variant quantity greater than 0.",
+          { inventoryItemGroupKey, sku, variantQuantities },
+        );
+      }
+      for (const offer of groupOffers) {
+        const offerId = offerIdValue(offer);
+        const offerSku = typeof offer.sku === "string" ? offer.sku : undefined;
+        if (!offerId) continue;
+        const aspectCheck = await ensureInventoryItemRequiredAspects(accessToken, offerSku);
+        if (!aspectCheck.ok) {
+          return structuredOfferFailure(
+            "PUBLISH_ASPECTS_REQUIRED",
+            `${aspectCheck.error || "A required item specific is missing."} Add the missing item specific to this variant and try publishing again.`,
+            { inventoryItemGroupKey, offerId, sku: offerSku, ...aspectCheck.details },
+          );
         }
       }
 
@@ -1384,10 +1447,9 @@ async function writeOfferListingDescription(accessToken: string, offer: SingleSk
         }
       }
 
-      if (!result.ok && offersForGroup.ok) {
+      if (!result.ok) {
         const missingSpecifics = missingItemSpecificNames(result.data);
         if (missingSpecifics.length) {
-          const groupOffers = isRecord(offersForGroup.data) && Array.isArray(offersForGroup.data.offers) ? offersForGroup.data.offers.filter(isRecord) : [];
           for (const offer of groupOffers) {
             const offerSku = typeof offer.sku === "string" ? offer.sku : undefined;
             const repairCheck = await ensureInventoryItemRequiredAspects(accessToken, offerSku, missingSpecifics);
@@ -1423,13 +1485,8 @@ async function writeOfferListingDescription(accessToken: string, offer: SingleSk
         };
         if (grpCategoryId) grpUpdates.ebay_category_id = grpCategoryId;
         if (grpPriceCents) grpUpdates.ebay_price_cents = grpPriceCents;
-        if (offersForGroup.ok) {
-          const publishedGroupOffers = isRecord(offersForGroup.data) && Array.isArray(offersForGroup.data.offers)
-            ? offersForGroup.data.offers.filter(isRecord)
-            : [];
-          const primaryOfferId = publishedGroupOffers.map(offerIdValue).find(Boolean);
-          if (primaryOfferId) grpUpdates.ebay_offer_id = primaryOfferId;
-        }
+        const primaryOfferId = groupOffers.map(offerIdValue).find(Boolean);
+        if (primaryOfferId) grpUpdates.ebay_offer_id = primaryOfferId;
         await supabase.from("products").update(grpUpdates).eq("code", sku);
       }
 

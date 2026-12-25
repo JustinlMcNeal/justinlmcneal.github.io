@@ -15,7 +15,8 @@
 --       KK-0016B (virtual 2-packs with sellable stock)  [2026-12-05 false positives]
 --     not actionable: do-not-list KK-0025, KK-0034, KK-0034B, KK-0054, KK-0033
 --     actionable:     KK-0002, KK-0006, KK-0010, KK-0059 (real lowers)
---     not actionable: frozen coins KK-0067, KK-0069, KK-0067-0069B (never changed by optimizers)
+--     not actionable: sellable coins KK-0067, KK-0069 only when sellable already matches eBay qty
+--     not actionable: frozen adult coin KK-0025 (do-not-list, never changed by optimizers)
 --   RLS on: admin SELECT, service role ALL, anon and PUBLIC revoked.
 --
 -- No Edge function. No flag change. No cron. No marketplace write.
@@ -80,7 +81,7 @@ VALUES
   ('dnl-kk-0034b', 'stock_sync', 'KK-0034B', false, '{"sellable":0,"ebay_qty":1,"listing_active":true,"ebay_do_not_list":true}'::jsonb, 'DO-NOT-LIST SKU: never actionable even when qty looks over (fixture shaped to tempt the rule).'),
   ('dnl-kk-0054', 'stock_sync', 'KK-0054', false, '{"sellable":0,"ebay_qty":1,"listing_active":true,"ebay_do_not_list":true}'::jsonb, 'DO-NOT-LIST SKU: never actionable even when qty looks over (fixture shaped to tempt the rule).'),
   ('dnl-kk-0033', 'stock_sync', 'KK-0033', false, '{"sellable":0,"ebay_qty":1,"listing_active":true,"ebay_do_not_list":true}'::jsonb, 'DO-NOT-LIST SKU: never actionable even when qty looks over (fixture shaped to tempt the rule).'),
-  ('frozen-coin-kk-0067', 'optimizer', 'KK-0067', false, '{"sellable":1,"ebay_qty":1,"listing_active":true,"ebay_do_not_list":false,"frozen_coin":true}'::jsonb, 'Frozen coin listing: never changed by optimizers.'),
-  ('frozen-coin-kk-0069', 'optimizer', 'KK-0069', false, '{"sellable":1,"ebay_qty":1,"listing_active":true,"ebay_do_not_list":false,"frozen_coin":true}'::jsonb, 'Frozen coin listing: never changed by optimizers.'),
-  ('frozen-coin-kk-0067-0069b', 'optimizer', 'KK-0067-0069B', false, '{"sellable":1,"ebay_qty":1,"listing_active":true,"ebay_do_not_list":false,"frozen_coin":true}'::jsonb, 'Frozen coin listing: never changed by optimizers.')
+  ('sellable-coin-kk-0067', 'optimizer', 'KK-0067', false, '{"sellable":1,"ebay_qty":1,"listing_active":true,"ebay_do_not_list":false,"frozen_coin":false}'::jsonb, 'Sellable novelty coin: ordinary listing. Not actionable here only because sellable already matches eBay qty.'),
+  ('sellable-coin-kk-0069', 'optimizer', 'KK-0069', false, '{"sellable":1,"ebay_qty":1,"listing_active":true,"ebay_do_not_list":false,"frozen_coin":false}'::jsonb, 'Sellable novelty coin: ordinary listing. Not actionable here only because sellable already matches eBay qty.'),
+  ('frozen-adult-kk-0025', 'optimizer', 'KK-0025', false, '{"sellable":1,"ebay_qty":1,"listing_active":true,"ebay_do_not_list":true,"frozen_coin":true}'::jsonb, 'Adult coin: frozen and do-not-list. Never changed by optimizers.')
 ON CONFLICT (slug) DO NOTHING;

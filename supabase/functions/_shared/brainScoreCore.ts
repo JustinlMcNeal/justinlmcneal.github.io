@@ -52,6 +52,7 @@
 
 export const COEFFICIENTS_VERSION = "2026-12-v3";
 
+// Mirrored in js/admin/brain/scoreChangeExplain.js (FACTORS / CROSS_WEIGHT) for the chart breakdown.
 export const WEIGHTS = {
   profit: 40,
   velocity: 25,

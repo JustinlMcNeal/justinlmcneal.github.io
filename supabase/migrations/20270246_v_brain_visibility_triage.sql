@@ -11,8 +11,8 @@
 --   cohort: A (>= 500 impressions), B (< 50), M (between).
 --   best_quartile_ctr = 75th percentile ctr of our own listings with >= 100
 --     impressions; lost_clicks = max(impressions * best_quartile_ctr - views, 0).
---   blocked_reason: backorder, frozen coins KK-0067, KK-0069, Lucky Set
---     KK-0067-0069B (do-not-list rows are excluded entirely). Blocked rows
+--   blocked_reason: backorder, frozen adult coins KK-0025, KK-0034, KK-0034B,
+--     KK-0054 (do-not-list rows are excluded entirely). Blocked rows
 --     keep their numbers but rank_lost is NULL and they are never fixed.
 -- Read-only. No listing write.
 -- security_invoker: callers see only what each source's RLS allows.
@@ -63,7 +63,7 @@ base AS (
     p.created_at                                               AS product_created_at,
     CASE
       WHEN coalesce(p.site_only_backorder, false)              THEN 'backorder'
-      WHEN upper(replace(p.code, '_', '-')) IN ('KK-0067', 'KK-0069', 'KK-0067-0069B') THEN 'frozen_coin'
+      WHEN upper(replace(p.code, '_', '-')) IN ('KK-0025', 'KK-0034', 'KK-0034B', 'KK-0054') THEN 'frozen_coin'
     END                                                        AS blocked_reason
   FROM public.products p
   LEFT JOIN traffic tr ON tr.listing_id = p.ebay_listing_id

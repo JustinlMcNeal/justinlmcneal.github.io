@@ -26,8 +26,8 @@ import {
 
 export const NIGHTLY_RUN_HOUR_ET = 4;
 /** listing_auto calls per run (writes stay at MAX_WRITES_PER_NIGHT; refusals use the rest). */
-export const NIGHTLY_MAX_CALLS = 6;
-export const NIGHTLY_CANDIDATE_POOL = 12;
+export const NIGHTLY_MAX_CALLS = 24;
+export const NIGHTLY_CANDIDATE_POOL = 36;
 export const NIGHTLY_CALL_TIMEOUT_MS = 70_000;
 export const NIGHTLY_RUN_BUDGET_MS = 105_000;
 export const NIGHTLY_MIN_CALL_MS = 25_000;
@@ -109,7 +109,7 @@ export function buildNightlyCandidates(input: NightlyInput, nowMs: number, limit
   };
   const eligible: Array<Candidate & { _pick: NightlyPick }> = [];
   for (const p of input.products) {
-    const sku = str(p.ebay_sku);
+    const sku = str(p.ebay_sku) || str(p.code);
     if (!str(p.id) || !sku) {
       skip("no_ebay_sku");
       continue;
@@ -143,7 +143,7 @@ export function buildNightlyCandidates(input: NightlyInput, nowMs: number, limit
       site_only_backorder: p.site_only_backorder,
       ebay_item_group_key: p.ebay_item_group_key ?? null,
       sellable_qty: input.sellable.get(p.id) ?? 0,
-      has_open_experiment: input.openExperimentSkus.has(sku),
+      has_open_experiment: input.openExperimentSkus.has(sku) || (!!str(p.code) && input.openExperimentSkus.has(str(p.code))),
       trials: trialRows,
       ebay_score: score,
       profit_per_unit_90d: ppu,
@@ -192,11 +192,11 @@ export function shouldRunAtHour(nowMs: number, opts: { dryRun?: boolean; force?:
   return isEasternHour(nowMs, NIGHTLY_RUN_HOUR_ET);
 }
 
-/** Writes still allowed tonight from the forward gate's cap (remaining), never above 3. */
+/** Writes still allowed tonight from the forward gate's remaining scaled cap. */
 export function nightlyWriteBudget(remaining: unknown): number {
   const r = num(remaining);
   if (r === null) return 0;
-  return Math.max(0, Math.min(MAX_WRITES_PER_NIGHT, Math.floor(r)));
+  return Math.max(0, Math.floor(r));
 }
 
 /** One health note per run: run failure, read-back failure, or 3+ model/validation failures. Null = none. */

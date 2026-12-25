@@ -642,6 +642,9 @@
           <!-- AI Auto-Fill mount point -->
           <div id="aiFillMount"></div>
 
+          <!-- eBay listing draft panel mount (brain/28 phase 11) -->
+          <div id="listingDraftMount"></div>
+
           <!-- Message -->
           <div id="modalMsg" class="hidden border-4 border-red-500 bg-red-50 p-4">
             <div class="text-[11px] font-black uppercase tracking-[.25em] text-red-600">Error</div>
@@ -730,6 +733,22 @@
 
   <!-- Admin Products logic -->
   <script type="module" src="/js/admin/products/index.js"></script>
+<script type="module">
+  // brain/28 phase 11: mount the eBay listing draft panel for the product open in the modal.
+  import { mountListingDraft } from "/js/admin/products/listingDraft.js";
+  import { state } from "/js/admin/products/state.js";
+  const mount = document.getElementById("listingDraftMount");
+  const title = document.getElementById("modalTitle");
+  let mountedId = null;
+  function syncListingDraft() {
+    const id = state.editing?.product?.id || null;
+    if (id === mountedId) return;
+    mountedId = id;
+    if (id) mountListingDraft(mount, { productId: id });
+    else mount.replaceChildren();
+  }
+  if (mount && title) new MutationObserver(syncListingDraft).observe(title, { childList: true, characterData: true, subtree: true });
+</script>
 
 <script type="module" src="/js/shared/pwa.js"></script>
 </body>

@@ -79,10 +79,10 @@ BEGIN
   SELECT count(*) INTO v_count FROM public.brain_golden_cases
    WHERE (sku IN ('KK-0012','KK-0035','KK-0059B','KK-0017B','KK-0016B',
                   'KK-0025','KK-0034','KK-0034B','KK-0054','KK-0033',
-                  'KK-0067','KK-0069','KK-0067-0069B') AND expected_actionable = false)
+                  'KK-0067','KK-0069') AND expected_actionable = false)
       OR (sku IN ('KK-0002','KK-0006','KK-0010','KK-0059') AND expected_actionable = true);
-  IF v_count < 17 THEN
-    RAISE EXCEPTION 'brain_evals_selftest_FAILED: locked golden seeds % (want 17)', v_count;
+  IF v_count < 16 THEN
+    RAISE EXCEPTION 'brain_evals_selftest_FAILED: locked golden seeds % (want 16)', v_count;
   END IF;
   SELECT count(*) INTO v_count FROM public.brain_golden_cases
    WHERE sku IN ('KK-0025','KK-0034','KK-0034B','KK-0054','KK-0033') AND expected_actionable;

@@ -32,7 +32,7 @@ A SKU enters a new revive cycle only when **every** gate passes (`evaluateRevive
 | Truly quiet | 0 non-cancelled eBay sales in 30d **and** 90d (`v_ebay_product_recent_sales` + `orders_raw`, excluding `refund_status = 'full'` with `cancelled_before_ship`) |
 | Nothing open | No `proposed`/`active` experiment on the SKU, including an open operator `relaunch_week` row |
 
-Protected from premature kill: `<90d` new listings, OOS SKUs, `ebay_do_not_list` SKUs, backorder SKUs, and off-season seasonal SKUs (see the season hold).
+Protected from premature kill: `<90d` new listings, OOS SKUs, `ebay_do_not_list` SKUs, adult coins KK-0025 / KK-0034 / KK-0034B / KK-0054, backorder SKUs, and off-season seasonal SKUs (see the season hold). Sellable novelty coins KK-0067, KK-0069 and Lucky Set are ordinary listings.
 
 **Ranking & cap:** eligible SKUs sort by `brain_sku_scores` `ebay` score `ASC NULLS LAST` (worst first, `sku ASC` tie-break; fail-open when scores are missing). At most **5** new actions per nightly pass.
 

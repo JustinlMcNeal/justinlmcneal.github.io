@@ -23,7 +23,7 @@ const ALL = { listing_text_auto: true, price_auto: true, ads_auto: true, best_of
 const ctx = (o = {}) => ({ sku: "KK-T50", ebay_price_cents: 2000, cpi: { cost_unknown: false, cpi_cents: 500, cpi_usd: 5, source: "variant_override" }, current_ad_rate: 0.03, bundle_rules: [{ rule_type: "virtual_bundle", is_active: true }], season: null, reviews: [], ...o });
 const run = (o = {}) => C.resolveRelistAction({ sku: "KK-T50", now: NOW, sellable_qty: 3, sales: [], cycle_rows: [], ctx: ctx(o.ctx), flags: ALL, ...o, ctx: ctx(o.ctx) });
 
-check("frozen coins are never selected", () => ["KK-0067", "KK-0069", "KK-0067-0069B"].every((s) => C.isFrozenCoin(s) && run({ sku: s }).action === "skip" && run({ sku: s }).reason === "frozen_coin"));
+check("frozen adult coins are never selected", () => ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"].every((s) => C.isFrozenCoin(s) && run({ sku: s }).action === "skip" && run({ sku: s }).reason === "frozen_coin") && !C.isFrozenCoin("KK-0067") && !C.isFrozenCoin("KK-0069") && !C.isFrozenCoin("KK-0067-0069B"));
 check("non-coin is not frozen", () => !C.isFrozenCoin("KK-0068"));
 check("upstream exclusion (do-not-list/backorder) skips", () => run({ excluded_reason: "ebay_do_not_list" }).action === "skip");
 

@@ -124,9 +124,16 @@ export function renderAddressStatusHtml({
   }
 
   if (isValid === true) {
+    const fallback = (messages || []).some((m) =>
+      String(m?.text || "").includes("Census address match")
+    );
     return `<div class="border-4 border-emerald-400 bg-emerald-50 p-3 text-sm text-emerald-800">
       <span class="font-black uppercase text-xs tracking-wider">✓ Validated</span>
-      <p class="mt-1">Address passed Shippo validation. You can buy a label.</p>
+      <p class="mt-1">${
+        fallback
+          ? "Shippo could not confirm this street, but the address matched Census and USPS rates. You can buy a label."
+          : "Address passed Shippo validation. You can buy a label."
+      }</p>
     </div>`;
   }
 

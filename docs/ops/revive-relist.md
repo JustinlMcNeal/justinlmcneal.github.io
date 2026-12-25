@@ -30,7 +30,7 @@ A flag off, or settings unreadable, means the step stays a proposal. The optimiz
 
 ## Rules the pass enforces
 
-- Skips do-not-list (fail closed), site-only backorder and the frozen coins KK-0067, KK-0069, KK-0067-0069B.
+- Skips do-not-list (fail closed), site-only backorder and the adult coins KK-0025, KK-0034, KK-0034B, KK-0054. Sellable novelty coins are ordinary revive listings.
 - A seasonal SKU out of season is held (`season_hold`) before step 1.
 - A SKU with an open experiment waits, unless it is the one proposed row of the step's lever (plan 45 match rule); that row is handed to its optimizer.
 - At most 5 new actions a pass (steps, handoffs and propose-ends together), worst eBay score first, SKU tie-break. One action per SKU per lever per pass.

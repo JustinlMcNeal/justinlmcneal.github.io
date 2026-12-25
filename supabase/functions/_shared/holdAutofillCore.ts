@@ -13,8 +13,8 @@
  *   - every guess is returned in `guesses` so the caller logs it on the decision / Activity
  */
 
-export const FROZEN_COIN_CODES: readonly string[] = ["KK-0067", "KK-0069", "KK-0067-0069B"];
-export const FROZEN_NAME_RE = /lucky\s*set/i;
+export const FROZEN_COIN_CODES: readonly string[] = ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"];
+export const FROZEN_NAME_RE = /heads i get tail/i;
 export const MIN_PEERS = 2;
 export const NEVER_GUESS_ASPECTS: readonly string[] = ["brand", "mpn", "upc", "ean", "isbn", "manufacturer part number"];
 

@@ -42,7 +42,7 @@ check("disposition: routed => handoff", () => C.reviveStepDisposition(C.routeFor
 check("disposition: flag off => optimizer_off (no proposal)", () => { const d = C.reviveStepDisposition(C.routeForLever("price", {})); return d.kind === "optimizer_off" && d.reason === "price_auto_off"; });
 
 // Guards unchanged.
-check("frozen coins skipped", () => ["KK-0067", "KK-0069"].every((s) => run({ sku: s }).action === "skip"));
+check("frozen adult coins skipped", () => ["KK-0025", "KK-0034"].every((s) => run({ sku: s }).action === "skip") && run({ sku: "KK-0067" }).action !== "skip");
 check("upstream do-not-list exclusion skips", () => run({ excluded_reason: "ebay_do_not_list" }).action === "skip");
 check("season hold still holds", () => run({ ctx: { season: { seasonal: true, in_season: false } } }).action === "hold");
 check("image step with image_auto on starts via plan 51", () => {
@@ -73,15 +73,18 @@ check("collapse keeps newest per SKU, dismisses older, ignores smoke", () => {
 });
 check("collapse is idempotent (second pass dismisses nothing)", () => C.planReviveBellCollapse([{ id: "a2", dedupe_key: "revive-KK-0001", sku: "KK-0001", created_at: "2026-12-14T12:00:00Z" }]).dismiss.length === 0);
 
-check("pulse store: revive rows undated, others dated", () => {
+check("pulse store: revive + fire-sale undated, others dated", () => {
   const items = [
     { id: "revive-KK-0001", theme: "revive", severity: "warn", sku: "KK-0001", title: "t", detail: "d", propose: "p", proposeOnly: true },
     { id: "stock-KK-0002", theme: "stock", severity: "action", sku: "KK-0002", title: "t", detail: "d", propose: "p", proposeOnly: true },
+    { id: "site-fire-sale-KK-0070", theme: "site_profit", severity: "warn", sku: "KK-0070", title: "t", detail: "d", propose: "p", proposeOnly: true },
   ];
   const pkg = U.buildPulsePackage(items, new Date(NOW));
   const rows = U.buildNotificationRows(pkg, "2026-12-14");
   const by = Object.fromEntries(rows.map((r) => [r.sku, r.dedupe_key]));
-  return by["KK-0001"] === "revive-KK-0001" && by["KK-0002"] === "2026-12-14:stock-KK-0002";
+  return by["KK-0001"] === "revive-KK-0001"
+    && by["KK-0002"] === "2026-12-14:stock-KK-0002"
+    && by["KK-0070"] === "site-fire-sale-KK-0070";
 });
 
 // Pass wiring (source checks).

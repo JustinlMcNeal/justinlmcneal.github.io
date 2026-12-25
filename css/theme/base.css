@@ -10,6 +10,10 @@
   --kk-pink: #f58f86;
   --kk-peach: #f6dcc6;
   --kk-muted: #6b6b6b;
+  --kk-paper: #fafafa;
+  --kk-blush: #fff7fb;
+  --kk-yellow: #f6d05f;
+  --kk-mint: #9fd6c2;
 
   --kk-border-w: 4px;
   --kk-border: var(--kk-border-w) solid var(--kk-black);

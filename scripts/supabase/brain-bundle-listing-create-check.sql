@@ -43,7 +43,7 @@ SELECT 'check_2_grants' AS check_name,
 -- check_3: guards held in data (frozen coins, locked packs, DNL, backorder never live packs).
 SELECT 'check_3_guards' AS check_name,
        (SELECT count(*) FROM public.products p
-         WHERE upper(COALESCE(p.code, '')) IN ('KK-0067', 'KK-0069', 'KK-0067-0069B',
+         WHERE upper(COALESCE(p.code, '')) IN ('KK-0025', 'KK-0034', 'KK-0034B', 'KK-0054',
                                                 'KK-0016B', 'KK-0017B', 'KK-0059B'))       AS guarded_codes_present,
        (SELECT count(*) FROM public.products p
          WHERE p.ebay_do_not_list IS NOT FALSE)                                             AS do_not_list_products,

@@ -41,7 +41,7 @@ await check("policy has no fetch", () => !/\bfetch\(/.test(read(POLICY_PATH)));
 await check("flags and cap key", () => P.ACT_FLAG === "ebay_seller_offer" && P.AUTO_FLAG === "seller_offer_auto" && P.CAP_KEY === "ebay_seller_offer");
 await check("cap default 5 max 10", () => P.DAILY_CAP_DEFAULT === 5 && P.DAILY_CAP_MAX === 10);
 await check("discounts 15/10/5, 2 days, 4-day frequency, judge 3 days", () => eq([...P.DISCOUNT_STEPS], [15, 10, 5]) && P.OFFER_DURATION_DAYS === 2 && P.FREQUENCY_DAYS === 4 && P.JUDGE_AFTER_DAYS === 3);
-await check("frozen coins", () => eq([...P.FROZEN_LISTING_IDS], ["377636106571", "377636107901", "377722042996"]) && eq([...P.FROZEN_SKUS], ["KK-0067", "KK-0069", "KK-0067-0069B"]));
+await check("frozen coins", () => eq([...P.FROZEN_LISTING_IDS], []) && eq([...P.FROZEN_SKUS], ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"]));
 
 // Mode
 const S = (o) => ({ acts_enabled: true, act_type_enabled: { ebay_seller_offer: true, seller_offer_auto: false }, daily_caps: { ebay_seller_offer: 5 }, ...o });
@@ -82,13 +82,13 @@ const cases = [
   ["site only", { siteOnly: true }, "site_only"],
   ["qty 0", { qty: 0 }, "no_qty"],
   ["qty null", { qty: null }, "no_qty"],
-  ["frozen listing id", { listingId: "377636106571" }, "frozen_coin"],
-  ["frozen sku", { sku: "kk-0067-0069b" }, "frozen_coin"],
+  ["frozen adult sku", { sku: "kk-0034b" }, "frozen_coin"],
   ["open experiment", { openExperiment: true }, "open_experiment"],
   ["offer 3 days ago", { lastOfferSentAt: daysAgo(3) }, "recent_offer"],
   ["open offer", { openOfferUntil: new Date(NOW + 3600000).toISOString() }, "open_offer"],
 ];
 for (const [n, patch, reason] of cases) await check("skip: " + n, () => P.offerSkipReasons({ ...C, ...patch }, NOW).includes(reason));
+await check("skip: sellable elephant not frozen", () => !P.offerSkipReasons({ ...C, sku: "KK-0067", listingId: "377636106571" }, NOW).includes("frozen_coin"));
 await check("offer 5 days ago ok", () => eq(P.offerSkipReasons({ ...C, lastOfferSentAt: daysAgo(5) }, NOW), []));
 
 // Plan
@@ -96,7 +96,7 @@ const mk = (i, patch = {}) => ({ ...C, listingId: "40000000000" + i, sku: "KK-01
 await check("plan respects cap minus sent today", () => { const r = P.planOffers([mk(1), mk(2), mk(3), mk(4)], { nowMs: NOW, cap: 5, sentToday: 3, keysToday: new Set() }); return r.planned.length === 2 && r.skipped.filter((s) => s.reasons.includes("cap_reached")).length === 2; });
 await check("plan cap never above 10", () => { const r = P.planOffers(Array.from({ length: 12 }, (_, i) => ({ ...C, listingId: "5" + String(i).padStart(11, "0"), sku: "KK-9" + i })), { nowMs: NOW, cap: 99, sentToday: 0, keysToday: new Set() }); return r.planned.length === 10; });
 await check("plan skips same-day key (idempotent retry)", () => { const k = P.idempotencyKey(mk(1).listingId, P.easternDate(NOW)); const r = P.planOffers([mk(1)], { nowMs: NOW, cap: 5, sentToday: 0, keysToday: new Set([k]) }); return r.planned.length === 0 && r.skipped[0].reasons.includes("already_today"); });
-await check("plan skips frozen, DNL, below floor; deterministic order", () => { const r = P.planOffers([mk(3), mk(1, { listingId: "377722042996" }), mk(2, { doNotList: true }), mk(4, { listPriceCents: floor })], { nowMs: NOW, cap: 5, sentToday: 0, keysToday: new Set() }); return r.planned.length === 1 && r.planned[0].listingId === mk(3).listingId && r.skipped.length === 3; });
+await check("plan skips frozen, DNL, below floor; deterministic order", () => { const r = P.planOffers([mk(3), mk(1, { sku: "KK-0025" }), mk(2, { doNotList: true }), mk(4, { listPriceCents: floor })], { nowMs: NOW, cap: 5, sentToday: 0, keysToday: new Set() }); return r.planned.length === 1 && r.planned[0].listingId === mk(3).listingId && r.skipped.length === 3; });
 await check("planned offer at/above floor with key", () => { const r = P.planOffers([mk(1)], { nowMs: NOW, cap: 5, sentToday: 0, keysToday: new Set() }); const p = r.planned[0]; return p.offerPriceCents >= p.floorCents && p.key === "seller-offer:" + p.listingId + ":2026-12-14"; });
 
 // Message / body
