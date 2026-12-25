@@ -129,7 +129,7 @@ function currentRoll(state) {
 }
 
 function paintRangeButtons(panel, rangeKey) {
-  for (const btn of panel.querySelectorAll("[data-range]")) {
+  for (const btn of panel.querySelectorAll("button[data-range]")) {
     const on = btn.getAttribute("data-range") === String(rangeKey);
     btn.setAttribute("aria-pressed", on ? "true" : "false");
     btn.classList.toggle("bg-black", on);
@@ -200,7 +200,7 @@ function wire(panel, state) {
     img.replaceWith(ph);
   }, true);
   panel.addEventListener("click", (ev) => {
-    const rangeBtn = ev.target.closest("[data-range]");
+    const rangeBtn = ev.target.closest("button[data-range]");
     if (rangeBtn) {
       state.f.range = rangeBtn.getAttribute("data-range") || DEFAULT_RANGE;
       paintTable(panel, state);

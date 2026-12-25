@@ -63,7 +63,7 @@ function across(n, what) {
 export function averagesHtml(rows, rangeKey, rangeLabel) {
   const a = perItemAverages(rows);
   const label = String(rangeLabel || "").toLowerCase();
-  return '<div data-traffic-averages data-range="' + escHtml(String(rangeKey || "")) + '" class="mt-2">' +
+  return '<div data-traffic-averages class="mt-2">' +
     '<div class="mb-1 text-xs font-semibold text-gray-700">Per-item averages, ' + escHtml(label) + "</div>" +
     '<div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">' +
     card("Avg impressions / item", fmtAvg(a.impressions.value, 1), across(a.impressions.n, "with impressions")) +
