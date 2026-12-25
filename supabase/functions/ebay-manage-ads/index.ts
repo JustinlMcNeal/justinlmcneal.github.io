@@ -1,5 +1,7 @@
 // ebay-manage-ads — Promoted Listings General (CPS) MVP
 // Actions: ensure_campaign, get_listing_ad, set_listing_ad, remove_listing_ad, sync_listing_ad
+// Manual Priority (CPC) actions: list_priority_campaigns, get_priority_campaign, create_priority_campaign,
+//   update_priority_campaign, pause_priority_campaign, resume_priority_campaign, end_priority_campaign
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { isServiceRoleBearer } from "../_shared/amazonAuthUtils.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -9,6 +11,7 @@ import {
   getAccessToken,
   EBAY_API,
 } from "../_shared/ebayUtils.ts";
+import { handlePriorityAction } from "../_shared/ebayPriorityAds.ts";
 
 const MKTG_API = `${EBAY_API}/sell/marketing/v1`;
 const DEFAULT_CAMPAIGN_NAME = "KK Promoted General";
@@ -554,6 +557,10 @@ serve(async (req) => {
     const accessToken = await getAccessToken(supabase);
     const body = await req.json();
     const { action } = body;
+
+    // Manual, on-demand Promoted Listings Priority (CPC) actions; not used by any automation.
+    const priority = await handlePriorityAction(action, body, accessToken);
+    if (priority) return json(priority.body, priority.status);
 
     if (action === "ensure_campaign") {
       const result = await ensureCampaign(accessToken, supabase);
