@@ -5,7 +5,7 @@
 # Batching (Justin 2026-12-24): one job may carry a chain of consecutive non-gated phases (up to -MaxBatch, default 5),
 # stopping before a gated phase, a phase in a parallel group, or a phase whose Depends leave the chain.
 # Parallel waves still go out as separate single-phase jobs. -SinglePhase (or -Phase N) keeps one phase per job.
-# Every job's context carries an inline brief (PHASES row + PROMPTS block per phase) so the worker need not re-read the plan docs.
+# Every job's context carries an inline brief (PHASES row + ## Phase N spec or legacy PROMPTS block) so the worker need not re-read plan docs.
 # The worker marks each phase row Done with mark-phase.ps1 (no -Chain) and passes -Chain only after the last phase of its job.
 param(
   [switch]$Send,
@@ -22,7 +22,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not $PlansRoot) { $PlansRoot = Join-Path $repo "docs\plans" }
 $statePath = Join-Path $env:USERPROFILE ".config\kk-crew-dispatch\dispatched.json"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
-$leanLine = "Follow .cursor/rules/token-efficiency.mdc; use this inline brief instead of re-reading full README/PHASES/PROMPTS; read large files by narrow line range only; filter test output to summary/failures."
+$leanLine = "Follow .cursor/rules/token-efficiency.mdc; use this inline brief instead of re-reading full plan docs; read large files by narrow line range only; filter test output to summary/failures."
 
 function Read-State([string]$path) {
   $map = @{}
@@ -95,8 +95,25 @@ function Get-PhaseRowText([string]$file, [int]$n) {
   return "(phase $n row not found in PHASES.md)"
 }
 
+function Get-PhaseSection([string]$file, [int]$n) {
+  if (-not (Test-Path $file)) { return $null }
+  $out = New-Object System.Collections.Generic.List[string]
+  $in = $false
+  foreach ($line in [System.IO.File]::ReadAllLines($file, $utf8)) {
+    if ($line -match '^#{2,3}\s+Phase\s+(\d+)\b') {
+      if ($in) { break }
+      if ([int]$Matches[1] -eq $n) { $in = $true }
+    } elseif ($in -and $line -match '^#{2,3}\s+') {
+      break
+    }
+    if ($in) { $out.Add($line) }
+  }
+  if (-not $in) { return $null }
+  return (($out -join "`n").Trim())
+}
+
 function Get-PromptBlock([string]$file, [int]$n) {
-  if (-not (Test-Path $file)) { return "(PROMPTS.md missing; read docs plan PROMPTS phase $n block)" }
+  if (-not (Test-Path $file)) { return $null }
   $out = New-Object System.Collections.Generic.List[string]
   $in = $false
   foreach ($line in [System.IO.File]::ReadAllLines($file, $utf8)) {
@@ -121,20 +138,32 @@ function Get-NamedPaths([string]$text) {
 function Build-Brief([string]$planDir, [string]$key, [int[]]$nums, [int[]]$gated) {
   $phasesFile = Join-Path $planDir "PHASES.md"
   $promptsFile = Join-Path $planDir "PROMPTS.md"
+  $hasPrompts = Test-Path $promptsFile
   $sb = New-Object System.Text.StringBuilder
   [void]$sb.AppendLine($leanLine)
   [void]$sb.AppendLine("Read docs/plans/brain/01-foundation/DO-NOT-LIST.md. Plan folder: docs/plans/$key/")
   $allPaths = @()
   foreach ($n in $nums) {
     $rowText = Get-PhaseRowText $phasesFile $n
-    $block = Get-PromptBlock $promptsFile $n
     $g = if ($gated -contains $n) { "yes" } else { "no" }
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("=== Phase $n (gated: $g) - PHASES.md row ===")
     [void]$sb.AppendLine($rowText)
-    [void]$sb.AppendLine("=== Phase $n - PROMPTS.md block ===")
-    [void]$sb.AppendLine($block)
-    foreach ($p in (Get-NamedPaths "$rowText`n$block")) { if ($allPaths -notcontains $p) { $allPaths += $p } }
+    $specText = ""
+    if ($hasPrompts) {
+      $block = Get-PromptBlock $promptsFile $n
+      [void]$sb.AppendLine("=== Phase $n - PROMPTS.md block ===")
+      [void]$sb.AppendLine($block)
+      $specText = $block
+    } else {
+      $section = Get-PhaseSection $phasesFile $n
+      if ($section) {
+        [void]$sb.AppendLine("=== Phase $n - PHASES.md spec ===")
+        [void]$sb.AppendLine($section)
+        $specText = $section
+      }
+    }
+    foreach ($p in (Get-NamedPaths "$rowText`n$specText")) { if ($allPaths -notcontains $p) { $allPaths += $p } }
   }
   if ($allPaths.Count -gt 0) {
     [void]$sb.AppendLine("")
@@ -303,7 +332,7 @@ try {
         if ($isGatedPhase -and $autoRunGated) {
           $ctx = "Auto-chained by next.ps1 (Auto-run-gated: on; owner standing go active for this plan). Follow the inline brief below (docs/plans/$key PROMPTS.md phase $lead block and PHASES.md Exit/Do not). $how You ARE authorized to run the live DB/Edge/cron commands specified in phase $lead PROMPTS via local CLI/Node/.env scripts. Never write to marketplaces, spend money, send customer email/push, push to main, or print secrets unless PROMPTS explicitly says so."
         } else {
-          $ctx = "Auto-chained by next.ps1. Follow the inline brief below (docs/plans/$key PROMPTS.md and PHASES.md Exit/Do not). $how Then stop. Do not apply migrations, deploy, schedule crons, send email, push to main, or write to marketplaces unless the PROMPTS block says so."
+          $ctx = "Auto-chained by next.ps1. Follow the inline brief below (docs/plans/$key PHASES.md / phase spec Exit/Do not). $how Then stop. Do not apply migrations, deploy, schedule crons, send email, push to main, or write to marketplaces unless the phase spec says so."
         }
         $brief = Build-Brief $planDir.FullName $key $nums $gated
         $ctx = "$ctx`n`n$brief"

@@ -5,7 +5,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | Path | Status | What |
 |---|---|---|
 | [`roadmap.md`](roadmap.md) | — | Ranked priorities across domains. Read this first. |
-| [`../plan-authoring.md`](../plan-authoring.md) | — | **Required** one-and-done bar for every new/rebuilt plan (no phase max). |
+| [`../plan-authoring.md`](../plan-authoring.md) | — | **Required** lean 2-file bar (README ≤ ~5 KB + PHASES, 3–5 chunky phases, no cutting corners). |
 | [`_template/`](_template/) | — | **Not a plan** — copy into a domain folder to start a new numbered plan (then expand). |
 | [`brain/`](brain/) | — | Cross-channel KK Brain (automation foundation, pods, fiscal gates) · start-to-finish map [`brain/ENDGAME.md`](brain/ENDGAME.md) |
 | [`brain/01-foundation/`](brain/01-foundation/) | Done (2026-12-05) | Vision, locks, architecture, SKU score/revive, marketing context, Pulse handoff — **docs only** · [`HANDOFF.md`](brain/01-foundation/HANDOFF.md) |
@@ -109,14 +109,13 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 
 ```text
 Chat A — planning only
-  New/stub plan → expand PHASES (one-and-done) + full PROMPTS
-  or “refresh prompts for plan X”
+  New/stub plan → concise README (≤ ~5 KB) + PHASES (table + ## Phase N specs, 3–5 chunky phases; no PROMPTS.md)
   → no implementation
 
 Chat B / C / D — up to three implementation chats
   “Do KK <domain>/<kebab> phase N”
   → only if PHASES Parallel groups allow the set
-  → each chat: README + that PHASES row (+ PROMPTS)
+  → each chat: that PHASES row + ## Phase N spec (or legacy PROMPTS block)
   → Exit true → mark Done → stop (do not chain phases in one chat)
 ```
 
@@ -135,6 +134,7 @@ Rules:
 
 ## Rules for plan files
 
-- One plan per folder. One PHASES status table.
+- One plan per folder (2-file format for new plans: concise `README.md` ≤ ~5 KB + `PHASES.md` with table and `## Phase N` specs; no `PROMPTS.md`; legacy 3-file plans remain supported). Skip plan folders for small 1–2 file fixes.
 - Plans say what and why. How-to detail goes in the ops/feature/page doc the work touches.
 - Keep each file under ~300 lines so an agent can read it in one pass. Split a long table into its own file.
+
