@@ -78,6 +78,7 @@ Cross-domain priority order for KK. Plan folders live under `docs/plans/<domain>
 | 71 | brain | [`71-ebay-market-comps`](brain/71-ebay-market-comps/) | Done (2026-12-22) | Active competition comps (Browse API) + cached capped sold comps, evidence-only in diagnosis; $0, no scraping |
 | 72 | brain | [`72-winner-cloning-and-impression-growth`](brain/72-winner-cloning-and-impression-growth/) | Done (2026-12-22) | Winner clone proposals (plan 64 siblings / category), Recommended item specifics, winner-only ad boosts, offer context from plan 71; proposals first, live writes gated |
 | 73 | brain | [`73-crew-parcel-draft-and-incoming`](brain/73-crew-parcel-draft-and-incoming/) | Not started | Crew drafts inside Plan Next Parcel, inbound counts as cover, ¥ quote box for missing prices, Incoming tab with tracking / ETA / provisional cost; 1688 deferred |
+| 74 | web | [`01-seo-search-console`](web/01-seo-search-console/) | Draft | Pre-rendered product + collection pages, JSON-LD, generated sitemap/robots/Merchant feed via GitHub Actions; legacy URLs kept; $0; live launch gated |
 
 ## Active now
 

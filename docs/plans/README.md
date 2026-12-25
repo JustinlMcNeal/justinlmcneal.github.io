@@ -83,6 +83,8 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/73-crew-parcel-draft-and-incoming/`](brain/73-crew-parcel-draft-and-incoming/) | Not started | Crew writes its parcel draft straight into Plan Next Parcel, counts stock on the way, lists products missing a ¥ price with a quote box, and adds an Incoming tab with tracking, ETA and provisional landed cost; 1688 lookup deferred |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
+| [`web/`](web/) | — | karrykraze.com storefront plans |
+| [`web/01-seo-search-console/`](web/01-seo-search-console/) | Draft | Storefront SEO + Google Search Console: pre-rendered product/collection pages, structured data, generated sitemap + Merchant feed; $0 · [`PHASES.md`](web/01-seo-search-console/PHASES.md) |
 
 **Status** = whole plan finished or not. Values: `Not started` · `Active` · `Paused` · `Done (YYYY-MM-DD)`. Agents keep this column in sync (close phase + reopen when new phases land) — see [`.cursor/rules/plans.mdc`](../../.cursor/rules/plans.mdc) → Index status.
 
