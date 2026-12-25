@@ -29,6 +29,7 @@ import {
   KKProduct,
 } from "../_shared/ebayUtils.ts";
 import { upsertEbayCancelObservations } from "../_shared/marketplaceObservationSync.ts";
+import { finalizeKkOrderReservations, shouldFinalizeOnLabelStatus } from "../_shared/finalizeKkReservations.ts";
 import {
   isEbayOrderCanceled,
   isEbayOrderFullyRefunded,
@@ -906,6 +907,17 @@ serve(async (req) => {
           console.log(
             `${LOG} Sale hold ${orderId}: attempted=${holdResult.attempted} reserved=${holdResult.reserved} skipped=${holdResult.skipped}`,
           );
+        
+          if (shouldFinalizeOnLabelStatus(labelStatus, "pending")) {
+            try {
+              const fin = await finalizeKkOrderReservations(supabase, sessionId, trackingNumber || sessionId, "ebay_order_fulfilled");
+              if (fin && (fin.finalized_count ?? 0) > 0) {
+                console.log(LOG + " Finalized reservations on fulfilled ingest " + orderId + ": units=" + fin.finalized_units);
+              }
+            } catch (finErr) {
+              console.error(LOG + " Fulfilled ingest finalize failed (non-fatal) " + orderId + ":", finErr instanceof Error ? finErr.message : String(finErr));
+            }
+          }
         }
 
         if (isCanceled) {

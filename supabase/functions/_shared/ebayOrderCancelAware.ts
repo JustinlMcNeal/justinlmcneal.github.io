@@ -16,6 +16,7 @@ import {
   needsFulfillmentFetch,
 } from "./ebaySyncCore.ts";
 import { ebayLinePriceFields, ebayOrderItemCount } from "./ebayOrderLinePrice.ts";
+import { finalizeKkOrderReservations, shouldFinalizeOnLabelStatus } from "./finalizeKkReservations.ts";
 
 export type { EbayFulfillmentLike };
 
@@ -279,6 +280,7 @@ export async function updateExistingEbayOrderFromApi(
     }
   }
 
+  const prevLabelStatus = String(shipment?.label_status || "pending");
   let fulfillmentUpdated = false;
   let trackingUpdated = false;
   if (shipment) {
@@ -318,6 +320,18 @@ export async function updateExistingEbayOrderFromApi(
     }
   }
 
+  // Finalize open sale holds immediately when eBay marks an order FULFILLED (ESUS / eBay labels may never fire Shippo webhooks).
+  if (!isCanceled && shouldFinalizeOnLabelStatus(labelStatus, prevLabelStatus)) {
+    try {
+      const ref = String(ff?.shipmentTrackingNumber || shipment?.tracking_number || sessionId);
+      const fin = await finalizeKkOrderReservations(supabase, sessionId, ref, "ebay_order_fulfilled");
+      if (fin && (fin.finalized_count ?? 0) > 0) {
+        console.log("[ebay-order-update] finalized reservations: order=" + orderId + " units=" + fin.finalized_units);
+      }
+    } catch (finErr) {
+      console.error("[ebay-order-update] reservation finalize failed (non-fatal):", finErr instanceof Error ? finErr.message : String(finErr));
+    }
+  }
   // Plan 47: insert lines that are absent (never touch existing lines here).
   let linesInserted = 0;
   let linesUnmatched = 0;
