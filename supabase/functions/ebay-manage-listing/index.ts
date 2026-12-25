@@ -12,6 +12,7 @@ import {
 import { replacePromotionDiscount } from "../_shared/ebayPromoReplace.ts";
 import { isServiceRoleBearer } from "../_shared/amazonAuthUtils.ts";
 import { guardBestOfferOnPriceChange } from "../_shared/bestOfferFloorGuard.ts";
+import { ensureEpsImageUrls, needsEpsUpload } from "../_shared/ebayEpsUpload.ts";
 import {
   needsOfferListingDescription,
   plainDescriptionSummary,
@@ -818,6 +819,40 @@ async function doNotListPublishBlock(
   }
 }
 
+/**
+ * EPS sync for multi-variation listings: rewrite each variant inventory item so its
+ * product.imageUrls are i.ebayimg.com URLs. Only imageUrls change; every other field read
+ * from eBay is written back unchanged. Throws on any failure (never drops images).
+ */
+async function syncVariantImagesToEps(
+  accessToken: string,
+  variantSKUs: unknown,
+  cache: Map<string, string>,
+): Promise<string[]> {
+  const changed: string[] = [];
+  const skus = Array.isArray(variantSKUs) ? variantSKUs.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+  for (const vSku of skus) {
+    const got = await ebayFetch(accessToken, "GET", INV_API + "/inventory_item/" + encodeURIComponent(vSku));
+    if (!got.ok || !isRecord(got.data)) {
+      throw new Error("EPS variant read failed for " + vSku + " (" + got.status + "): " + JSON.stringify(got.data));
+    }
+    const item = got.data;
+    const prod = isRecord(item.product) ? item.product : {};
+    if (!needsEpsUpload(prod.imageUrls)) continue;
+    const epsUrls = await ensureEpsImageUrls(accessToken, prod.imageUrls, { cache });
+    const putBody: Record<string, unknown> = { ...item, product: { ...prod, imageUrls: epsUrls } };
+    delete putBody.sku;
+    delete putBody.groupIds;
+    delete putBody.inventoryItemGroupKeys;
+    const put = await ebayFetch(accessToken, "PUT", INV_API + "/inventory_item/" + encodeURIComponent(vSku), putBody);
+    if (!put.ok && put.status !== 204) {
+      throw new Error("EPS variant image update failed for " + vSku + " (" + put.status + "): " + JSON.stringify(put.data));
+    }
+    changed.push(vSku);
+  }
+  return changed;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -1021,10 +1056,19 @@ async function writeOfferListingDescription(accessToken: string, offer: SingleSk
       const resolvedQty = quantityValue(product.quantity) ?? quantityValue(existingShip.quantity) ?? 0;
 
       // product = { title, description, imageUrls[], aspects{}, condition, quantity, lotSize }
+      // Variation items should use EPS-hosted images, otherwise eBay search shows stockimage1.jpg.
+      // Honored when the caller passes ensureEps: true.
+      let itemImageUrls: unknown = product.imageUrls?.length ? product.imageUrls : (existingProduct.imageUrls || []);
+
+      // Opt-in only: on a live multi-variation listing whose pictures are still self-hosted, eBay
+      // rejects EPS URLs with error 25014 (mixture of Self Hosted and EPS pictures).
+      if (body.ensureEps === true && needsEpsUpload(itemImageUrls)) {
+        itemImageUrls = await ensureEpsImageUrls(accessToken, itemImageUrls);
+      }
       const mergedProduct: Record<string, unknown> = {
         ...existingProduct,
         title: product.title ?? existingProduct.title,
-        imageUrls: product.imageUrls?.length ? product.imageUrls : (existingProduct.imageUrls || []),
+        imageUrls: itemImageUrls,
         aspects: normalizeProductAspects(
           product.aspects ?? existingProduct.aspects,
           product.title ?? existingProduct.title,
@@ -2685,6 +2729,42 @@ async function writeOfferListingDescription(accessToken: string, offer: SingleSk
       );
     }
 
+    // ── UPLOAD IMAGES TO EBAY PICTURE SERVICES (EPS) ─────
+    // Body: { imageUrls: string[], inventoryItemGroupKey?: string, variantSKUs?: string[] }
+    // Returns EPS URLs only; does not write any listing unless inventoryItemGroupKey is given,
+    // in which case that group (imageUrls only) and its variant items are synced to EPS.
+    if (action === "upload_eps_images") {
+      const cache = new Map<string, string>();
+      const inputUrls = Array.isArray(body.imageUrls) ? body.imageUrls : [];
+      const epsUrls = await ensureEpsImageUrls(accessToken, inputUrls, { cache });
+      const mapping = inputUrls.filter((u: unknown) => typeof u === "string" && u.trim() !== "")
+        .map((u: string, i: number) => ({ source: u, eps: epsUrls[i] }));
+      let syncedVariants: string[] = [];
+      let groupUpdated = false;
+      const gk = typeof body.inventoryItemGroupKey === "string" ? body.inventoryItemGroupKey.trim() : "";
+      if (gk) {
+        const got = await ebayFetch(accessToken, "GET", INV_API + "/inventory_item_group/" + encodeURIComponent(gk));
+        if (!got.ok || !isRecord(got.data)) {
+          throw new Error("EPS group read failed (" + got.status + "): " + JSON.stringify(got.data));
+        }
+        const g = got.data;
+        if (needsEpsUpload(g.imageUrls)) {
+          const groupEps = await ensureEpsImageUrls(accessToken, g.imageUrls, { cache });
+          const put = await ebayFetch(accessToken, "PUT", INV_API + "/inventory_item_group/" + encodeURIComponent(gk), { ...g, imageUrls: groupEps });
+          if (!put.ok && put.status !== 204) {
+            throw new Error("EPS group image update failed (" + put.status + "): " + JSON.stringify(put.data));
+          }
+          groupUpdated = true;
+        }
+        const vSkus = Array.isArray(body.variantSKUs) && body.variantSKUs.length ? body.variantSKUs : g.variantSKUs;
+        syncedVariants = await syncVariantImagesToEps(accessToken, vSkus, cache);
+      }
+      return new Response(
+        JSON.stringify({ success: true, action, imageUrls: epsUrls, mapping, inventoryItemGroupKey: gk || null, groupUpdated, syncedVariants }),
+        { headers: corsHeaders },
+      );
+    }
+
     // ── CREATE / UPDATE INVENTORY ITEM GROUP ─────────────
     if (action === "create_item_group" || action === "update_item_group") {
       const { inventoryItemGroupKey, title, description, imageUrls, aspects, variantSKUs, variesBy } = body;
@@ -2701,10 +2781,20 @@ async function writeOfferListingDescription(accessToken: string, offer: SingleSk
           if (key.toLowerCase() === "color") delete groupAspects[key];
         }
       }
+      // Multi-variation listings: eBay does not copy external image URLs to EPS, so search shows
+      // stockimage1.jpg. Always store i.ebayimg.com URLs. Throws (clear error) if an upload fails.
+      // create_item_group always uploads to EPS (done before publish, so the listing is created with EPS
+      // pictures). update_item_group only does so when ensureEps: true is passed, because on a live
+      // multi-variation listing that still has self-hosted pictures eBay rejects the revision (25014).
+      const epsCache = new Map<string, string>();
+      const wantEps = action === "create_item_group" || body.ensureEps === true;
+      const groupImageUrls = wantEps
+        ? await ensureEpsImageUrls(accessToken, imageUrls || [], { cache: epsCache })
+        : (imageUrls || []);
       const groupBody: Record<string, unknown> = {
         title: title || "",
         description: description || "",
-        imageUrls: imageUrls || [],
+        imageUrls: groupImageUrls,
         aspects: groupAspects,
         variantSKUs,
         variesBy: variesBy || {},
@@ -2736,8 +2826,12 @@ async function writeOfferListingDescription(accessToken: string, offer: SingleSk
           .eq("code", baseCode);
       }
 
+      const epsSyncedVariants = wantEps && body.syncVariantEps !== false
+        ? await syncVariantImagesToEps(accessToken, variantSKUs, epsCache)
+        : [];
+
       return new Response(
-        JSON.stringify({ success: true, inventoryItemGroupKey, action }),
+        JSON.stringify({ success: true, inventoryItemGroupKey, action, imageUrls: groupImageUrls, epsSyncedVariants }),
         { headers: corsHeaders }
       );
     }
