@@ -8,6 +8,7 @@
 
 import { conservativeLabelUsd, conservativeLandedUsd, orderLineCpiUsd } from "./brainPriceFloor.ts";
 import { loadPaidLabelBySku, paidLabelForSku } from "./brainPaidLabel.ts";
+import { closeResolvedBundleArtifacts } from "./bundleListingCleanup.ts";
 import {
   BUNDLE_LISTING_ACT,
   BUNDLE_LISTING_FLAG,
@@ -755,6 +756,7 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
     const act = await service.from("products").update({ is_active: true }).eq("id", shell.id);
     if (act.error) ctx.failures.push("site_activate: " + errMsg(act.error));
     await saveMark(service, c, { status: "published", hold_reason: null, last_result: { step: "published", qty: final.qty, site: !act.error } }, ctx.isTest);
+    await closeResolvedBundleArtifacts(service, { packKey: packCode, singleSku: str(single.code) || null, outcome: "published", reason: packCode, isTest: ctx.isTest, nowMs: ctx.nowMs });
     return { ...item, outcome: "published", published: true };
   }
   if (pub.outcome === "error") ctx.failures.push(`publish ${packCode}: ${pub.reason ?? "error"}`);
@@ -781,6 +783,9 @@ async function recordDecision(service: Svc, deps: BundleAutoDeps, c: Candidate, 
     ? { status, refuse_reason: reason, last_result: { step: "refused", reason, code: d.code ?? null } }
     : { status, last_result: { step: "skipped", reason } }, ctx.isTest);
   if (m.error) ctx.failures.push("mark_write: " + m.error);
+  if (d.action === "refuse" || d.action === "skip") {
+    await closeResolvedBundleArtifacts(service, { packKey, singleSku: str(sku) || null, outcome: d.action === "refuse" ? "refused" : "skipped", reason, isTest: ctx.isTest, nowMs: ctx.nowMs });
+  }
   return out;
 }
 
