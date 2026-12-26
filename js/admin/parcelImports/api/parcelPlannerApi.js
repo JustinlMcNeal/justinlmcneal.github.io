@@ -6,7 +6,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from "/js/config/env.js";
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const PLAN_SELECT =
-  "id, title, product_id, variant_label, supplier_url, unit_price_cny, qty, unit_weight_g, seller_freight_cny, target_price_usd, status, notes, created_at, products(code, catalog_image_url, primary_image_url)";
+  "id, title, product_id, variant_label, supplier_url, unit_price_cny, qty, unit_weight_g, seller_freight_cny, target_price_usd, status, notes, created_at, products(code, catalog_image_url, primary_image_url, product_variants(title, option_value, is_active, sort_order))";
 
 /** @param {{ includeOrdered?: boolean }} [opts] */
 export async function fetchPlanItems({ includeOrdered = false } = {}) {
