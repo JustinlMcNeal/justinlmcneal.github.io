@@ -165,8 +165,11 @@ check("autofill", "safe-act listing_create_auto refuses before autofill and thre
   return /if \(refusal\) return await skip\("refused_" \+ refusal/.test(s) && /handleListingCreatePreview\(service, previewBody, autofill\)/.test(s) &&
     /withAutofill\(product, auto\?\.autofill\)/.test(s) && /autofill_guesses/.test(s);
 });
-check("autofill", "pack '3 variants' holds with the true reason (variation_pack_needed)", () => {
-  const r = B.variantPackReason("KK-0022", 3);
+check("autofill", "same-item pack with 3 variants is not held as variation_pack_needed (variation pack path)", () => {
+  return eq(B.variantPackReason("KK-0022", 3), null) && eq(B.variantPackReason("KK-0022", 3, "same_2pack"), null);
+});
+check("autofill", "mixed pack with 3 variants still holds with the true reason (variation_pack_needed)", () => {
+  const r = B.variantPackReason("KK-0022", 3, "mixed");
   return eq(r.reason, "variation_pack_needed") && /3 active variants/.test(r.detail);
 });
 check("autofill", "pack qty 0 while members have stock -> pack_qty_unsynced; truly empty -> no_stock; never lists at 0", () => {
