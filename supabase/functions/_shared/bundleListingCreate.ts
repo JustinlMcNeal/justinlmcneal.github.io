@@ -28,6 +28,8 @@ import {
   packQty,
   packStockHold,
   variantPackReason,
+  planSamePackOptions,
+  holdProposeText,
   packAspectsFromSingle,
   packAspectSectionRows,
   PACK_ASPECT_SECTION,
@@ -262,6 +264,25 @@ export function buildShellVariant(productId: string, packCode: string, kind: Pac
   };
 }
 
+/** One pack option for a variation pack (color or size). SKU is <pack>-<suffix>; stock stays 0. */
+export function buildShellOptionVariant(
+  productId: string, packCode: string, option: { optionName: string; optionValue: string; skuSuffix: string; previewImageUrl?: string | null },
+  landedUsdSum: number, sortOrder: number, isDefault: boolean,
+): Record<string, unknown> {
+  return {
+    product_id: productId,
+    option_name: option.optionName,
+    option_value: option.optionValue,
+    sku: packCode + "-" + option.skuSuffix,
+    stock: 0,
+    is_active: true,
+    is_default: isDefault,
+    sort_order: sortOrder,
+    unit_cost_override_cents: Math.round(landedUsdSum * 100),
+    preview_image_url: option.previewImageUrl || null,
+  };
+}
+
 /** Active virtual_bundle rules: one row per component variant (repeated members are summed). */
 export function buildBundleRules(packVariantId: string, members: readonly ShellMember[]): Record<string, unknown>[] {
   const byVariant = new Map<string, number>();
@@ -370,7 +391,7 @@ async function writeBell(service: Svc, deps: BundleAutoDeps, i: {
   const dedupeKey = holdBellDedupeKey(i.packKey, i.nowMs);
   const title = `Bundle pack ${i.packKey} is on hold`;
   const detail = clip(`The automatic bundle listing for ${i.packKey} is waiting: ${i.reason}${i.detail ? " (" + i.detail + ")" : ""}.`, 900);
-  const propose = "Fix the missing piece (real photos, stock, category, weight or price inputs); the 5:30 AM ET run retries.";
+  const propose = holdProposeText(i.reason, i.detail);
   try {
     // brain/63 phase 3: one live hold row per pack. A later day updates the open hold (history kept), not a new copy.
     const nowIso = new Date(i.nowMs).toISOString();
@@ -565,19 +586,39 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
   const memberProducts = kind.members.map((m) => byCode.get(normCode(m.code))).filter(Boolean) as Record<string, unknown>[];
 
   // One active variant per member product.
-  const vr = await service.from("product_variants").select("id, product_id, is_active, unit_cost_override_cents, weight_g_override").in("product_id", memberProducts.map((p) => p.id));
+  const vr = await service.from("product_variants").select("id, product_id, is_active, option_name, option_value, preview_image_url, unit_cost_override_cents, weight_g_override").in("product_id", memberProducts.map((p) => p.id));
   if (vr.error) { ctx.failures.push("variants_read: " + errMsg(vr.error)); return { ...item, outcome: "error", reason: "variants_read_failed" }; }
   // deno-lint-ignore no-explicit-any
   const activeVariants: any[] = (vr.data || []).filter((v: any) => v.is_active !== false);
   const variantOf = new Map<string, Record<string, unknown>>();
+  const variantsOf = new Map<string, Record<string, unknown>[]>();
   let variantProblem: string | null = null;
   let variantReason: { reason: string; detail: string } | null = null;
   for (const p of memberProducts) {
     const vs = activeVariants.filter((v) => v.product_id === p.id);
-    // brain/63 phase 3: true reason (variation pack needed / no active variant), not a fake missing field.
-    const vr2 = variantPackReason(p.code, vs.length);
+    variantsOf.set(String(p.id), vs);
+    // 0 variants = no_stock. Mixed + multi-variant still holds. Same-item 2+ variants become a variation pack.
+    const vr2 = variantPackReason(p.code, vs.length, kind.kind);
     if (vr2) { variantProblem = vr2.detail; variantReason = vr2; }
-    else variantOf.set(String(p.id), vs[0]);
+    else if (vs.length === 1) variantOf.set(String(p.id), vs[0]);
+    else if (vs.length > 1) variantOf.set(String(p.id), vs[0]);
+  }
+  let samePackPlan: ReturnType<typeof planSamePackOptions> | null = null;
+  if (!variantProblem && kind.kind === "same_2pack") {
+    const vs = variantsOf.get(String(single.id)) ?? [];
+    if (vs.length > 1) {
+      const withQty: Array<Record<string, unknown>> = [];
+      for (const v of vs) {
+        let available: unknown = null;
+        try {
+          const r = await service.rpc(QTY_RPC, { p_variant_id: v.id });
+          available = r.error ? null : (Array.isArray(r.data) ? r.data[0] : r.data);
+        } catch { available = null; }
+        withQty.push({ ...v, available });
+      }
+      samePackPlan = planSamePackOptions(single.code, withQty, kind.members[0]?.qty ?? 2);
+      if (!samePackPlan.ok) { variantProblem = samePackPlan.detail; variantReason = { reason: samePackPlan.reason, detail: samePackPlan.detail }; }
+    }
   }
 
   // Pack code and shell (create when missing, reuse a free unlisted one, never a locked pack).
@@ -611,7 +652,14 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
   const units: MemberUnitCost[] = kind.members.map((m) => {
     const p = byCode.get(normCode(m.code)) ?? {};
     const paid = paidLabelForSku(paidLabels.bySku, p.code, p.ebay_sku);
-    return { code: m.code, qty: m.qty, landedUsd: landedUsd(p, variantOf.get(String(p.id)) ?? null), labelUsd: conservativeLabelUsd(p.weight_g, paid.avgUsd, paid.lastUsd), weightG: num(p.weight_g), singlePriceCents: singlePriceCents(p) };
+    const vs = variantsOf.get(String(p.id)) ?? [];
+    let landed: number | null = vs.length ? null : landedUsd(p, variantOf.get(String(p.id)) ?? null);
+    for (const v of vs) {
+      const c = landedUsd(p, v);
+      if (c === null) { landed = null; break; }
+      landed = landed === null ? c : Math.max(landed, c);
+    }
+    return { code: m.code, qty: m.qty, landedUsd: landed, labelUsd: conservativeLabelUsd(p.weight_g, paid.avgUsd, paid.lastUsd), weightG: num(p.weight_g), singlePriceCents: singlePriceCents(p) };
   });
   const priceCents = packPriceCents(units) ?? 0;
   const title = packTitle(kind.kind, memberProducts.map((p) => str(p.name)), kind.members[0]?.qty ?? 2);
@@ -651,8 +699,10 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
         const act = (sv.data || []).filter((v: any) => v.is_active !== false);
         if (!sv.error && act.length === 1) pv = String(act[0].id);
       }
-      if (pv) {
+      if (pv && !(samePackPlan && samePackPlan.ok && samePackPlan.options.length > 1)) {
         dryQty = packQty(await service.rpc(QTY_RPC, { p_variant_id: pv }));
+      } else if (samePackPlan && samePackPlan.ok) {
+        dryQty = samePackPlan.totalPacks !== null && samePackPlan.totalPacks > 0 ? samePackPlan.totalPacks : null;
       } else {
         const ms: Array<{ available: unknown; qty: number }> = [];
         for (const m of kind.members) {
@@ -666,9 +716,9 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
     } catch { dryQty = null; }
     item.qty = dryQty;
     if (!specifics.ok) return { ...item, outcome: "would_hold", reason: "missing_specifics", detail: specifics.reason, shell: shell ? "reuse" : "create" };
-    if (dryQty === null) return { ...item, outcome: "would_hold", reason: "no_stock", detail: "plan 48 available packs under 1 or unreadable", shell: shell ? "reuse" : "create" };
-    // brain/63 phase 3: variant problems report their true reason in the dry run too.
+    // Variant / option problems keep their true reason even when pack qty is also 0.
     if (variantReason) return { ...item, outcome: "would_hold", reason: variantReason.reason, detail: variantReason.detail, shell: shell ? "reuse" : "create" };
+    if (dryQty === null) return { ...item, outcome: "would_hold", reason: "no_stock", detail: "plan 48 available packs under 1 or unreadable", shell: shell ? "reuse" : "create" };
     return { ...item, outcome: "would_publish", shell: shell ? "reuse" : "create" };
   }
   if (!specifics.ok) return await recordHold(service, deps, c, item, ctx, "missing_required_field", "missing_specifics: " + specifics.reason, packCode, single.code);
@@ -676,12 +726,10 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
   const m0 = await saveMark(service, c, { status: "checking", pack_code: packCode, floor_cents_sum: pre.floorCents, price_cents: priceCents, last_result: { step: "checking" } }, ctx.isTest);
   if (m0.error) { ctx.failures.push("mark_write: " + m0.error); return { ...item, outcome: "error", reason: "mark_write_failed" }; }
 
-  // Shell: product + one variant + active virtual_bundle rules.
-  const members: ShellMember[] = kind.members.map((m) => {
-    const p = byCode.get(normCode(m.code)) ?? {};
-    return { productId: String(p.id), variantId: String(variantOf.get(String(p.id))?.id ?? ""), qty: m.qty };
-  });
+  // Shell: product + pack variant(s) + active virtual_bundle rules. Same-item multi-variant singles get one pack option per color or size.
+  const variationPack = !!(samePackPlan && samePackPlan.ok && samePackPlan.options.length > 1);
   let packVariantId: string | null = null;
+  const packVariantIds: string[] = [];
   if (!shell) {
     const ins = await service.from("products").insert(buildShellProduct({
       packCode, title, priceCents, landedUsdSum: landedSum, weightGSum: weightSum, ebayCategoryId: single.ebay_category_id, categoryId: single.category_id, photos,
@@ -697,37 +745,84 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
   } else {
     item.shell = "reuse";
   }
-  const sv = await service.from("product_variants").select("id, is_active").eq("product_id", shell.id);
+  const sv = await service.from("product_variants").select("id, is_active, option_name, option_value, sku").eq("product_id", shell.id);
   if (sv.error) { ctx.failures.push("shell_variant_read: " + errMsg(sv.error)); return { ...item, outcome: "error", reason: "shell_variant_read_failed" }; }
   // deno-lint-ignore no-explicit-any
-  const shellVariants = (sv.data || []).filter((v: any) => v.is_active !== false);
-  if (shellVariants.length > 1) return await recordHold(service, deps, c, item, ctx, "missing_required_field", "pack_variant_ambiguous", packCode, single.code);
-  if (shellVariants.length === 1) packVariantId = shellVariants[0].id;
-  else {
-    const vi = await service.from("product_variants").insert(buildShellVariant(shell.id, packCode, kind.kind, landedSum)).select("id").maybeSingle();
-    if (vi.error || !vi.data) { ctx.failures.push("shell_variant_create: " + errMsg(vi.error ?? "no row")); return { ...item, outcome: "error", reason: "shell_variant_create_failed" }; }
-    packVariantId = vi.data.id;
-  }
-  const rules = buildBundleRules(packVariantId as string, members);
-  const ru = await service.from("inventory_bundle_rules").upsert(rules, { onConflict: "bundle_variant_id,component_variant_id" });
-  if (ru.error) { ctx.failures.push("bundle_rules: " + errMsg(ru.error)); return { ...item, outcome: "error", reason: "bundle_rules_failed" }; }
-  // Plan 48 sync only counts a virtual bundle when its per-bundle live settings row is on (is_bundle_live_deduction_enabled).
+  let shellVariants: any[] = (sv.data || []).filter((v: any) => v.is_active !== false);
   const vsNow = new Date().toISOString();
-  const vs = await service.from("inventory_bundle_variant_settings").upsert({
-    bundle_variant_id: packVariantId, is_virtual_enabled: true, mode: "live",
+  const enableVirtual = async (id: string) => service.from("inventory_bundle_variant_settings").upsert({
+    bundle_variant_id: id, is_virtual_enabled: true, mode: "live",
     independent_stock_acknowledged: true, independent_stock_acknowledged_at: vsNow,
     independent_stock_ack_note: packCode + " parent stock stays 0; sells via member components only",
     live_ready_acknowledged: true, notes: "brain/53 bundle listing create: qty = floor(member avail / qty)",
   }, { onConflict: "bundle_variant_id" });
-  if (vs.error) { ctx.failures.push("bundle_variant_settings: " + errMsg(vs.error)); return { ...item, outcome: "error", reason: "bundle_settings_failed" }; }
+
+  if (variationPack && samePackPlan && samePackPlan.ok) {
+    const wanted = new Set(samePackPlan.options.map((o) => o.optionValue.toLowerCase()));
+    for (const v of shellVariants) {
+      const val = str(v.option_value).toLowerCase();
+      if (!wanted.has(val)) {
+        const off = await service.from("product_variants").update({ is_active: false }).eq("id", v.id);
+        if (off.error) { ctx.failures.push("shell_variant_retire: " + errMsg(off.error)); return { ...item, outcome: "error", reason: "shell_variant_retire_failed" }; }
+      }
+    }
+    shellVariants = shellVariants.filter((v) => wanted.has(str(v.option_value).toLowerCase()));
+    const byValue = new Map(shellVariants.map((v) => [str(v.option_value).toLowerCase(), v]));
+    for (let i = 0; i < samePackPlan.options.length; i++) {
+      const opt = samePackPlan.options[i];
+      let packVid = byValue.get(opt.optionValue.toLowerCase())?.id ?? null;
+      if (!packVid) {
+        const vi = await service.from("product_variants").insert(buildShellOptionVariant(shell.id, packCode, opt, landedSum, i, i === 0)).select("id").maybeSingle();
+        if (vi.error || !vi.data) { ctx.failures.push("shell_variant_create: " + errMsg(vi.error ?? "no row")); return { ...item, outcome: "error", reason: "shell_variant_create_failed" }; }
+        packVid = vi.data.id;
+      }
+      packVariantIds.push(String(packVid));
+      const rules = buildBundleRules(String(packVid), [{ productId: String(single.id), variantId: opt.variantId, qty: kind.members[0]?.qty ?? 2 }]);
+      const ru = await service.from("inventory_bundle_rules").upsert(rules, { onConflict: "bundle_variant_id,component_variant_id" });
+      if (ru.error) { ctx.failures.push("bundle_rules: " + errMsg(ru.error)); return { ...item, outcome: "error", reason: "bundle_rules_failed" }; }
+      const vs = await enableVirtual(String(packVid));
+      if (vs.error) { ctx.failures.push("bundle_variant_settings: " + errMsg(vs.error)); return { ...item, outcome: "error", reason: "bundle_settings_failed" }; }
+    }
+    packVariantId = packVariantIds[0] ?? null;
+  } else {
+    const members: ShellMember[] = kind.members.map((m) => {
+      const p = byCode.get(normCode(m.code)) ?? {};
+      return { productId: String(p.id), variantId: String(variantOf.get(String(p.id))?.id ?? ""), qty: m.qty };
+    });
+    if (shellVariants.length > 1) return await recordHold(service, deps, c, item, ctx, "missing_required_field", "pack_variant_ambiguous", packCode, single.code);
+    if (shellVariants.length === 1) packVariantId = shellVariants[0].id;
+    else {
+      const vi = await service.from("product_variants").insert(buildShellVariant(shell.id, packCode, kind.kind, landedSum)).select("id").maybeSingle();
+      if (vi.error || !vi.data) { ctx.failures.push("shell_variant_create: " + errMsg(vi.error ?? "no row")); return { ...item, outcome: "error", reason: "shell_variant_create_failed" }; }
+      packVariantId = vi.data.id;
+    }
+    packVariantIds.push(String(packVariantId));
+    const rules = buildBundleRules(packVariantId as string, members);
+    const ru = await service.from("inventory_bundle_rules").upsert(rules, { onConflict: "bundle_variant_id,component_variant_id" });
+    if (ru.error) { ctx.failures.push("bundle_rules: " + errMsg(ru.error)); return { ...item, outcome: "error", reason: "bundle_rules_failed" }; }
+    const vs = await enableVirtual(packVariantId as string);
+    if (vs.error) { ctx.failures.push("bundle_variant_settings: " + errMsg(vs.error)); return { ...item, outcome: "error", reason: "bundle_settings_failed" }; }
+  }
   const specWrite = await writePackSpecifics(service, String(shell.id), specifics.aspects);
   if (specWrite) { ctx.failures.push("pack_specifics: " + specWrite); return { ...item, outcome: "error", reason: "pack_specifics_failed" }; }
-  await saveMark(service, c, { status: "created", pack_product_id: shell.id, last_result: { step: "shell_ready", shell: item.shell } }, ctx.isTest);
+  await saveMark(service, c, { status: "created", pack_product_id: shell.id, last_result: { step: "shell_ready", shell: item.shell, variation_pack: variationPack } }, ctx.isTest);
 
-  // Pack quantity: only plan 48 get_channel_sync_available_qty for the pack variant.
+  // Pack quantity: only plan 48 get_channel_sync_available_qty. Variation packs sum per-option packs; 0-pack options stay unsellable.
   let qtyRes: { data?: unknown; error?: unknown };
   try {
-    qtyRes = await service.rpc(QTY_RPC, { p_variant_id: packVariantId });
+    if (variationPack) {
+      let sum = 0;
+      let anyErr: unknown = null;
+      for (const id of packVariantIds) {
+        const r = await service.rpc(QTY_RPC, { p_variant_id: id });
+        if (r.error) { anyErr = r.error; break; }
+        const n = packQty(r);
+        if (n !== null) sum += n;
+      }
+      qtyRes = anyErr ? { error: anyErr } : { data: sum };
+    } else {
+      qtyRes = await service.rpc(QTY_RPC, { p_variant_id: packVariantId });
+    }
   } catch (e) {
     qtyRes = { error: errMsg(e) };
   }
@@ -736,13 +831,16 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
     // brain/63 phase 3: say why. Members with stock but pack qty 0 = pack_qty_unsynced (never lists at 0 either way).
     let est: number | null = null;
     try {
-      const ms: Array<{ available: unknown; qty: number }> = [];
-      for (const m of kind.members) {
-        const vid = String(variantOf.get(String((byCode.get(normCode(m.code)) ?? {}).id))?.id ?? "");
-        const r = vid ? await service.rpc(QTY_RPC, { p_variant_id: vid }) : { error: "no_variant" };
-        ms.push({ available: r.error ? null : (Array.isArray(r.data) ? r.data[0] : r.data), qty: m.qty });
+      if (samePackPlan && samePackPlan.ok) est = samePackPlan.totalPacks;
+      else {
+        const ms: Array<{ available: unknown; qty: number }> = [];
+        for (const m of kind.members) {
+          const vid = String(variantOf.get(String((byCode.get(normCode(m.code)) ?? {}).id))?.id ?? "");
+          const r = vid ? await service.rpc(QTY_RPC, { p_variant_id: vid }) : { error: "no_variant" };
+          ms.push({ available: r.error ? null : (Array.isArray(r.data) ? r.data[0] : r.data), qty: m.qty });
+        }
+        est = estimatePackQtyFromMembers(ms);
       }
-      est = estimatePackQtyFromMembers(ms);
     } catch { est = null; }
     const sh2 = packStockHold(packQty(qtyRes), est);
     if (sh2) return await recordHold(service, deps, c, item, ctx, sh2.reason, sh2.detail, packCode, single.code);
