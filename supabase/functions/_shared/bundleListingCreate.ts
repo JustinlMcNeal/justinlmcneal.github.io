@@ -33,6 +33,8 @@ import {
   packAspectsFromSingle,
   packAspectSectionRows,
   PACK_ASPECT_SECTION,
+  preserveReviveLastResult,
+  specificsSkuCandidates,
   shellCodeFor,
   type Decision,
   type GuardMember,
@@ -177,15 +179,52 @@ export function slugFor(code: string, title: string): string {
 // Specifics gap fix (2026-12-14): copy the single's live eBay item specifics onto the pack shell.
 // ---------------------------------------------------------------------------
 
-async function loadPackSpecifics(
+function aspectsPresent(a: Record<string, unknown> | null | undefined): a is Record<string, unknown> {
+  return !!a && typeof a === "object" && Object.keys(a).length > 0;
+}
+
+async function readAspectsForSku(deps: BundleAutoDeps, sku: string): Promise<Record<string, unknown> | null> {
+  if (!deps.readItem || !sku) return null;
+  try {
+    const r = await deps.readItem(sku);
+    return r.ok && aspectsPresent(r.aspects) ? r.aspects : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Exported for the selftest. Parent SKU first; variation-group singles fall back to a child inventory SKU. */
+export async function loadPackSpecifics(
   // deno-lint-ignore no-explicit-any
   service: any, deps: BundleAutoDeps, single: Record<string, unknown>, shell: Record<string, unknown> | null,
   packCode: string, kind: { kind: string; members: Array<{ code: string; qty: number }> }, memberProducts: Record<string, unknown>[],
+  variationAxis?: string | null,
 ): Promise<{ ok: true; aspects: Record<string, string[]>; added: string[] } | { ok: false; reason: string }> {
   let singleAspects: Record<string, unknown> | null = null;
-  const sku = str(single.ebay_sku) || str(single.code);
-  if (deps.readItem && sku) {
-    try { const r = await deps.readItem(sku); if (r.ok) singleAspects = r.aspects; } catch { singleAspects = null; }
+  const parentSku = str(single.ebay_sku) || str(single.code);
+  if (parentSku) singleAspects = await readAspectsForSku(deps, parentSku);
+  if (!singleAspects) {
+    // Variation groups have no inventory item on the parent code (KK-0014 404s); child SKUs do.
+    let cacheRows: Array<{ ebay_sku?: unknown; listing_status?: unknown }> = [];
+    let variantOptionValues: unknown[] = [];
+    try {
+      if (single.id) {
+        const cache = await service.from("ebay_listing_inventory_cache").select("ebay_sku, listing_status").eq("product_id", single.id);
+        if (!cache.error && Array.isArray(cache.data)) cacheRows = cache.data;
+        const vr = await service.from("product_variants").select("option_value, is_active").eq("product_id", single.id);
+        if (!vr.error && Array.isArray(vr.data)) {
+          variantOptionValues = vr.data.filter((v: { is_active?: unknown }) => v.is_active !== false).map((v: { option_value?: unknown }) => v.option_value);
+        }
+      }
+    } catch { /* keep parent miss; children stay empty */ }
+    const childSkus = specificsSkuCandidates({
+      ebaySku: single.ebay_sku, code: single.code, groupKey: single.ebay_item_group_key,
+      cacheRows, variantOptionValues,
+    }).filter((s) => s.toLowerCase() !== parentSku.toLowerCase());
+    for (const sku of childSkus) {
+      singleAspects = await readAspectsForSku(deps, sku);
+      if (singleAspects) break;
+    }
   }
   if (!singleAspects && shell?.id) {
     // Fall back to specifics already stored on the pack shell.
@@ -205,7 +244,7 @@ async function loadPackSpecifics(
   const nameOf = new Map(memberProducts.map((p) => [normCode(p.code), str(p.name)]));
   const memberNames = kind.members.map((m) => nameOf.get(normCode(m.code)) || m.code);
   const memberQtyTotal = kind.members.reduce((s, m) => s + (Number(m.qty) || 0), 0);
-  return packAspectsFromSingle({ singleAspects, categoryAspectNames: names, packCode, kind: kind.kind, memberNames, memberQtyTotal });
+  return packAspectsFromSingle({ singleAspects, categoryAspectNames: names, packCode, kind: kind.kind, memberNames, memberQtyTotal, variationAxis: variationAxis || null });
 }
 
 // deno-lint-ignore no-explicit-any
@@ -368,6 +407,8 @@ interface Candidate {
   singleSales: number | null;
   /** Queued by Revive (plan 58): last_result.by = revive. */
   reviveQueued?: boolean;
+  /** Last mark last_result, so later writes can keep by = revive. */
+  lastResult?: unknown;
 }
 
 interface Item {
@@ -483,7 +524,7 @@ async function loadCandidates(service: Svc, b: Record<string, unknown>, nowMs: n
     out.push({
       markId: m.id, singleProductId: m.single_product_id, source: m.source === "profit_check" ? "profit_check" : "team_mark",
       markedKind: str(m.kind) || null, memberIds: Array.isArray(m.member_product_ids) ? m.member_product_ids : [], singleSales: null,
-      reviveQueued: isReviveQueuedMark(m),
+      reviveQueued: isReviveQueuedMark(m), lastResult: m.last_result,
     });
   }
   // Profit-check marks (held/checking from an earlier night) still need their single's sale count.
@@ -532,8 +573,16 @@ async function loadCandidates(service: Svc, b: Record<string, unknown>, nowMs: n
   return out;
 }
 
+function lastResultFor(c: Candidate, last: Record<string, unknown>): Record<string, unknown> {
+  return preserveReviveLastResult(c.lastResult ?? (c.reviveQueued ? { by: "revive", plan: "brain/58" } : null), last);
+}
+
 async function saveMark(service: Svc, c: Candidate, patch: Record<string, unknown>, isTest: boolean): Promise<{ id: string | null; error: string | null }> {
   const row = { ...patch, is_test: isTest };
+  if (row.last_result && typeof row.last_result === "object") {
+    row.last_result = lastResultFor(c, row.last_result as Record<string, unknown>);
+    c.lastResult = row.last_result;
+  }
   if (c.markId) {
     const r = await service.from(MARKS_TABLE).update(row).eq("id", c.markId);
     return { id: c.markId, error: r.error ? errMsg(r.error) : null };
@@ -686,7 +735,12 @@ async function processCandidate(service: Svc, deps: BundleAutoDeps, c: Candidate
   item.floor_cents = pre.floorCents;
   if (shell && isLockedPack(shell.code)) return { ...item, outcome: "refused", reason: "locked_pack" };
   // Specifics gap fix: pack specifics are copied from the single's live eBay item.
-  const specifics = await loadPackSpecifics(service, deps, single, shell, packCode, kind, memberProducts);
+  // Same-item multi-variant packs omit the variation axis (Color/Size) so one child value is not fixed on the pack.
+  const singleVars = variantsOf.get(String(single.id)) ?? [];
+  const variationAxis = kind.kind === "same_2pack" && singleVars.length > 1
+    ? (str(singleVars[0]?.option_name) || (samePackPlan && samePackPlan.ok ? samePackPlan.options[0]?.optionName : "") || null)
+    : null;
+  const specifics = await loadPackSpecifics(service, deps, single, shell, packCode, kind, memberProducts, variationAxis);
   item.specifics = specifics.ok ? { copied: Object.keys(specifics.aspects).length, added: specifics.added } : { error: specifics.reason };
   if (ctx.dryRun) {
     // Qty guard check (read-only): plan 48 available packs for an existing shell, else estimated from member availability.
