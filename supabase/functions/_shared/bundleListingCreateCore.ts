@@ -327,10 +327,77 @@ function aspectValues(v: unknown): string[] {
   return arr.map((x) => (x === null || x === undefined ? "" : String(x).trim())).filter(Boolean);
 }
 
+const INACTIVE_CACHE_STATUSES = ["ended", "withdrawn", "inactive"];
+
+/**
+ * SKUs to try when copying live specifics. Parent ebay_sku / code first. A variation-group single
+ * (group key or 2+ option values) then tries active cache child SKUs, then constructed child SKUs
+ * (`<code>-<first 6 A-Z0-9 of the option value>`). Never invents a SKU that is not the parent, a cache
+ * row, or a child of a known option value.
+ */
+export function specificsSkuCandidates(i: {
+  ebaySku?: unknown;
+  code?: unknown;
+  groupKey?: unknown;
+  cacheRows?: ReadonlyArray<{ ebay_sku?: unknown; listing_status?: unknown }> | null;
+  variantOptionValues?: readonly unknown[] | null;
+}): string[] {
+  const out: string[] = [];
+  const add = (v: unknown) => {
+    const s = str(v);
+    if (s && !out.some((x) => x.toLowerCase() === s.toLowerCase())) out.push(s);
+  };
+  add(i.ebaySku);
+  add(i.code);
+  const code = str(i.code);
+  const values = (Array.isArray(i.variantOptionValues) ? i.variantOptionValues : []).map(str).filter(Boolean);
+  const isGroup = !!str(i.groupKey) || values.length > 1;
+  if (!isGroup) return out;
+  for (const r of Array.isArray(i.cacheRows) ? i.cacheRows : []) {
+    const st = str(r?.listing_status).toLowerCase();
+    if (INACTIVE_CACHE_STATUSES.includes(st)) continue;
+    add(r?.ebay_sku);
+  }
+  if (code) for (const v of values) {
+    const sfx = packOptionSkuSuffix(v);
+    if (sfx) add(code + "-" + sfx);
+  }
+  return out;
+}
+
+/** Drop the pack's variation axis (Color or Size) so one child's value is not stamped on the whole pack. */
+export function omitVariationAxisFromAspects(
+  aspects: Record<string, string[]> | null | undefined,
+  axis: unknown,
+): Record<string, string[]> {
+  const src = aspects && typeof aspects === "object" ? aspects : {};
+  const a = str(axis).toLowerCase();
+  if (!a) return { ...src };
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (k.trim().toLowerCase() === a) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Keep last_result.by = revive (and plan) when a later status write would otherwise replace last_result.
+ * isReviveQueuedMark only looks at last_result.by.
+ */
+export function preserveReviveLastResult(prev: unknown, next: Record<string, unknown>): Record<string, unknown> {
+  const lr = prev && typeof prev === "object" ? prev as Record<string, unknown> : {};
+  if (str(lr.by).toLowerCase() !== "revive") return next;
+  const out: Record<string, unknown> = { ...next, by: "revive" };
+  if (str(lr.plan)) out.plan = str(lr.plan);
+  return out;
+}
+
 /**
  * Pack specifics = the single's live eBay specifics (copied as-is), with MPN set to the pack code when the single had an MPN.
  * Bundle aspects are set only when the category lists them: Bundle Description, Number in Pack, Set Includes.
  * Never adds a Brand that the single did not have. Returns ok false when the single has no specifics to copy.
+ * When variationAxis is set (same-item variation pack), that axis is omitted so one child's Color or Size is not a fixed pack aspect.
  */
 export function packAspectsFromSingle(i: {
   singleAspects: Record<string, unknown> | null | undefined;
@@ -339,13 +406,16 @@ export function packAspectsFromSingle(i: {
   kind: string;
   memberNames: readonly string[];
   memberQtyTotal: number;
+  variationAxis?: string | null;
 }): PackAspectsResult {
   const src = i.singleAspects && typeof i.singleAspects === "object" ? i.singleAspects : {};
-  const out: Record<string, string[]> = {};
+  const copied: Record<string, string[]> = {};
   for (const [k, v] of Object.entries(src)) {
     const vals = aspectValues(v);
-    if (k.trim() && vals.length) out[k.trim()] = vals;
+    if (k.trim() && vals.length) copied[k.trim()] = vals;
   }
+  if (!Object.keys(copied).length) return { ok: false, reason: "single_specifics_unavailable" };
+  const out = omitVariationAxisFromAspects(copied, i.variationAxis);
   if (!Object.keys(out).length) return { ok: false, reason: "single_specifics_unavailable" };
   const findKey = (name: string) => Object.keys(out).find((k) => k.toLowerCase() === name.toLowerCase());
   const mpnKey = findKey("MPN");
