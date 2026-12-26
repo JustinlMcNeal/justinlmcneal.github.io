@@ -14,6 +14,7 @@ import {
   updatePlanItem,
 } from "../api/parcelPlannerApi.js";
 import { buildCsv, csvDateStamp, downloadCsv } from "../utils/csvExport.js";
+import { plannedRowMeta, plannedVariantLabel } from "../utils/planVariantLabel.js";
 import {
   DEFAULT_PLAN_SETTINGS,
   estimatePlan,
@@ -210,7 +211,6 @@ function renderTable() {
 }
 
 function rowHtml(it) {
-  const code = it.products?.code;
   const img = it.products?.catalog_image_url || it.products?.primary_image_url;
   const link = it.supplier_url
     ? `<a href="${escapeAttr(it.supplier_url)}" target="_blank" rel="noopener" class="text-[10px] font-bold underline text-gray-500 hover:text-black">supplier ↗</a>`
@@ -223,7 +223,7 @@ function rowHtml(it) {
         ${img ? `<img src="${escapeAttr(img)}" alt="" class="w-10 h-10 rounded-lg object-cover border border-gray-200 shrink-0" loading="lazy" />` : ""}
         <div class="min-w-0">
           <p class="font-bold text-xs leading-snug">${escapeHtml(it.title)}</p>
-          <p class="text-[10px] text-gray-500">${[code, it.variant_label].filter(Boolean).map(escapeHtml).join(" · ")} ${link}</p>
+          <p class="text-[10px] text-gray-500">${escapeHtml(plannedRowMeta(it))} ${link}</p>
         </div>
       </div>
     </td>
@@ -602,7 +602,7 @@ async function copyCartList() {
   }
   const text = items
     .map((it) => {
-      const name = [it.products?.code, it.title, it.variant_label].filter(Boolean).join(" — ");
+      const name = [it.products?.code, it.title, plannedVariantLabel(it)].filter(Boolean).join(" — ");
       return `${it.qty} × ${name}${it.supplier_url ? `\n    ${it.supplier_url}` : ""}`;
     })
     .join("\n");
@@ -623,7 +623,7 @@ function exportCsv() {
     return {
       code: it.products?.code ?? "",
       title: it.title,
-      variant: it.variant_label ?? "",
+      variant: plannedVariantLabel(it),
       qty: it.qty,
       unit_price_cny: it.unit_price_cny,
       unit_weight_g: it.unit_weight_g,
