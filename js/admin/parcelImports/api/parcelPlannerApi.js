@@ -6,7 +6,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from "/js/config/env.js";
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const PLAN_SELECT =
-  "id, title, product_id, variant_label, supplier_url, unit_price_cny, qty, unit_weight_g, seller_freight_cny, target_price_usd, status, notes, created_at, source, owner_edited, dismissed_until, line_kind, price_source, weight_source, brain_reason, incoming_parcel_id, ordered_at, provisional_landed_usd, actual_landed_usd, products(code, name, supplier_url, catalog_image_url, primary_image_url)";
+  "id, title, product_id, variant_label, supplier_url, unit_price_cny, qty, unit_weight_g, seller_freight_cny, target_price_usd, status, notes, created_at, source, owner_edited, dismissed_until, line_kind, price_source, weight_source, brain_reason, incoming_parcel_id, ordered_at, provisional_landed_usd, actual_landed_usd, products(code, name, supplier_url, catalog_image_url, primary_image_url, product_variants(title, option_value, is_active, sort_order))";
 
 /** @param {{ includeOrdered?: boolean }} [opts] */
 export async function fetchPlanItems({ includeOrdered = false } = {}) {
@@ -19,7 +19,7 @@ export async function fetchPlanItems({ includeOrdered = false } = {}) {
   if (error && /source|owner_edited|column/i.test(error.message || "")) {
     const fallback = await supabase
       .from("parcel_plan_items")
-      .select("id, title, product_id, variant_label, supplier_url, unit_price_cny, qty, unit_weight_g, seller_freight_cny, target_price_usd, status, notes, created_at, products(code, catalog_image_url, primary_image_url)")
+      .select("id, title, product_id, variant_label, supplier_url, unit_price_cny, qty, unit_weight_g, seller_freight_cny, target_price_usd, status, notes, created_at, products(code, catalog_image_url, primary_image_url, product_variants(title, option_value, is_active, sort_order))")
       .in("status", statuses)
       .order("created_at", { ascending: true });
     if (fallback.error) throw new Error(fallback.error.message || "Load plan failed");
