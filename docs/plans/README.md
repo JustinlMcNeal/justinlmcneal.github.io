@@ -80,7 +80,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`brain/70-smart-ctr-and-nonblocking-multibuy/`](brain/70-smart-ctr-and-nonblocking-multibuy/) | Done (2026-12-21) | Judge CTR on eBay search CTR against our own category or store benchmark with a floor, stop repeating failed CTR experiments, and make multi-buy store hygiene that never holds the experiment slot |
 | [`brain/71-ebay-market-comps/`](brain/71-ebay-market-comps/) | Done (2026-12-22) | Official eBay Browse API active-competition comps plus cached, capped free-tier sold comps (CompSniper / Soldgraph), fed into listing diagnosis as evidence and flags only; $0, no scraping |
 | [`brain/72-winner-cloning-and-impression-growth/`](brain/72-winner-cloning-and-impression-growth/) | Done (2026-12-22) | Rank clone proposals when a hero-photo or title change wins, fill Recommended item specifics, boost ads only on proven converters inside plan 54 limits, and order / size watcher offers with plan 71 price position; proposals first, every live write gated |
-| [`brain/73-crew-parcel-draft-and-incoming/`](brain/73-crew-parcel-draft-and-incoming/) | Not started | Crew writes its parcel draft straight into Plan Next Parcel, counts stock on the way, lists products missing a ¥ price with a quote box, and adds an Incoming tab with tracking, ETA and provisional landed cost; 1688 lookup deferred |
+| [`brain/73-crew-parcel-draft-and-incoming/`](brain/73-crew-parcel-draft-and-incoming/) | Active | Crew writes its parcel draft straight into Plan Next Parcel, counts stock on the way, lists products missing a ¥ price with a quote box, and adds an Incoming tab with tracking, ETA and provisional landed cost; 1688 lookup deferred |
 | [`ebay/`](ebay/) | — | eBay marketplace plans |
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 | [`web/`](web/) | — | karrykraze.com storefront plans |
@@ -98,12 +98,12 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 ## How a plan works
 
 1. One milestone → one folder under `docs/plans/<domain>/`.
-2. **Planning expands first** to the one-and-done bar ([`../plan-authoring.md`](../plan-authoring.md)) — waves, Parallel/solo, prove/docs/freeze/close, **full PROMPTS**. No thin stubs; **no phase maximum**.
+2. **Planning expands first** to the lean 2-file bar ([`../plan-authoring.md`](../plan-authoring.md)) — 3–5 chunky phases, Parallel/solo, prove/docs/gated close. No thin stubs. Never cut rigor to save tokens.
 3. Every **new** plan has:
-   - **`README.md`** — goal, done-when, status, Locked decisions / Decisions
-   - **`PHASES.md`** — start → 100% complete (wave-based)
-   - **`PROMPTS.md`** — paste-ready prompts for every phase
-4. Historical Done plans need not gain PHASES/PROMPTS retroactively.
+   - **`README.md`** — concise (≤ ~5 KB): goal, done-when, status, Locked decisions / Decisions
+   - **`PHASES.md`** — phase table plus `## Phase N` Goal, Target files, Do not, Exit check
+   - **No `PROMPTS.md`.** Existing 3-file plans that already have `PROMPTS.md` stay valid for `next.ps1`.
+4. Historical Done plans need not gain PHASES retroactively.
 5. Owner-named **side plans** may run beside the Active roadmap row.
 6. Tiny follow-ups may stay in todo docs without a new folder.
 
@@ -118,13 +118,13 @@ Chat B / C / D — up to three implementation chats
   “Do KK <domain>/<kebab> phase N”
   → only if PHASES Parallel groups allow the set
   → each chat: that PHASES row + ## Phase N spec (or legacy PROMPTS block)
-  → Exit true → mark Done → stop (do not chain phases in one chat)
+  → Exit true → mark Done → stop (do not chain phases in one chat unless `next.ps1` assigned a batch)
 ```
 
 Rules:
 
 - **Agents expand plans automatically** when creating or starting a stub — do not wait to be asked.
-- **One phase per implementation chat.** Max **three** when Parallel allows. Never parallel a `solo` phase. Full rules: [`../parallel-chats.md`](../parallel-chats.md).
+- **One phase per implementation chat**, unless `next.ps1` batched consecutive non-gated phases. Max **three** chats when Parallel allows. Never parallel a `solo` phase. Full rules: [`../parallel-chats.md`](../parallel-chats.md).
 - Do not reopen **Locked decisions** / **Decisions**.
 - If Exit is fuzzy: stop and fix PHASES in planning — no bypass.
 - When a plan is Done, mark **Status** in this README, the domain README, and the plan’s README; also `roadmap.md` if it has a roadmap row.

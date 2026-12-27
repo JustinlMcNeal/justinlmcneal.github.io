@@ -13,7 +13,7 @@ When an implementation chat may mark a PHASES row **Done**. Plans index: [`plans
 
 ## After Done
 
-- **Stop.** Do not start another phase in the same chat unless the owner says so.
+- **Stop.** Do not start another phase in the same chat unless the owner says so, or `next.ps1` assigned a batch of consecutive non-gated phases to this job.
 - Do not reopen **Locked decisions** / **Decisions**.
 - Parallel limits still apply for the next chat (see [`parallel-chats.md`](parallel-chats.md)).
 - If this was the plan’s **close / last** phase: set plan README Status **and** [`plans/README.md`](plans/README.md) Status **and** the domain README Status to `Done (YYYY-MM-DD)` (roadmap row too if any). See [`.cursor/rules/plans.mdc`](../.cursor/rules/plans.mdc) → Index status.
@@ -25,5 +25,5 @@ If a future plan’s Exit cannot be checked without guessing, **call it out** in
 ## Not this doc
 
 - How to author/expand a whole plan ([`plan-authoring.md`](plan-authoring.md))
-- How to write PROMPTS ([`planning-sop.md`](planning-sop.md))
+- How to author PHASES specs ([`planning-sop.md`](planning-sop.md))
 - Parallel-chat file ownership ([`parallel-chats.md`](parallel-chats.md))

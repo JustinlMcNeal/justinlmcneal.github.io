@@ -6,7 +6,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from "/js/config/env.js";
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const PLAN_SELECT =
-  "id, title, product_id, variant_label, supplier_url, unit_price_cny, qty, unit_weight_g, seller_freight_cny, target_price_usd, status, notes, created_at, products(code, catalog_image_url, primary_image_url, product_variants(title, option_value, is_active, sort_order))";
+  "id, title, product_id, variant_label, supplier_url, unit_price_cny, qty, unit_weight_g, seller_freight_cny, target_price_usd, status, notes, created_at, source, owner_edited, dismissed_until, line_kind, price_source, weight_source, brain_reason, incoming_parcel_id, ordered_at, provisional_landed_usd, actual_landed_usd, products(code, name, supplier_url, catalog_image_url, primary_image_url, product_variants(title, option_value, is_active, sort_order))";
 
 /** @param {{ includeOrdered?: boolean }} [opts] */
 export async function fetchPlanItems({ includeOrdered = false } = {}) {
@@ -16,6 +16,15 @@ export async function fetchPlanItems({ includeOrdered = false } = {}) {
     .select(PLAN_SELECT)
     .in("status", statuses)
     .order("created_at", { ascending: true });
+  if (error && /source|owner_edited|column/i.test(error.message || "")) {
+    const fallback = await supabase
+      .from("parcel_plan_items")
+      .select("id, title, product_id, variant_label, supplier_url, unit_price_cny, qty, unit_weight_g, seller_freight_cny, target_price_usd, status, notes, created_at, products(code, catalog_image_url, primary_image_url, product_variants(title, option_value, is_active, sort_order))")
+      .in("status", statuses)
+      .order("created_at", { ascending: true });
+    if (fallback.error) throw new Error(fallback.error.message || "Load plan failed");
+    return fallback.data || [];
+  }
   if (error) throw new Error(error.message || "Load plan failed");
   return data || [];
 }
@@ -44,13 +53,28 @@ export async function deletePlanItem(id) {
 }
 
 /** @param {string[]} ids */
-export async function markPlanItemsOrdered(ids) {
+export async function markPlanItemsOrdered(ids, extra = {}) {
   if (!ids.length) return;
   const { error } = await supabase
     .from("parcel_plan_items")
-    .update({ status: "ordered" })
+    .update({ status: "ordered", ordered_at: extra.ordered_at ?? new Date().toISOString(), incoming_parcel_id: extra.incoming_parcel_id ?? null, provisional_landed_usd: extra.provisional_landed_usd ?? null })
     .in("id", ids);
   if (error) throw new Error(error.message || "Mark ordered failed");
+}
+
+export async function markPlanItemsOrderedWithCost(rows) {
+  for (const row of rows) {
+    const { error } = await supabase
+      .from("parcel_plan_items")
+      .update({
+        status: "ordered",
+        ordered_at: row.ordered_at,
+        incoming_parcel_id: row.incoming_parcel_id,
+        provisional_landed_usd: row.provisional_landed_usd,
+      })
+      .eq("id", row.id);
+    if (error) throw new Error(error.message || "Mark ordered failed");
+  }
 }
 
 export async function fetchRestockSuggestions() {
@@ -137,7 +161,84 @@ export async function fetchLatestRestockProposal() {
  * @returns {Promise<object[]>}
  */
 export async function fetchBrainRestockCover() {
+  const v2 = await supabase.rpc("brain_restock_cover_v2", { p_cover_days: 45 });
+  if (!v2.error) return v2.data || [];
   const { data, error } = await supabase.rpc("brain_restock_cover", { p_cover_days: 45 });
   if (error) throw new Error(error.message || "Load Brain restock candidates failed");
   return data || [];
+}
+
+export async function fetchDraftConfig() {
+  const { data, error } = await supabase
+    .from("brain_parcel_draft_config")
+    .select("auto_draft_enabled, dismiss_snooze_days, quote_max_age_days, warehouse_days_default")
+    .eq("id", 1)
+    .maybeSingle();
+  if (error) throw new Error(error.message || "Load draft config failed");
+  return data || { auto_draft_enabled: false, dismiss_snooze_days: 14, quote_max_age_days: 180, warehouse_days_default: 7 };
+}
+
+export async function insertProductQuote(row) {
+  const { data, error } = await supabase
+    .from("brain_product_quotes")
+    .insert(row)
+    .select("id, product_id, unit_price_cny, seller_freight_cny, weight_g, created_at")
+    .single();
+  if (error) throw new Error(error.message || "Save quote failed");
+  return data;
+}
+
+export async function fetchLatestQuote(productId) {
+  const { data, error } = await supabase
+    .from("brain_product_quotes")
+    .select("id, product_id, unit_price_cny, seller_freight_cny, weight_g, created_at")
+    .eq("product_id", productId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(error.message || "Read quote failed");
+  return data || null;
+}
+
+export async function dismissCrewPlanItem(id, dismissedUntil) {
+  const { error } = await supabase
+    .from("parcel_plan_items")
+    .update({ status: "removed", dismissed_until: dismissedUntil })
+    .eq("id", id)
+    .eq("source", "brain");
+  if (error) throw new Error(error.message || "Remove crew row failed");
+}
+
+export async function createIncomingParcel(name) {
+  const { data, error } = await supabase
+    .from("brain_incoming_parcels")
+    .insert({ name, status: "ordered", ordered_at: new Date().toISOString() })
+    .select("id, name, status, ordered_at")
+    .single();
+  if (error) throw new Error(error.message || "Create incoming parcel failed");
+  return data;
+}
+
+export async function fetchOpenIncomingParcels() {
+  const { data, error } = await supabase
+    .from("brain_incoming_parcels")
+    .select("id, name, status, ordered_at")
+    .in("status", ["ordered", "at_warehouse", "shipped", "delivered"])
+    .order("ordered_at", { ascending: false });
+  if (error) throw new Error(error.message || "Load incoming parcels failed");
+  return data || [];
+}
+
+export async function invokeParcelDraft({ dryRun = false } = {}) {
+  const { data, error } = await supabase.functions.invoke("brain-ebay-pulse", {
+    body: { mode: "parcel_draft", dry_run: dryRun },
+  });
+  if (error) throw new Error(error.message || "Refresh draft failed");
+  return data;
+}
+
+export async function fetchProductSupplier(productId) {
+  const { data, error } = await supabase.from("products").select("id, supplier_url").eq("id", productId).maybeSingle();
+  if (error) throw new Error(error.message || "Load supplier failed");
+  return data?.supplier_url || null;
 }

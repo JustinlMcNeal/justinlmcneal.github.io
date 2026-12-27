@@ -165,8 +165,11 @@ check("autofill", "safe-act listing_create_auto refuses before autofill and thre
   return /if \(refusal\) return await skip\("refused_" \+ refusal/.test(s) && /handleListingCreatePreview\(service, previewBody, autofill\)/.test(s) &&
     /withAutofill\(product, auto\?\.autofill\)/.test(s) && /autofill_guesses/.test(s);
 });
-check("autofill", "pack '3 variants' holds with the true reason (variation_pack_needed)", () => {
-  const r = B.variantPackReason("KK-0022", 3);
+check("autofill", "same-item pack with 3 variants is not held as variation_pack_needed (variation pack path)", () => {
+  return eq(B.variantPackReason("KK-0022", 3), null) && eq(B.variantPackReason("KK-0022", 3, "same_2pack"), null);
+});
+check("autofill", "mixed pack with 3 variants still holds with the true reason (variation_pack_needed)", () => {
+  const r = B.variantPackReason("KK-0022", 3, "mixed");
   return eq(r.reason, "variation_pack_needed") && /3 active variants/.test(r.detail);
 });
 check("autofill", "pack qty 0 while members have stock -> pack_qty_unsynced; truly empty -> no_stock; never lists at 0", () => {
@@ -274,7 +277,7 @@ check("choices", "unreceived parcel: Receive deep link + Deny, no Approve", () =
   const b = { id: "n3", theme: "parcel_not_received", payload: { propose_only: true, apply: false, parcel_import_id: "abc" } };
   eq(C.choiceKindFor(b), "parcel_receive");
   eq(C.planChoiceApprove(b, "x").reason, "receive_in_parcel_import");
-  return eq(C.choiceDeepLink("parcel_receive", b), "/pages/admin/parcel-import.html?parcel_import_id=abc");
+  return eq(C.choiceDeepLink("parcel_receive", b), "/pages/admin/parcel-receive.html?parcel_import_id=abc");
 });
 check("choices", "fillable parcel: Approve/Deny before spend (approve records only, spend false)", () => {
   const p = C.planChoiceApprove({ id: "n4", theme: "restock", severity: "action", payload: { totals: { cash_usd: 80 }, lines: [1, 2] } }, "x");

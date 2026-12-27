@@ -1,18 +1,24 @@
 /** Parcel Planner tab — queue items for the next Baestao parcel and order when shipping is efficient. */
 
 import {
+  createIncomingParcel,
   deletePlanItem,
+  dismissCrewPlanItem,
   fetchBrainRestockCover,
+  fetchDraftConfig,
   fetchLastPurchase,
-  fetchLatestRestockProposal,
   fetchPlanItems,
+  fetchProductSupplier,
   fetchRestockSuggestions,
   fetchShippingHistory,
   insertPlanItem,
-  markPlanItemsOrdered,
+  insertProductQuote,
+  invokeParcelDraft,
+  markPlanItemsOrderedWithCost,
   searchProductsForPlan,
   updatePlanItem,
 } from "../api/parcelPlannerApi.js";
+import { provisionalLanded } from "../utils/incomingParcelMath.js";
 import { buildCsv, csvDateStamp, downloadCsv } from "../utils/csvExport.js";
 import { plannedRowMeta, plannedVariantLabel } from "../utils/planVariantLabel.js";
 import {
@@ -46,10 +52,10 @@ const READINESS_STYLES = {
 let items = [];
 /** @type {object[]} */
 let suggestions = [];
-/** Latest Brain restock bell row (theme restock), read-only. @type {object | null} */
-let brainRestock = null;
-/** Brain low-cover candidates (brain_restock_cover), used to list SKUs missing data. @type {object[]} */
+/** Brain low-cover candidates (cover v2, else v1), used to list SKUs missing data. @type {object[]} */
 let brainCover = [];
+/** @type {{ auto_draft_enabled?: boolean, dismiss_snooze_days?: number }} */
+let draftConfig = { auto_draft_enabled: false, dismiss_snooze_days: 14 };
 /** @type {ReturnType<typeof fitShippingModel> | null} */
 let fittedModel = null;
 let settings = loadSettings();
@@ -74,27 +80,24 @@ export async function initParcelPlanner({ authed }) {
 async function reloadAll() {
   setStatus("Loading plan…");
   try {
-    const [planRows, history, restock, brainRow, coverRows] = await Promise.all([
+    const [planRows, history, restock, coverRows, cfg] = await Promise.all([
       fetchPlanItems(),
       fetchShippingHistory(),
       fetchRestockSuggestions().catch((err) => {
         console.warn("[parcelPlanner] restock suggestions", err);
         return [];
       }),
-      fetchLatestRestockProposal().catch((err) => {
-        console.warn("[parcelPlanner] brain restock proposal", err);
-        return null;
-      }),
       fetchBrainRestockCover().catch((err) => {
         console.warn("[parcelPlanner] brain restock candidates", err);
         return [];
       }),
+      fetchDraftConfig().catch(() => ({ auto_draft_enabled: false, dismiss_snooze_days: 14 })),
     ]);
     items = planRows;
     fittedModel = fitShippingModel(history);
     suggestions = restock;
-    brainRestock = brainRow;
     brainCover = coverRows;
+    draftConfig = cfg;
     renderAll();
     setStatus("");
   } catch (err) {
@@ -113,7 +116,7 @@ function renderAll() {
   renderSettings();
   renderTable();
   renderSuggestions();
-  renderBrainRestock();
+  renderNeedsData();
   renderComputed();
 }
 
@@ -217,13 +220,25 @@ function rowHtml(it) {
     : "";
   const field = (name, step, width = "w-20") =>
     `<input type="number" min="0" step="${step}" data-plan-id="${it.id}" data-plan-field="${name}" value="${it[name] ?? ""}" class="${INPUT} ${width} text-right ${missingValueClass(name, it[name])}" />`;
+  const crew = it.source === "brain";
+  const reason = it.brain_reason && typeof it.brain_reason === "object" ? it.brain_reason : {};
+  const chips = [
+    crew ? `<span class="inline-flex px-1.5 py-0.5 border border-black text-[9px] font-black uppercase">Crew</span>` : "",
+    it.price_source ? `<span class="text-[9px] text-gray-500">${escapeHtml(it.price_source)}</span>` : "",
+    it.weight_source ? `<span class="text-[9px] text-gray-500">${escapeHtml(it.weight_source)}</span>` : "",
+  ].filter(Boolean).join(" ");
+  const why = crew
+    ? `<p class="text-[10px] text-gray-500">cover ${reason.days_of_cover ?? "—"} d · sold ${reason.units_30d ?? "—"} / ${reason.units_90d ?? "—"}</p>`
+    : "";
   return `<tr data-plan-row="${it.id}" class="align-top">
     <td class="px-3 py-2">
       <div class="flex items-start gap-2">
+        <input type="checkbox" data-plan-select="${it.id}" class="mt-1" checked />
         ${img ? `<img src="${escapeAttr(img)}" alt="" class="w-10 h-10 rounded-lg object-cover border border-gray-200 shrink-0" loading="lazy" />` : ""}
         <div class="min-w-0">
-          <p class="font-bold text-xs leading-snug">${escapeHtml(it.title)}</p>
+          <p class="font-bold text-xs leading-snug">${escapeHtml(it.title)} ${chips}</p>
           <p class="text-[10px] text-gray-500">${escapeHtml(plannedRowMeta(it))} ${link}</p>
+          ${why}
         </div>
       </div>
     </td>
@@ -264,76 +279,10 @@ function renderSuggestions() {
     .join("")}</ul>`;
 }
 
-const RESTOCK_REASON_TEXT = {
-  soft_cap_zero: "Soft cash cap is $0 — trailing 30-day Orders profit is missing or not positive, so Brain proposed no lines.",
-  empty_after_filters: "Restock candidates existed, but none could be filled (missing weight or ¥ price, or over the 8.5 kg cap).",
-};
-
-/** Read-only panel for the latest Brain restock proposal (plan brain/13 phase 8). No order / checkout action. */
-function renderBrainRestock() {
-  const el = document.getElementById("parcelPlannerBrainRestock");
+function renderNeedsData() {
+  const el = document.getElementById("parcelPlannerNeedsData");
   if (!el) return;
-  const row = brainRestock;
-  if (!row) {
-    el.innerHTML = `<p class="text-xs text-gray-400">No Brain restock proposal yet. Brain stays quiet when every selling product has enough cover.</p>${brainMissingDataHtml()}`;
-    return;
-  }
-  const p = row.payload && typeof row.payload === "object" ? row.payload : {};
-  const lines = Array.isArray(p.lines) ? p.lines : [];
-  const trials = Array.isArray(p.trial_slots) ? p.trial_slots : [];
-  const themed = Array.isArray(p.themed_slots) ? p.themed_slots : [];
-  const num = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
-  const money = (v) => (num(v) == null ? "—" : usd(v));
-  const kg = (g) => (num(g) == null ? "—" : `${(num(g) / 1000).toFixed(2)} kg`);
-  const slotBudget = (slots) => slots.reduce((sum, s) => sum + (num(s?.budget_usd) || 0), 0);
-  const status = row.acted_at ? "acted" : row.dismissed_at ? "dismissed" : "open";
-  const reason = p.reason ? RESTOCK_REASON_TEXT[p.reason] || String(p.reason) : "";
-  const totalProfit = lines.reduce((sum, l) => sum + (num(l.line_profit_usd) ?? (num(l.expected_profit_usd) || 0) * (num(l.qty) || 0)), 0);
-  const cash = num(p.cash_usd);
-  const cap = num(p.soft_cap_usd);
-  const overCap = cash != null && cap != null && cash > cap + 0.005;
-
-  const tableRows = lines
-    .map(
-      (l) => `<tr class="align-top">
-        <td class="px-2 py-1.5"><p class="font-bold leading-snug">${escapeHtml(l.code || "")}${l.themed ? ' <span class="text-[9px] font-black uppercase text-pink-700">themed</span>' : ""}</p><p class="text-[10px] text-gray-500">${escapeHtml(l.name || "")}</p></td>
-        <td class="px-2 py-1.5 text-[10px] text-gray-500">${escapeHtml(l.variant_label || l.variant || "product-level")}</td>
-        <td class="px-2 py-1.5 text-right font-mono">${num(l.qty) ?? "—"}</td>
-        <td class="px-2 py-1.5 text-right font-mono">${money(l.landed_usd)}</td>
-        <td class="px-2 py-1.5 text-right font-mono">${money(l.expected_profit_usd)}</td>
-        <td class="px-2 py-1.5 text-right font-mono font-bold">${money(l.line_profit_usd)}</td>
-      </tr>`,
-    )
-    .join("");
-
-  el.innerHTML = `
-    <div class="flex flex-wrap items-center gap-2 text-[10px] text-gray-500">
-      <span class="inline-flex px-2 py-0.5 rounded-full border border-gray-400 font-black uppercase tracking-[.1em]">${escapeHtml(row.severity || "info")}</span>
-      <span>For ${escapeHtml(row.created_for_date || "")} · bell item ${escapeHtml(status)}</span>
-    </div>
-    <p class="mt-2 text-sm font-bold leading-snug">${escapeHtml(row.title || "Restock parcel proposal")}</p>
-    ${row.detail ? `<p class="text-xs text-gray-600 mt-1">${escapeHtml(row.detail)}</p>` : ""}
-    ${reason ? `<p class="mt-2 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-400 rounded-lg px-3 py-2">${escapeHtml(reason)}</p>` : ""}
-    <dl class="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2">
-      ${kpi("Physical weight", kg(p.physical_g), "hard cap 8.50 kg")}
-      ${kpi("Charged weight", kg(p.charged_g), "hard cap 8.50 kg")}
-      ${kpi("Cash vs soft cap", `${money(cash)} / ${money(cap)}`, overCap ? "over soft cap" : "min($500, 50% of 30d profit)")}
-      ${kpi("Expected profit", lines.length ? usd(totalProfit) : "—", `${lines.length} line${lines.length === 1 ? "" : "s"}`)}
-      ${kpi("Trial slots", String(trials.length), trials.length ? `${usd(slotBudget(trials))} reserved` : "none")}
-      ${kpi("Themed slots", String(themed.length), themed.length ? `${usd(slotBudget(themed))} budget` : "none")}
-    </dl>
-    ${
-      lines.length
-        ? `<div class="mt-3 overflow-x-auto"><table class="w-full text-xs min-w-[520px]">
-            <thead><tr class="text-[9px] font-black uppercase tracking-[.1em] text-gray-500 text-left">
-              <th class="px-2 py-1">Product</th><th class="px-2 py-1">Variant</th><th class="px-2 py-1 text-right">Qty</th><th class="px-2 py-1 text-right">Landed / unit</th><th class="px-2 py-1 text-right">Profit / unit</th><th class="px-2 py-1 text-right">Line profit</th>
-            </tr></thead>
-            <tbody class="divide-y divide-gray-100">${tableRows}</tbody>
-          </table></div>`
-        : `<p class="mt-3 text-xs text-gray-400">No lines in this proposal.</p>`
-    }
-    ${brainMissingDataHtml()}
-    <p class="mt-3 text-[10px] text-gray-500">Brain only proposes. It never orders, checks out, or contacts a supplier — add lines to the plan above and order on Baestao yourself.</p>`;
+  el.innerHTML = brainMissingDataHtml();
 }
 
 /** Low-cover SKUs Brain wants to restock but skips for missing weight / ¥ price / sell price (same checks as parcelProposalCore lineSkipReason). */
@@ -343,7 +292,7 @@ function brainMissingDataHtml() {
     .map((c) => {
       const missing = [];
       if (!pos(c.unit_weight_g)) missing.push("weight (g)");
-      if (!pos(c.last_unit_price_cny)) missing.push("¥ price");
+      if (!pos(c.last_unit_price_cny) && !pos(c.owner_quote_cny)) missing.push("¥ price");
       if (!pos(c.sell_price_usd)) missing.push("sell price");
       return { c, missing };
     })
@@ -352,21 +301,33 @@ function brainMissingDataHtml() {
   const body = rows
     .map(
       ({ c, missing }) => `<tr class="align-top">
-        <td class="px-2 py-1.5"><p class="font-bold leading-snug">${escapeHtml(c.code || "")}</p><p class="text-[10px] text-gray-500">${escapeHtml(c.name || "")}</p></td>
+        <td class="px-2 py-1.5"><p class="font-bold leading-snug">${escapeHtml(c.code || "")}</p><p class="text-[10px] text-gray-500">${escapeHtml(c.name || "")}</p>
+          <button type="button" data-plan-action="open-supplier" data-product-id="${escapeAttr(c.product_id || "")}" class="text-[10px] underline">supplier ↗</button></td>
         <td class="px-2 py-1.5 text-right font-mono">${Number(c.units_30d) || 0} / ${Number(c.units_90d) || 0}</td>
         <td class="px-2 py-1.5 text-right font-mono">${Number(c.sellable) || 0}</td>
         <td class="px-2 py-1.5 text-right font-mono">${Number(c.suggested_qty) || 0}</td>
         <td class="px-2 py-1.5 font-bold text-red-700">${escapeHtml(missing.join(", "))}</td>
+        <td class="px-2 py-1.5">
+          <div class="flex flex-wrap gap-1">
+            <input type="number" min="0" step="0.01" placeholder="¥ unit" data-quote-price="${escapeAttr(c.product_id || "")}" class="${INPUT} w-20" />
+            <input type="number" min="0" step="0.01" placeholder="freight ¥" data-quote-freight="${escapeAttr(c.product_id || "")}" class="${INPUT} w-20" />
+            <input type="number" min="0" step="1" placeholder="g" data-quote-weight="${escapeAttr(c.product_id || "")}" class="${INPUT} w-16" />
+            <button type="button" data-plan-action="save-quote" data-product-id="${escapeAttr(c.product_id || "")}" class="${BTN_SECONDARY}">Save ¥</button>
+          </div>
+        </td>
       </tr>`,
     )
     .join("");
   return `
-    <div class="mt-4 border-2 border-amber-400 bg-amber-50 rounded-xl p-3">
-      <p class="text-xs font-black uppercase tracking-[.1em] text-amber-900">Needs data before Brain can propose (${rows.length})</p>
-      <p class="text-[10px] text-amber-900 mt-1">Brain wants to restock these but skips them. The ¥ price comes from the last parcel import line matched to the product; weight comes from that line or the product's weight.</p>
-      <div class="mt-2 overflow-x-auto"><table class="w-full text-xs min-w-[480px]">
+    <div class="border-2 border-amber-400 bg-amber-50 rounded-xl p-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="text-xs font-black uppercase tracking-[.1em] text-amber-900">Needs data before Brain can propose (${rows.length})</p>
+        <button type="button" data-plan-action="refresh-draft" class="${BTN_SECONDARY}">Refresh draft</button>
+      </div>
+      <p class="text-[10px] text-amber-900 mt-1">Type a ¥ quote. Brain never fetches 1688. Weight comes from the last import line or the product.</p>
+      <div class="mt-2 overflow-x-auto"><table class="w-full text-xs min-w-[640px]">
         <thead><tr class="text-[9px] font-black uppercase tracking-[.1em] text-gray-500 text-left">
-          <th class="px-2 py-1">Product</th><th class="px-2 py-1 text-right">Sold 30d / 90d</th><th class="px-2 py-1 text-right">On hand</th><th class="px-2 py-1 text-right">Suggested qty</th><th class="px-2 py-1">Missing</th>
+          <th class="px-2 py-1">Product</th><th class="px-2 py-1 text-right">Sold 30d / 90d</th><th class="px-2 py-1 text-right">On hand</th><th class="px-2 py-1 text-right">Suggested qty</th><th class="px-2 py-1">Missing</th><th class="px-2 py-1">¥ quote</th>
         </tr></thead>
         <tbody class="divide-y divide-amber-200">${body}</tbody>
       </table></div>
@@ -411,6 +372,9 @@ function wireEvents(root) {
     else if (action === "copy-cart") void copyCartList();
     else if (action === "export-csv") exportCsv();
     else if (action === "mark-ordered") void markOrdered();
+    else if (action === "save-quote") void saveQuote(btn.dataset.productId);
+    else if (action === "refresh-draft") void refreshDraft();
+    else if (action === "open-supplier") void openSupplier(btn.dataset.productId);
     else if (action === "reset-settings") {
       settings = { ...DEFAULT_PLAN_SETTINGS };
       saveSettings();
@@ -462,7 +426,12 @@ async function saveField(input) {
   item[field] = value;
   renderComputed();
   try {
-    await updatePlanItem(id, { [field]: value });
+    const patch = { [field]: value };
+    if (item.source === "brain") {
+      patch.owner_edited = true;
+      item.owner_edited = true;
+    }
+    await updatePlanItem(id, patch);
   } catch (err) {
     setStatus(err.message, "error");
   }
@@ -470,11 +439,72 @@ async function saveField(input) {
 
 async function removeItem(id) {
   try {
-    await deletePlanItem(id);
+    const item = items.find((it) => it.id === id);
+    if (item?.source === "brain") {
+      const days = Number(draftConfig.dismiss_snooze_days) || 14;
+      const until = new Date(Date.now() + days * 86400000).toISOString();
+      await dismissCrewPlanItem(id, until);
+    } else {
+      await deletePlanItem(id);
+    }
     items = items.filter((it) => it.id !== id);
     renderTable();
     renderSuggestions();
     renderComputed();
+  } catch (err) {
+    setStatus(err.message, "error");
+  }
+}
+
+async function saveQuote(productId) {
+  const price = Number(document.querySelector(`[data-quote-price="${productId}"]`)?.value);
+  if (!(price > 0)) {
+    setStatus("Enter a ¥ unit price first.", "error");
+    return;
+  }
+  const freightRaw = document.querySelector(`[data-quote-freight="${productId}"]`)?.value;
+  const weightRaw = document.querySelector(`[data-quote-weight="${productId}"]`)?.value;
+  try {
+    await insertProductQuote({
+      product_id: productId,
+      unit_price_cny: price,
+      seller_freight_cny: freightRaw === "" || freightRaw == null ? null : Number(freightRaw),
+      weight_g: weightRaw === "" || weightRaw == null ? null : Number(weightRaw),
+    });
+    setStatus("Saved ¥ quote. Refresh draft or wait for the next store run.");
+    await reloadAll();
+  } catch (err) {
+    setStatus(err.message, "error");
+  }
+}
+
+async function refreshDraft() {
+  if (draftConfig.auto_draft_enabled !== true) {
+    setStatus("Crew draft is off. Refresh stays dry until auto_draft_enabled is on.", "error");
+    try {
+      await invokeParcelDraft({ dryRun: true });
+    } catch (err) {
+      setStatus(err.message, "error");
+    }
+    return;
+  }
+  try {
+    await invokeParcelDraft({ dryRun: false });
+    await reloadAll();
+    setStatus("Draft refreshed.");
+  } catch (err) {
+    setStatus(err.message, "error");
+  }
+}
+
+async function openSupplier(productId) {
+  try {
+    const url = await fetchProductSupplier(productId);
+    if (!url) {
+      setStatus("No supplier link on this product.", "error");
+      return;
+    }
+    window.open(url, "_blank", "noopener");
   } catch (err) {
     setStatus(err.message, "error");
   }
@@ -638,15 +668,32 @@ function exportCsv() {
 }
 
 async function markOrdered() {
-  if (!items.length) return;
-  if (!window.confirm(`Mark all ${items.length} planned items as ordered? They will leave the plan.`)) return;
+  const selected = [...document.querySelectorAll("[data-plan-select]:checked")].map((el) => el.dataset.planSelect);
+  const chosen = items.filter((it) => selected.includes(it.id));
+  if (!chosen.length) {
+    setStatus("Select at least one plan row.", "error");
+    return;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const name = window.prompt("Parcel name", "Parcel " + today);
+  if (!name) return;
   try {
-    await markPlanItemsOrdered(items.map((it) => it.id));
-    items = [];
+    const parcel = await createIncomingParcel(name.trim() || "Parcel " + today);
+    const landed = provisionalLanded(chosen, currentModel());
+    const orderedAt = new Date().toISOString();
+    await markPlanItemsOrderedWithCost(
+      chosen.map((it, i) => ({
+        id: it.id,
+        ordered_at: orderedAt,
+        incoming_parcel_id: parcel.id,
+        provisional_landed_usd: landed.rows[i]?.landedUsd ?? null,
+      })),
+    );
+    items = items.filter((it) => !selected.includes(it.id));
     renderTable();
     renderSuggestions();
     renderComputed();
-    setStatus("Marked as ordered. Import the parcel export here once it ships.");
+    setStatus("Marked ordered on " + parcel.name + ". Track it on the Incoming tab.");
   } catch (err) {
     setStatus(err.message, "error");
   }
@@ -744,6 +791,8 @@ function skeletonHtml() {
       <div id="parcelPlannerSummary" class="mt-3"></div>
     </article>
 
+    <div id="parcelPlannerNeedsData"></div>
+
     <article class="${CARD} overflow-hidden">
       <div class="overflow-x-auto overscroll-x-contain">
         <table class="w-full border-collapse text-sm min-w-[980px]">
@@ -786,12 +835,6 @@ function skeletonHtml() {
         </div>
         <button type="submit" class="${BTN_PRIMARY}">Add to plan</button>
       </form>
-    </article>
-
-    <article class="${CARD} p-4 sm:p-6">
-      <h3 class="text-base font-black tracking-tight">Brain restock proposal</h3>
-      <p class="text-xs text-gray-500 mt-1">Read-only. Latest KK Brain parcel proposal from the admin bell (30-day sell-through, 45-day cover). Brain does not order.</p>
-      <div id="parcelPlannerBrainRestock" class="mt-3"></div>
     </article>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">

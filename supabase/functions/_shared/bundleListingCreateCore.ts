@@ -327,10 +327,77 @@ function aspectValues(v: unknown): string[] {
   return arr.map((x) => (x === null || x === undefined ? "" : String(x).trim())).filter(Boolean);
 }
 
+const INACTIVE_CACHE_STATUSES = ["ended", "withdrawn", "inactive"];
+
+/**
+ * SKUs to try when copying live specifics. Parent ebay_sku / code first. A variation-group single
+ * (group key or 2+ option values) then tries active cache child SKUs, then constructed child SKUs
+ * (`<code>-<first 6 A-Z0-9 of the option value>`). Never invents a SKU that is not the parent, a cache
+ * row, or a child of a known option value.
+ */
+export function specificsSkuCandidates(i: {
+  ebaySku?: unknown;
+  code?: unknown;
+  groupKey?: unknown;
+  cacheRows?: ReadonlyArray<{ ebay_sku?: unknown; listing_status?: unknown }> | null;
+  variantOptionValues?: readonly unknown[] | null;
+}): string[] {
+  const out: string[] = [];
+  const add = (v: unknown) => {
+    const s = str(v);
+    if (s && !out.some((x) => x.toLowerCase() === s.toLowerCase())) out.push(s);
+  };
+  add(i.ebaySku);
+  add(i.code);
+  const code = str(i.code);
+  const values = (Array.isArray(i.variantOptionValues) ? i.variantOptionValues : []).map(str).filter(Boolean);
+  const isGroup = !!str(i.groupKey) || values.length > 1;
+  if (!isGroup) return out;
+  for (const r of Array.isArray(i.cacheRows) ? i.cacheRows : []) {
+    const st = str(r?.listing_status).toLowerCase();
+    if (INACTIVE_CACHE_STATUSES.includes(st)) continue;
+    add(r?.ebay_sku);
+  }
+  if (code) for (const v of values) {
+    const sfx = packOptionSkuSuffix(v);
+    if (sfx) add(code + "-" + sfx);
+  }
+  return out;
+}
+
+/** Drop the pack's variation axis (Color or Size) so one child's value is not stamped on the whole pack. */
+export function omitVariationAxisFromAspects(
+  aspects: Record<string, string[]> | null | undefined,
+  axis: unknown,
+): Record<string, string[]> {
+  const src = aspects && typeof aspects === "object" ? aspects : {};
+  const a = str(axis).toLowerCase();
+  if (!a) return { ...src };
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (k.trim().toLowerCase() === a) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Keep last_result.by = revive (and plan) when a later status write would otherwise replace last_result.
+ * isReviveQueuedMark only looks at last_result.by.
+ */
+export function preserveReviveLastResult(prev: unknown, next: Record<string, unknown>): Record<string, unknown> {
+  const lr = prev && typeof prev === "object" ? prev as Record<string, unknown> : {};
+  if (str(lr.by).toLowerCase() !== "revive") return next;
+  const out: Record<string, unknown> = { ...next, by: "revive" };
+  if (str(lr.plan)) out.plan = str(lr.plan);
+  return out;
+}
+
 /**
  * Pack specifics = the single's live eBay specifics (copied as-is), with MPN set to the pack code when the single had an MPN.
  * Bundle aspects are set only when the category lists them: Bundle Description, Number in Pack, Set Includes.
  * Never adds a Brand that the single did not have. Returns ok false when the single has no specifics to copy.
+ * When variationAxis is set (same-item variation pack), that axis is omitted so one child's Color or Size is not a fixed pack aspect.
  */
 export function packAspectsFromSingle(i: {
   singleAspects: Record<string, unknown> | null | undefined;
@@ -339,13 +406,16 @@ export function packAspectsFromSingle(i: {
   kind: string;
   memberNames: readonly string[];
   memberQtyTotal: number;
+  variationAxis?: string | null;
 }): PackAspectsResult {
   const src = i.singleAspects && typeof i.singleAspects === "object" ? i.singleAspects : {};
-  const out: Record<string, string[]> = {};
+  const copied: Record<string, string[]> = {};
   for (const [k, v] of Object.entries(src)) {
     const vals = aspectValues(v);
-    if (k.trim() && vals.length) out[k.trim()] = vals;
+    if (k.trim() && vals.length) copied[k.trim()] = vals;
   }
+  if (!Object.keys(copied).length) return { ok: false, reason: "single_specifics_unavailable" };
+  const out = omitVariationAxisFromAspects(copied, i.variationAxis);
   if (!Object.keys(out).length) return { ok: false, reason: "single_specifics_unavailable" };
   const findKey = (name: string) => Object.keys(out).find((k) => k.toLowerCase() === name.toLowerCase());
   const mpnKey = findKey("MPN");
@@ -394,14 +464,108 @@ export function estimatePackQtyFromMembers(members: ReadonlyArray<{ available: u
 // ---------------------------------------------------------------------------
 
 /**
- * A member with several active variants cannot be a single-variant pack: hold as variation_pack_needed (the pack must
- * be a variation pack, one per color) instead of missing_required_field. 0 active variants = no_stock (nothing to sell).
+ * 0 active variants = no_stock. 1 active variant = a single pack (null). 2+ active variants on a same-item
+ * pack are listed as a variation pack (one option per color or size) instead of holding. Mixed packs with
+ * a multi-variant member still hold as variation_pack_needed.
  */
-export function variantPackReason(code: unknown, activeVariants: number): { reason: HoldReason; detail: string } | null {
+export function variantPackReason(code: unknown, activeVariants: number, kind: PackKind | string = "same_2pack"): { reason: HoldReason; detail: string } | null {
   const n = isNum(activeVariants) ? Math.max(0, Math.floor(activeVariants)) : 0;
   if (n === 1) return null;
   if (n === 0) return { reason: "no_stock", detail: normCode(code) + " has no active variant" };
-  return { reason: "variation_pack_needed", detail: normCode(code) + " has " + n + " active variants; needs a variation pack (one per color), not a single 2-pack" };
+  if (kind === "mixed") {
+    return { reason: "variation_pack_needed", detail: normCode(code) + " has " + n + " active variants; a mixed pack cannot list those as one variation option" };
+  }
+  return null;
+}
+
+/** First 6 A-Z0-9 of an option value, matching plan 28 groupVariantSku. */
+export function packOptionSkuSuffix(value: unknown): string {
+  return str(value).toUpperCase().replace(/[^A-Z0-9]/g, "").substring(0, 6);
+}
+
+/** Packs one variant can make: floor(available / pack size). Null when qty is unreadable. Never invents stock. */
+export function packsFromAvailable(available: unknown, packSize: number = SAME_PACK_SIZE): number | null {
+  const a = toNum(available);
+  const q = toNum(packSize);
+  if (a === null || q === null || q <= 0) return null;
+  return Math.floor(Math.max(0, a) / q);
+}
+
+export interface PackOptionInput {
+  id?: unknown;
+  option_name?: unknown;
+  option_value?: unknown;
+  is_active?: unknown;
+  available?: unknown;
+  preview_image_url?: unknown;
+}
+
+export interface PackOption {
+  variantId: string;
+  optionName: string;
+  optionValue: string;
+  skuSuffix: string;
+  packs: number | null;
+  previewImageUrl: string | null;
+}
+
+export type SamePackPlan =
+  | { ok: true; mode: "single" | "group"; options: PackOption[]; buyable: PackOption[]; totalPacks: number | null }
+  | { ok: false; reason: HoldReason; detail: string };
+
+/**
+ * Same-item pack options from the single's active variants. One option per color or size.
+ * An option with 0 packs is kept on the shell but is not buyable. Total packs is the sum of option packs.
+ */
+export function planSamePackOptions(code: unknown, variants: readonly PackOptionInput[] | null | undefined, packSize: number = SAME_PACK_SIZE): SamePackPlan {
+  const active = (Array.isArray(variants) ? variants : []).filter((v) => v && v.is_active !== false);
+  if (!active.length) return { ok: false, reason: "no_stock", detail: normCode(code) + " has no active variant" };
+  const options: PackOption[] = [];
+  if (active.length === 1) {
+    const packs = packsFromAvailable(active[0].available, packSize);
+    options.push({
+      variantId: str(active[0].id), optionName: str(active[0].option_name) || "Pack", optionValue: str(active[0].option_value) || "2-Pack",
+      skuSuffix: "", packs, previewImageUrl: str(active[0].preview_image_url) || null,
+    });
+    return { ok: true, mode: "single", options, buyable: packs !== null && packs > 0 ? options : [], totalPacks: packs };
+  }
+  const names = new Set(active.map((v) => str(v.option_name).toLowerCase() || "color"));
+  if (names.size > 1) {
+    return { ok: false, reason: "variation_pack_needed", detail: normCode(code) + " variants use mixed option names; a variation pack needs one option name (color or size)" };
+  }
+  const seen = new Set<string>();
+  const optionName = str(active[0].option_name) || "Color";
+  for (const v of active) {
+    const value = str(v.option_value);
+    const sfx = packOptionSkuSuffix(value);
+    if (!value || !sfx) return { ok: false, reason: "variation_pack_needed", detail: normCode(code) + " has a variant with no option value" };
+    if (seen.has(sfx)) return { ok: false, reason: "variation_pack_needed", detail: normCode(code) + " variant SKU suffix collision on " + sfx };
+    seen.add(sfx);
+    options.push({
+      variantId: str(v.id), optionName, optionValue: value, skuSuffix: sfx,
+      packs: packsFromAvailable(v.available, packSize), previewImageUrl: str(v.preview_image_url) || null,
+    });
+  }
+  if (options.some((o) => o.packs === null)) {
+    return { ok: false, reason: "no_stock", detail: normCode(code) + " variant pack qty is unreadable" };
+  }
+  const buyable = options.filter((o) => (o.packs ?? 0) > 0);
+  const totalPacks = options.reduce((s, o) => s + (o.packs ?? 0), 0);
+  if (!buyable.length) return { ok: false, reason: "no_stock", detail: normCode(code) + " has no variant with enough stock for one " + packSize + "-pack" };
+  return { ok: true, mode: buyable.length >= 2 ? "group" : "single", options, buyable, totalPacks };
+}
+
+/** Activity propose line for a remaining hold: the real reason, never the generic missing-piece sentence. */
+export function holdProposeText(reason: unknown, detail?: unknown): string {
+  const r = str(reason);
+  const d = str(detail);
+  const retry = " The 5:30 AM ET run retries.";
+  if (r === "no_real_photos") return "Add real photos of this item (never generated images)." + retry;
+  if (r === "no_stock") return (d || "Restock so at least one pack can be made from current stock.") + retry;
+  if (r === "missing_required_field") return "Fill the missing listing field" + (d ? " (" + d + ")" : "") + "." + retry;
+  if (r === "variation_pack_needed") return (d || "This pack still needs a variation listing, one option per color or size.") + retry;
+  if (r === "pack_qty_unsynced") return (d || "Pack quantity is not synced yet even though members have stock.") + retry;
+  return (d || r || "The pack is waiting on a remaining hold.") + retry;
 }
 
 /**

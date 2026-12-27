@@ -100,3 +100,19 @@ Run from the repo root on Justin's PC. Never `supabase db push`; never `supabase
 2. Drop the functions: `node scripts/supabase/brain-exec-sql.mjs --file scripts/supabase/brain-restock-rollback.sql` drops `brain_restock_cover` and `brain_restock_cash_cap`. The `restock` row seeded in `brain_push_prefs` may remain; it's harmless (or set `enabled = false` to mute pushes).
 3. Existing bell rows / decisions stay as history. Cancel open `proposed` restock decisions through the normal decision-log flow if needed.
 4. The old `parcel_planner_restock_suggestions` list in Parcel Planner is unaffected throughout.
+
+## Plan 73: crew draft inside Plan Next Parcel
+
+Added 2026-12-27. The separate Brain restock panel is removed. The `restock` bell stays and still opens Plan Next Parcel.
+
+- Crew rows are `parcel_plan_items` with `source = 'brain'`. Justin's rows are `source = 'manual'`.
+- The crew changes only its own `status = 'planned'` rows where `owner_edited = false`. Editing qty, price, weight, or variant on a crew row sets `owner_edited`. Removing a crew row sets `removed` and `dismissed_until` to now plus `dismiss_snooze_days` (14), unless cover falls below half the target.
+- Price ladder: last matched import line, then the newest `brain_product_quotes` row within `quote_max_age_days` (180), then Needs data. `products.unit_cost` is never converted to ¥.
+- Weight ladder: last import line, then `products.weight_g`, then Needs data.
+- Cover uses `brain_restock_cover_v2`: sellable plus units on the way. v1 is unchanged.
+- Needs data sits above the plan table, with a ¥ quote box and Refresh draft.
+- `brain_parcel_draft_config.auto_draft_enabled` was turned on 2026-12-27. To turn the crew draft off: `update brain_parcel_draft_config set auto_draft_enabled = false where id = 1;`
+- Every crew write also checks `brain_settings.acts_enabled`.
+- 1688 stays off. Brain never orders, pays, or changes stock.
+
+Incoming parcels: [`parcel-incoming.md`](parcel-incoming.md).
