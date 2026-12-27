@@ -21,6 +21,7 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { PulseItem } from "./brainPulseUtils.ts";
+import { resolveUnitPrice, resolveWeight } from "./parcelDraftCore.ts";
 import {
   buildRestockProposal,
   enforceHardCap,
@@ -83,6 +84,19 @@ export type RestockPayload = {
   themed_slots: EmptySlot[];
   url: string;
   reason?: string;
+  needs_data?: NeedsDataRow[];
+};
+
+export type NeedsDataRow = {
+  product_id: string;
+  code: string | null;
+  name: string | null;
+  units_30d: number;
+  units_90d: number;
+  sellable: number;
+  suggested_qty: number;
+  missing: string[];
+  supplier_url: string | null;
 };
 
 /**
@@ -139,6 +153,7 @@ export type RestockLoaderMeta = {
   /** Plan 32 themed-share source: "view" = season calendar, "fallback" = plan 13 25% + beanie list. */
   season: SeasonMeta | null;
   notes: string[];
+  needs_data: NeedsDataRow[];
   writes: 0;
 };
 
@@ -314,6 +329,14 @@ async function loadStopCodes(sb: SupabaseClient, codes: string[]): Promise<{ sto
 function toCandidate(r: Record<string, unknown>): RestockCandidate | null {
   const id = str(r.product_id);
   if (!id) return null;
+  const price = resolveUnitPrice({
+    last_unit_price_cny: numOrNull(r.last_unit_price_cny),
+    owner_quote_cny: numOrNull(r.owner_quote_cny),
+    owner_quote_at: r.owner_quote_at == null ? null : String(r.owner_quote_at),
+  }, {}, new Date());
+  const weight = resolveWeight({
+    last_unit_weight_g: numOrNull(r.unit_weight_g),
+  });
   return {
     product_id: id,
     code: str(r.code),
@@ -323,8 +346,8 @@ function toCandidate(r: Record<string, unknown>): RestockCandidate | null {
     units_90d: numOrNull(r.units_90d),
     days_of_cover: numOrNull(r.days_of_cover),
     suggested_qty: numOrNull(r.suggested_qty),
-    unit_weight_g: numOrNull(r.unit_weight_g),
-    last_unit_price_cny: numOrNull(r.last_unit_price_cny),
+    unit_weight_g: weight.needs_data ? numOrNull(r.unit_weight_g) : weight.unit_weight_g,
+    last_unit_price_cny: price.needs_data ? numOrNull(r.last_unit_price_cny) : price.unit_price_cny,
     sell_price_usd: numOrNull(r.sell_price_usd),
   };
 }
@@ -376,6 +399,12 @@ export function buildPayload(p: RestockProposal): RestockPayload {
   };
   if (p.reason) payload.reason = p.reason;
   return payload;
+}
+
+export function attachNeedsData(item: RestockPulseItem | null, needs: NeedsDataRow[]): RestockPulseItem | null {
+  if (!item) return null;
+  item.payload.needs_data = needs;
+  return item;
 }
 
 /** Turn a core proposal into the single PulseItem (null when silent). Pure. */
@@ -643,22 +672,54 @@ export async function buildRestockParcelProposal(sb: SupabaseClient, opts: Resto
     sources: { cover: "ok", cash_cap: "ok", parcel_fit: "skipped", sku_scores: "skipped", revive_board: "skipped", season: "skipped" },
     season: null,
     notes,
+    needs_data: [],
     writes: 0,
   };
 
-  // 1) Cover candidates (required). Error -> no item, error in meta.
+  // 1) Cover candidates (required). Prefer v2; fall back to v1 + note if missing.
   let candidates: RestockCandidate[] = [];
   try {
-    const { data, error } = await sb.rpc("brain_restock_cover", { p_cover_days: coverDays });
-    if (error) throw error;
-    candidates = ((data ?? []) as Record<string, unknown>[]).map(toCandidate).filter((c): c is RestockCandidate => c !== null);
+    const v2 = await sb.rpc("brain_restock_cover_v2", { p_cover_days: coverDays });
+    if (v2.error) throw v2.error;
+    candidates = ((v2.data ?? []) as Record<string, unknown>[]).map(toCandidate).filter((c): c is RestockCandidate => c !== null);
   } catch (e) {
-    meta.sources.cover = looksMissing(e) ? "missing" : "error";
-    meta.status = "error";
-    meta.error = `brain_restock_cover: ${errMsg(e)}`;
-    return { item: null, meta };
+    if (!looksMissing(e)) {
+      meta.sources.cover = "error";
+      meta.status = "error";
+      meta.error = `brain_restock_cover_v2: ${errMsg(e)}`;
+      return { item: null, meta };
+    }
+    notes.push("brain_restock_cover_v2 missing; falling back to brain_restock_cover v1");
+    try {
+      const { data, error } = await sb.rpc("brain_restock_cover", { p_cover_days: coverDays });
+      if (error) throw error;
+      candidates = ((data ?? []) as Record<string, unknown>[]).map(toCandidate).filter((c): c is RestockCandidate => c !== null);
+    } catch (e2) {
+      meta.sources.cover = looksMissing(e2) ? "missing" : "error";
+      meta.status = "error";
+      meta.error = `brain_restock_cover: ${errMsg(e2)}`;
+      return { item: null, meta };
+    }
   }
   meta.candidates_total = candidates.length;
+  meta.needs_data = candidates
+    .filter((c) => !(Number(c.last_unit_price_cny) > 0) || !(Number(c.unit_weight_g) > 0))
+    .map((c) => {
+      const missing: string[] = [];
+      if (!(Number(c.unit_weight_g) > 0)) missing.push("weight");
+      if (!(Number(c.last_unit_price_cny) > 0)) missing.push("¥ price");
+      return {
+        product_id: c.product_id,
+        code: c.code,
+        name: c.name ?? null,
+        units_30d: Number(c.units_30d) || 0,
+        units_90d: Number(c.units_90d) || 0,
+        sellable: Number(c.sellable) || 0,
+        suggested_qty: Number(c.suggested_qty) || 0,
+        missing,
+        supplier_url: null,
+      };
+    });
   if (!candidates.length) {
     meta.sources.cover = "empty";
     meta.reason = "no_cover_candidates";
@@ -747,5 +808,5 @@ export async function buildRestockParcelProposal(sb: SupabaseClient, opts: Resto
 
   // Quiet when zero candidates survive the stop/score filters.
   if (proposal.status === "silent") return { item: null, meta };
-  return { item: proposalToItem(proposal), meta };
+  return { item: attachNeedsData(proposalToItem(proposal), meta.needs_data), meta };
 }

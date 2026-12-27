@@ -67,7 +67,8 @@ async function boot() {
   if (!check.ok) { location.replace(loginRedirect()); return; }
   await initAdminNav("Parcel receive");
   renderStatusOptions();
-  const q = new URLSearchParams(location.search).get("import");
+  const params = new URLSearchParams(location.search);
+  const q = params.get("import") || params.get("parcel_import_id");
   state.importId = q && UUID_RE.test(q) ? q : null;
   const reload = () => loadAll().catch((err) => setStatus("Reload failed: " + err.message));
   document.getElementById("prRefresh")?.addEventListener("click", reload);

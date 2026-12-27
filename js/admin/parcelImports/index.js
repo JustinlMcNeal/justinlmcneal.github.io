@@ -19,7 +19,8 @@ import {
 } from "./ui/importDetailsModal.js";
 import { initParcelTabs } from "./ui/tabs.js";
 import { initParcelPlanner } from "./ui/parcelPlanner.js";
-import { applyParcelImportsDeepLink } from "./ui/deepLink.js";
+import { initIncomingParcels } from "./ui/incomingParcels.js";
+import { applyParcelImportsDeepLink, applyParcelPlannerHash } from "./ui/deepLink.js";
 import { updateWorkflowChrome } from "./ui/exportActions.js";
 import { initMappingListeners } from "./ui/itemMappingTable.js";
 import {
@@ -77,6 +78,8 @@ async function init() {
   initImportDetailsModal();
   initParcelTabs();
   void initParcelPlanner({ authed });
+  void initIncomingParcels({ authed });
+  applyParcelPlannerHash();
 
   const { importDetailsBtn } = getDom();
   importDetailsBtn?.addEventListener("click", () => {

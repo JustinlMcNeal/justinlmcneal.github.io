@@ -97,6 +97,7 @@ import {
   type ProfitRow,
 } from "../_shared/brainProfitDriftCore.ts";
 import { buildRestockParcelProposal } from "../_shared/parcelProposal.ts";
+import { PARCEL_DRAFT_MODE, runParcelDraft } from "../_shared/parcelDraftWrite.ts";
 import { runSeasonScan, runSeasonUpsert } from "../_shared/brainSeasonMode.ts";
 import { runReviewQuality } from "../_shared/brainReviewQuality.ts";
 import { isMileageMode, runMileageMode, type MileageMode } from "../_shared/brainMileage.ts";
@@ -315,7 +316,7 @@ const LOG_PREFIX = "[brain-ebay-pulse]";
 /** "listing_text_optimize" = light class (brain/49-listing-text-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4 AM ET, calls brain-safe-act listing_auto (settle, then at most 3 writes). */
 /** "price_offer_optimize" = light class (brain/54-price-ads-offer-optimizer phase 5): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, daily 6:15 AM ET, calls brain-safe-act price_auto_apply (settle + judge_site, then at most 3 writes). */
 /** "listing_photo_optimize" = light class (brain/51-listing-photo-optimizer phase 4): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, nightly 4:30 AM ET, calls brain-safe-act image_auto (settle, pick, then at most 3 real-photo writes). */
-type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "photo_coverage_check" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode| "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | "label_cost" | "visibility" | "market_comps" | "growth_scan" | "listing_diagnose" | "listing_review" | MileageMode | SiteActMode | TrialMode | CtaMode | CashflowMode;
+type Mode = "preview" | "send" | "store" | "score" | "evaluate" | "heartbeat" | "chat" | "support" | "restock" | "parcel_draft" | "profit_drift" | "policy_ingest" | "image_gap_scan" | "qty_raise_scan" | "listing_create_after_receive" | "listing_text_optimize" | "listing_photo_optimize" | "photo_coverage_check" | "price_offer_optimize" | "bundle_listing_create" | "seller_offer_tick" | "eval_weekly" | "eval_preflight" | ParcelMode | "comps_ingest" | "comps_void" | "analytics_compare" | "analytics_flag" | "season_scan" | "season_upsert" | "traffic_import" | "review_quality" | "label_cost" | "visibility" | "market_comps" | "growth_scan" | "listing_diagnose" | "listing_review" | MileageMode | SiteActMode | TrialMode | CtaMode | CashflowMode;
 /** "seller_offer_tick" = light class (brain/42-seller-initiated-offers phase 3): cron secret or exact service key (admin JWT: dry_run only), runs before sensors, every 2 hours at :35, calls brain-safe-act seller_offer_auto. */
 
 /** "parcel_inbound" = light class (brain/31-parcel-automation phase 4): cron secret or admin, runs before sensors, daily 7:30 AM ET (cron runs only in the 7 AM ET hour), late scan + receive-gap count, parcel_late bells once per parcel per ET day. "parcel_tracking_save" / "parcel_receipt_save" = admin (or exact service key, never cron). See _shared/brainParcelInbound.ts. */
@@ -3371,6 +3372,8 @@ Deno.serve(async (req) => {
       ? "support"
       : body?.mode === "restock"
       ? "restock"
+      : body?.mode === "parcel_draft"
+      ? "parcel_draft"
       : body?.mode === "profit_drift"
       ? "profit_drift"
       : body?.mode === "policy_ingest"
@@ -4021,6 +4024,31 @@ Deno.serve(async (req) => {
     }
   }
 
+  // brain/73: parcel_draft. dry_run defaults true (only dry_run === false can write).
+  // Writes parcel_plan_items only when auto_draft_enabled AND acts_enabled. Admin or cron secret.
+  if (mode === PARCEL_DRAFT_MODE) {
+    const draftDry = reqBody.dry_run !== false;
+    try {
+      const res = await runParcelDraft(service, { dryRun: draftDry });
+      return json({
+        ok: res.ok,
+        mode: "parcel_draft",
+        dry_run: res.dry_run,
+        auto_draft_enabled: res.auto_draft_enabled,
+        acts_enabled: res.acts_enabled,
+        written: res.written,
+        would_write: res.would_write,
+        diff: { inserts: res.diff.inserts.length, updates: res.diff.updates.length, removes: res.diff.removes.length, needs_data: res.diff.needsData, notes: res.diff.notes },
+        notes: res.notes,
+        error: res.error ?? null,
+      }, res.ok ? 200 : 500);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(LOG_PREFIX, "parcel_draft_failed", msg);
+      return json({ ok: false, mode: "parcel_draft", dry_run: draftDry, error: "parcel_draft_failed", detail: msg, written: 0 }, 500);
+    }
+  }
+
   // brain/44-traffic-impressions phase 5 — traffic_import (light). Same cron-secret / admin-JWT auth as score.
   // Dispatches BEFORE runAllSensors. dry_run writes nothing; scope error => scope_missing, no scopes added.
   if (mode === "traffic_import") {
@@ -4291,6 +4319,20 @@ Deno.serve(async (req) => {
     const msg = e instanceof Error ? e.message : String(e);
     console.error(LOG_PREFIX, "sensors_failed", msg);
     return json({ ok: false, error: "sensors_failed", detail: msg }, 500);
+  }
+
+  // Plan 73: after the restock sensor, apply the crew draft (writes only when flags allow and not dry).
+  if (mode === "store") {
+    try {
+      const draft = await runParcelDraft(service, { dryRun });
+      if (draft.proposal.item) {
+        const idx = items.findIndex((it) => it && it.theme === "restock" && it.id === "restock-parcel");
+        if (idx >= 0) items[idx] = draft.proposal.item as typeof items[number];
+        else items.push(draft.proposal.item as typeof items[number]);
+      }
+    } catch (e) {
+      console.error(LOG_PREFIX, "parcel_draft_store_failed", e instanceof Error ? e.message : String(e));
+    }
   }
 
   // brain/06-sku-score phase 8 — score-aware ranking (severity first; never drops items).

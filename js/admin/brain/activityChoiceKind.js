@@ -39,9 +39,9 @@ export function choiceDeepLink(kind, b) {
   }
   if (kind === "parcel_receive") {
     const id = str(p.parcel_import_id);
-    return "/pages/admin/parcel-import.html" + (id ? "?parcel_import_id=" + encodeURIComponent(id) : "");
+    return "/pages/admin/parcel-receive.html" + (id ? "?parcel_import_id=" + encodeURIComponent(id) : "");
   }
-  if (kind === "parcel_fillable") return "/pages/admin/parcel-planner.html";
+  if (kind === "parcel_fillable") return "/pages/admin/parcelImports.html#parcelPlanner";
   if (kind === "season_tilt") return "/pages/admin/seasons.html";
   if (kind === "advisor_item") return str(p.url).startsWith("/") && !str(p.url).startsWith("//") ? str(p.url) : "/pages/admin/brain.html#advisor";
   return null;

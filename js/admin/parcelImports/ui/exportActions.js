@@ -107,7 +107,7 @@ export function updateActionBarVisibility() {
 
   const hasWork = !!state.items?.length;
   const tabId = getActiveTabId();
-  const offWorkflow = tabId === "parcelTabHistory" || tabId === "parcelTabPlan";
+  const offWorkflow = tabId === "parcelTabHistory" || tabId === "parcelTabPlan" || tabId === "parcelTabIncoming";
   const show = hasWork && !offWorkflow;
   actionBar.classList.toggle("hidden", !show);
   actionBar.hidden = !show;
