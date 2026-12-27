@@ -4,11 +4,11 @@
 
 **Done when:** (1) daily store run writes crew draft as `source='brain'` in `parcel_plan_items`, only its untouched planned rows; (2) cover counts units on the way; (3) ¥ ladder: last import line → Justin's quote → **Needs data** + quote box; (4) **Mark ordered** creates an Incoming parcel (tracking, status, ETA, provisional cost) linked to the import and plan 31 tracking; (5) Brain restock panel gone; two activity links fixed; (6) selftests, live-DB dry run, live proof, docs, indexes Done.
 
-**Status:** Not started
+**Status:** Active
 **Auto-chain:** off
 **Gated phases:** 5 (deploy, crew draft on, first live draft, scoped push). Owner go 2026-12-22; phase 5 does not re-ask; still its own chat.
 **Auto-run-gated:** off
-**Depends:** 13, 19, 31, 65 (Done). Migration prefix **`20270261`** (after plan 72 `20270260`); phase 1 confirms free.
+**Depends:** 13, 19, 31, 65 (Done). Migration prefix **`20270262`** (plan locked `20270261`; phase 1 found that prefix taken by `20270261_brain_item_specifics_auto_cron.sql`).
 
 **Links:** [PHASES.md](PHASES.md) · [13](../13-restock-parcel/) · [ops](../../../ops/brain-restock-parcel.md) · [19](../19-new-item-sourcing/) · [ban-risk](../../../ops/brain-research-ban-risk.md) · [31](../31-parcel-automation/) · [DO-NOT-LIST](../01-foundation/DO-NOT-LIST.md)
 
@@ -71,3 +71,19 @@ SQL via `node scripts/supabase/brain-exec-sql.mjs`, never `supabase db push`. No
 ## How to execute
 
 Leave Not started until Justin promotes. Phase 1 flips this README, both indexes, and roadmap to Active and records findings. `Do KK brain/crew-parcel-draft-and-incoming phase N`. Mid-phase checkpoint per `plans.mdc`. Phase 5 gated: deploy, crew draft on (go 2026-12-22), scoped push of this plan's files only. Close in phase 5 marks this README, both indexes, and roadmap Done.
+
+## Phase 1 findings
+
+Run 2026-12-27 (phase 1). Live SELECT via `brain-exec-sql` was **not** run: this environment has no `SUPABASE_DB_PASSWORD` / `SUPABASE_DB_URL` / `.env`. File facts below were re-checked in the repo. Live row counts from 2026-12-22 stay unverified here.
+
+- **(a) Consumers.** `brain_restock_cover`: `parcelProposal.ts` RPC, `parcelPlannerApi.js` `fetchBrainRestockCover`, `scripts/supabase/brain-restock-*.sql`, `scripts/brain/32-seasonal-engine-p9-selftest.mjs`. `brain_restock_cash_cap`: `parcelProposal.ts` + restock SQL checks. `parcel_plan_items`: only `js/admin/parcelImports/api/parcelPlannerApi.js` writes (select/insert/update/delete/`markPlanItemsOrdered`); `v_brain_cashflow_30d` reads `status = 'planned'` goods + freight. New columns are additive; v1 function is unchanged.
+- **(b) `v_brain_sku_inbound`.** Columns: `product_id`, `sku`, `product_variant_id`, `parcel_import_id`, `parcel_id`, `approved_at`, `inbound_units`, `tracking_status`, `expected_door_at`. Keys by `product_id` (and variant). Plan 31 migration `20270218b_brain_parcel_views.sql`.
+- **(c) `parcel_tracking_save`.** `validateTrackingInput` requires uuid `parcel_import_id`, status in `label_created|in_transit|delivered|exception|unknown`, shipper lowercased, `arrived_at >= shipped_at`. Page path: `js/admin/parcelReceive/api/parcelApi.js` `invokePulse`. Callable for a linked import once `parcel_import_id` exists.
+- **(d) `approve_parcel_import_cpi(p_import_id, p_idempotency_key)`** returns `{ import_id, approved, already_approved, products_updated, variants_updated, rows_applied, rows_excluded }`. Actual landed per line lives on `parcel_import_cost_allocations.landed_cpi_usd` (`allocation_run_type = 'final'`), joined by mapping `product_id`.
+- **(e) Store / bell.** Daily `mode:"store"` runs `runAllSensors` → `sensorRestockParcel` → `buildRestockParcelProposal` (compute-only). Store writes the `restock` bell. `parcel_draft` hooks after that sensor, before store persist. Mode `restock` stays compute-only.
+- **(f) Tracking API.** Plan 31 tracking is manual. Shippo tracking is outbound labels (`shippo-webhook`), not inbound Baestao parcels. Default remains manual.
+- **(g) ETA history.** `parcel_imports` has `imported_at` and `approved_at`, no supplier order date. Plan 31 door days: shipper median when ≥ 3 delivered tracking rows, else 7 (`v_brain_parcel_door_time`). Live tracking-row count unverified (no DB).
+- **(h) Frozen / backorder.** Frozen coins used by plans 65/72: `KK-0025`, `KK-0034`, `KK-0034B`, `KK-0054`, `KK-0067`, `KK-0069`, `KK-0067-0069B` (photo coverage also lists `KK-0067B`). Backorder: `products.site_only_backorder`. Do-not-list: `products.ebay_do_not_list`.
+- **(i) Prefix.** `20270261` is **not** free (`20270261_brain_item_specifics_auto_cron.sql`). Next free prefix `20270262`. Migration file: `supabase/migrations/20270262_brain_parcel_draft.sql`.
+- **Needs-data edits.** The 2026-12-22 Needs-data list **is on main** in `parcelPlanner.js` (`brainMissingDataHtml`) and `parcelPlannerApi.js` (`fetchBrainRestockCover`).
+- **Broken activity links (still present).** `activityChoiceKind.js` `parcel_fillable` → `/pages/admin/parcel-planner.html`; `parcel_receive` → `/pages/admin/parcel-import.html`. Bell restock already opens `/pages/admin/parcelImports.html#parcelPlanner`.

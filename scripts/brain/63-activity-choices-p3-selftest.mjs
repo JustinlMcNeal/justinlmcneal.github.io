@@ -277,7 +277,7 @@ check("choices", "unreceived parcel: Receive deep link + Deny, no Approve", () =
   const b = { id: "n3", theme: "parcel_not_received", payload: { propose_only: true, apply: false, parcel_import_id: "abc" } };
   eq(C.choiceKindFor(b), "parcel_receive");
   eq(C.planChoiceApprove(b, "x").reason, "receive_in_parcel_import");
-  return eq(C.choiceDeepLink("parcel_receive", b), "/pages/admin/parcel-import.html?parcel_import_id=abc");
+  return eq(C.choiceDeepLink("parcel_receive", b), "/pages/admin/parcel-receive.html?parcel_import_id=abc");
 });
 check("choices", "fillable parcel: Approve/Deny before spend (approve records only, spend false)", () => {
   const p = C.planChoiceApprove({ id: "n4", theme: "restock", severity: "action", payload: { totals: { cash_usd: 80 }, lines: [1, 2] } }, "x");

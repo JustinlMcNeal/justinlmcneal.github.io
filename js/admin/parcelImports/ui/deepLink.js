@@ -12,7 +12,14 @@ const TAB_IDS = {
   cpi: "parcelTabCpi",
   history: "parcelTabHistory",
   plan: "parcelTabPlan",
+  incoming: "parcelTabIncoming",
 };
+
+export function applyParcelPlannerHash() {
+  const hash = String(location.hash || "").replace(/^#/, "");
+  if (hash === "parcelPlanner") activateTab("parcelTabPlan");
+  if (hash === "parcelIncoming") activateTab("parcelTabIncoming");
+}
 
 /**
  * @returns {Promise<boolean>} true when deep link handled history load

@@ -15,6 +15,7 @@ export const PARCEL_TABS = [
   { id: "parcelTabCpi", panelId: "parcelImportCpiPreview" },
   { id: "parcelTabHistory", panelId: "parcelImportHistory" },
   { id: "parcelTabPlan", panelId: "parcelPlanner" },
+  { id: "parcelTabIncoming", panelId: "parcelIncoming" },
 ];
 
 /** @type {string} */
