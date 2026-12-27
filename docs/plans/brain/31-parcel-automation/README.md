@@ -58,3 +58,6 @@ Auto-chain and auto-run-gated are on. Slug `Do KK brain/parcel-automation phase 
 ## Phase 1 findings
 
 Run 2026-12-14 (phase 1, read-only): plan 13 Done; plan 52 Done. Migration prefix `20270218*` free. No `brain_parcel_*` tables exist yet. `parcel_imports`: 6 approved, 4 of them received. Only plan 20 is Active elsewhere and does not list these files. Uncommitted edits to this plan's README, PHASES and PROMPTS existed and were backed up to `%TEMP%\kk-backup-plan31-*` before rewrite.
+## Amendment, plan 73 (2026-12-27)
+
+Incoming parcels store tracking on `brain_incoming_parcels`. When an import is linked, tracking is mirrored to plan 31 `brain_parcel_tracking` through `parcel_tracking_save`. See [`73-crew-parcel-draft-and-incoming`](../73-crew-parcel-draft-and-incoming/README.md) and [`docs/ops/parcel-incoming.md`](../../../ops/parcel-incoming.md).

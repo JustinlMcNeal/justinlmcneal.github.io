@@ -203,3 +203,7 @@ Loader: `supabase/functions/_shared/parcelProposal.ts` -> `buildRestockParcelPro
 | `reason?` | Warn reason only (`soft_cap_zero` / `empty_after_filters`) |
 
 Fail-open sources (noted in `meta.sources` / `meta.notes`): shipping fit from the 20 newest non-voided `parcel_imports` (same columns + least-squares as `parcelPlannerApi` / `parcelPlanMath.fitShippingModel`; missing pieces fall back to 300 / 55 / 1.25 / FX 7.21), `brain_sku_scores` `platform = 'overall'` (higher score wins ties; `state = 'excluded'` skipped), `v_brain_revive_board` stop filter (`next_action = 'propose_end'` or `package->>'stop_restocking' = 'true'`, matched on `sku` = product code; skipped with a note if the view is missing).
+
+## Amendment, plan 73 (2026-12-27)
+
+The separate Brain restock panel on Parcel Planner was removed. The `restock` bell still opens Plan Next Parcel. Crew drafts now live as `source = 'brain'` rows in that plan. See [`73-crew-parcel-draft-and-incoming`](../73-crew-parcel-draft-and-incoming/README.md) and [`docs/ops/brain-restock-parcel.md`](../../../ops/brain-restock-parcel.md).
