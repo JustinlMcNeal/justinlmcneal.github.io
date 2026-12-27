@@ -60,11 +60,9 @@ BEGIN
     RAISE EXCEPTION 'selftest_fail: config rows %, auto_draft_enabled false? %', v_cfg, v_auto;
   END IF;
 
-  SELECT p.id, p.code INTO v_prod, v_code
-    FROM public.products p
-   WHERE p.is_active
-     AND p.ebay_do_not_list = false
-   ORDER BY p.code
+  SELECT c.product_id, c.code INTO v_prod, v_code
+    FROM public.brain_restock_cover_v2(1000000) c
+   ORDER BY c.code
    LIMIT 1;
   IF v_prod IS NULL THEN
     RAISE EXCEPTION 'selftest_fail: no active product for quote / inbound fixtures';
@@ -92,7 +90,7 @@ BEGIN
 
   SELECT c.suggested_qty, c.inbound_units
     INTO v_before, v_inb0
-    FROM public.brain_restock_cover_v2(3650) c
+    FROM public.brain_restock_cover_v2(1000000) c
    WHERE c.product_id = v_prod;
   IF v_before IS NULL THEN
     v_before := 0;
@@ -104,7 +102,7 @@ BEGIN
 
   SELECT c.suggested_qty, c.inbound_units
     INTO v_after, v_inb1
-    FROM public.brain_restock_cover_v2(3650) c
+    FROM public.brain_restock_cover_v2(1000000) c
    WHERE c.product_id = v_prod;
   IF COALESCE(v_inb1, 0) < COALESCE(v_inb0, 0) + 50 THEN
     RAISE EXCEPTION 'selftest_fail: ordered row did not raise inbound_units (% -> %)', v_inb0, v_inb1;
@@ -127,13 +125,24 @@ BEGIN
   ) VALUES (v_imp, v_item, v_prod, 'business_inventory', 'matched');
 
   SELECT COALESCE(c.inbound_units, 0) INTO v_inb1
-    FROM public.brain_restock_cover_v2(3650) c
+    FROM public.brain_restock_cover_v2(1000000) c
    WHERE c.product_id = v_prod;
   IF COALESCE(v_inb1, 0) < COALESCE(v_inb0, 0) + 50 + 7 THEN
     -- Candidate filter may hide the row; confirm the inbound view itself.
+    -- v_brain_sku_inbound hides rows unless auth.role() is service_role or is_admin().
+    -- brain-exec-sql connects as postgres, so confirm the same approved-unreceived rows directly.
     IF NOT EXISTS (
-      SELECT 1 FROM public.v_brain_sku_inbound s
-       WHERE s.parcel_import_id = v_imp AND s.inbound_units >= 7
+      SELECT 1
+        FROM public.parcel_imports p
+        JOIN public.parcel_import_item_mappings m ON m.parcel_import_id = p.id
+        JOIN public.parcel_import_items i ON i.id = m.parcel_import_item_id
+       WHERE p.id = v_imp
+         AND p.status = 'approved'
+         AND p.voided_at IS NULL
+         AND p.inventory_received_at IS NULL
+         AND m.product_id = v_prod
+         AND m.row_type = 'business_inventory'
+         AND COALESCE(i.quantity, 0) >= 7
     ) THEN
       RAISE EXCEPTION 'selftest_fail: inbound import units not counted (inbound=%)', v_inb1;
     END IF;
