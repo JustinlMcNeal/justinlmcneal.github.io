@@ -77,7 +77,7 @@ When a webhook wakes you with JSON containing `task` (and optional `context`, `s
 1. Acknowledge briefly.
 2. Do the task in this repo.
 3. Report result in this chat (what changed, what’s next, blockers).
-4. If the task is a KK plan phase, follow that phase’s `PROMPTS.md` block (and `context`) exactly.
+4. If the task is a KK plan phase, follow that phase’s `PHASES.md` spec or legacy `PROMPTS.md` block (and `context`) exactly.
 
 ## Usage-saving rules (2026-12-09)
 
