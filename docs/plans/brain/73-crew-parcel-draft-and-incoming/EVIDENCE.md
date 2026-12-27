@@ -1,6 +1,6 @@
 # Plan 73 evidence (phase 4)
 
-Live checks ran 2026-12-27 from the local repo against the production database. Migration `20270262_brain_parcel_draft.sql` is applied. `brain-ebay-pulse` was deployed so `parcel_draft` could be dry-run. `auto_draft_enabled` is still false.
+Live checks ran 2026-12-27 from the local repo against the production database. Migration `20270262_brain_parcel_draft.sql` is applied. `brain-ebay-pulse` was deployed so `parcel_draft` could be dry-run. `auto_draft_enabled` was false during this dry run and was turned on later in phase 5.
 
 ## Cover v2 rows (with inbound)
 
@@ -38,7 +38,15 @@ Plan rows after the dry run: 3 ordered manual, 4 planned manual, 14 removed manu
 
 ## Provisional landed cost of the 3 rows ordered 2026-12-22
 
-Not calculated yet. Those rows are still ordered and not attached to an incoming parcel. Phase 5 attaches them.
+Calculated 2026-12-27 with `provisionalLanded` and the fallback shipping model (fixed 300 CNY, 55 CNY/kg, volume 1.25, FX 7.21). Not written to `provisional_landed_usd` (still null).
+
+| code | qty | provisional landed USD/unit |
+|---|---:|---:|
+| KK-1054 | 12 | 3.19 |
+| KK-1055 | 15 | 1.78 |
+| KK-1056 | 30 | 1.74 |
+
+Estimated parcel shipping: 407.66 CNY, about 56.54 USD. The rows are attached to incoming parcel `Parcel 2026-12-10` (id `efcd39e3-4827-4268-8385-339fc66402ba`), ordered 2026-12-22, no tracking.
 
 | title | qty | code |
 |---|---:|---|
@@ -66,3 +74,11 @@ Cover v2 excludes `ebay_do_not_list`, `site_only_backorder`, and frozen codes KK
 | unauthenticated POST brain-ebay-pulse | 401 |
 
 Signed-in Plan Next Parcel / Incoming fixture proof is still open.
+## Phase 5 live run (2026-12-27)
+
+- Incoming parcel `Parcel 2026-12-10` created. All 3 ordered manual rows linked (linked = 3).
+- `auto_draft_enabled` is true.
+- Real `parcel_draft` run, dry_run false: HTTP 200, written 0, would_write 0. Needs data unchanged: KK-0035, KK-0016, KK-0046, each missing ¥ price and weight.
+- After the run: 3 ordered manual, 4 planned manual, 14 removed manual, 0 brain rows.
+- GitHub Pages had not published the Incoming tab yet at 10:50 AM ET. Live `parcelImports.html` still listed Upload, Review, Map, CPI, History, and Plan only. Last-Modified was 10:38 AM ET, before the 10:48 AM ET merge.
+- Signed-in Plan Next Parcel / Incoming fixture proof is still open.
