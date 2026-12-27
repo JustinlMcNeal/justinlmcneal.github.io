@@ -7,18 +7,18 @@ How many implementation chats may run at once, and when. Plans index: [`plans/RE
 | Rule | Detail |
 |---|---|
 | **Max 3** | At most **three** implementation chats at once. A fourth is forbidden. |
-| **One phase per chat** | Each implementation chat owns exactly one PHASES row. Do not chain the next unless the owner says so. |
-| **Planning is separate** | A planning chat (PHASES/PROMPTS only) does not count toward the three-chat cap, and must not implement. |
+| **One phase per chat** | Each Cursor implementation chat owns exactly one PHASES row unless the owner says otherwise. `next.ps1` may batch up to 5 consecutive non-gated, non-parallel phases into one wake (`plans.mdc`). |
+| **Planning is separate** | A planning chat (README + PHASES only) does not count toward the three-chat cap, and must not implement. |
 
 ```text
 OK:   Chat B = phase X     Chat C = phase Y     Chat D = phase Z
       (all Allowed under Parallel + files) — prefer this wave when PHASES allows
 NOT:  Four implementation chats while three are still active
-NOT:  One chat / one webhook job doing two+ phases “because they’re small”
+NOT:  One chat doing two+ phases “because they’re small” (except a `next.ps1` batch of consecutive non-gated phases)
 NOT:  Serializing a parallel-safe wave into one job just to “keep it simple”
 ```
 
-**Owner preference:** When `PHASES.md` marks phases parallel-safe (same letter, Depends met, different primary files), **dispatch them together as separate chats/jobs** (up to 3). One phase per chat still holds — parallelism is across chats, not inside one.
+**Owner preference:** When `PHASES.md` marks phases parallel-safe (same letter, Depends met, different primary files), **dispatch them together as separate chats/jobs** (up to 3). Parallelism is across chats, not inside one.
 
 ## Parallel column (source of truth)
 
@@ -55,6 +55,6 @@ If file ownership is unclear before starting another chat: do not start it — r
 
 ## After a phase Done
 
-Stop that chat. Do not chain the next phase **inside the same chat/job**. Owner / Auto may immediately dispatch the next wave’s prompts as **new** chats (still max 3, Parallel rules apply).
+Stop that chat. Do not chain the next phase **inside the same chat** unless this wake is a `next.ps1` batch. Owner / Auto may immediately dispatch the next wave as **new** chats (still max 3, Parallel rules apply).
 
-Plans with `**Auto-chain:** on` in their README are dispatched by `scripts/kk-crew-dispatch/next.ps1`: it sends each eligible phase as a **new** job, one phase per job, same Parallel/Depends rules, and skips `**Gated phases:**` for the owner.
+Plans with `**Auto-chain:** on` in their README are dispatched by `scripts/kk-crew-dispatch/next.ps1`: it sends each eligible parallel-wave phase as a **new** job, may batch consecutive non-gated non-parallel phases (max 5), same Parallel/Depends rules, and skips `**Gated phases:**` for the owner.

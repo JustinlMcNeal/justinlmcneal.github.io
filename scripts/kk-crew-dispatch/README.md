@@ -13,9 +13,9 @@ See [`docs/plans/brain/01b-dispatch-bridge/SETUP.md`](../../docs/plans/brain/01b
 
 ## Auto-chain (`next.ps1`)
 
-Dispatches the next eligible phase(s) of every plan whose README has `**Auto-chain:** on`. Each phase is its own job; Smojo still does one phase and stops.
+Dispatches the next eligible phase(s) of every plan whose README has `**Auto-chain:** on`. A lone non-gated, non-parallel start may batch up to 5 consecutive non-gated phases; parallel waves still go out as separate single-phase jobs. Smojo does only the phase(s) that job listed, then stops.
 
-**Worker-driven:** the last step of each phase's PROMPTS block (and the job context `next.ps1` sends) tells Smojo to mark its row `Done` via `mark-phase.ps1` (which locks `PHASES.md` with `Local\KKCrewPhasesFileLock` so parallel wave jobs cannot overwrite each other) and pass `-Chain` to run `next.ps1 -Send`, which starts the next phase(s) as NEW job(s). A second mutex (`Local\KKCrewDispatchNextLock`) inside `next.ps1` prevents double-dispatches when parallel wave jobs finish together. If a job fails or hits a blocker (`Blocked (...)`), the chain stops cleanly; fix it and run `.\next.ps1 -Send` to resume.
+**Worker-driven:** the job context `next.ps1` sends tells Smojo to mark its row `Done` via `mark-phase.ps1` (which locks `PHASES.md` with `Local\KKCrewPhasesFileLock` so parallel wave jobs cannot overwrite each other) and pass `-Chain` to run `next.ps1 -Send`, which starts the next phase(s) as NEW job(s). The inline brief is the PHASES row plus the `## Phase N` spec, or the legacy `PROMPTS.md` block when that file still exists. A second mutex (`Local\KKCrewDispatchNextLock`) inside `next.ps1` prevents double-dispatches when parallel wave jobs finish together. If a job fails or hits a blocker (`Blocked (...)`), the chain stops cleanly; fix it and run `.\next.ps1 -Send` to resume.
 
 ```powershell
 .\next.ps1          # dry run: prints what it would dispatch

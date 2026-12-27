@@ -21,7 +21,7 @@ Cursor, Smojo (Grok Bot), and Grok apps share **one weekly usage pool** that doe
 ## Reading — targeted, but enough
 
 - Locate first (Grep/Glob with a narrow `path`), then read the relevant range with a little surrounding context. Read the whole file when you will edit much of it or its structure matters (config, schema, small files).
-- Read the docs the task or PROMPTS block names. Read more only when needed to avoid guessing — and say which file and why in one line. Do not browse other plans, Done plans, or indexes "for context".
+- Read the docs the task, PHASES `## Phase N` spec, or legacy PROMPTS block names. Read more only when needed to avoid guessing — and say which file and why in one line. Do not browse other plans, Done plans, or indexes "for context".
 - Don't re-read a file you already have unless it may have changed (your edit failed, a parallel job or the owner touched it, or a command rewrote it).
 - Skip `tmp/`, `scripts/supabase/_tmp-*`, `backups/`, `docs/plans/brain/_listing-snapshots/`, images, and JSON dumps unless the task names them.
 - Prefer one well-aimed search over several broad ones. Batch independent reads/searches in one turn.
@@ -49,7 +49,7 @@ Cursor, Smojo (Grok Bot), and Grok apps share **one weekly usage pool** that doe
 
 ## Stop and ask first
 
-- Before work likely to touch more than ~5 files, run many tool calls, or do open-ended research: state the plan in two lines and wait for go (unless a PROMPTS block already authorizes it).
+- Before work likely to touch more than ~5 files, run many tool calls, or do open-ended research: state the plan in two lines and wait for go (unless the assigned PHASES spec or a legacy PROMPTS block already authorizes it).
 - If blocked, report the blocker and the best next step instead of improvising.
 
 ## Model and effort
@@ -65,7 +65,7 @@ Escalate one level if the cheaper model is guessing, looping, or failed once on 
 
 ## Crew jobs (Smojo / auto-chain)
 
-- One phase per job, then stop (`plans.mdc`). Do not re-dispatch a failed phase in a loop; mark `Blocked (...)` with the reason and stop.
+- One assigned job, then stop (`plans.mdc`): a single phase, or a `next.ps1` batch of consecutive non-gated phases. Do not re-dispatch a failed phase in a loop; mark `Blocked (...)` with the reason and stop.
 - Mark a phase Done only with evidence for every Exit condition (`docs/phase-dod.md`).
 - Check weekly usage before heavy work; at **≥ 70%** defer heavy work per `USAGE.md` and tell Justin.
 - No empty digests or "nothing to report" messages.
