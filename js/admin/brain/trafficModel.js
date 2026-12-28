@@ -17,7 +17,8 @@ export const MAX_ROWS = 30000;
 export const CTR_SAMPLE = 100;
 
 export const RANGES = [
-  { key: "7", days: 7, label: "Last week" },
+  { key: "1", days: 1, label: "Today" },
+  { key: "7", days: 7, label: "Last 7 days" },
   { key: "30", days: 30, label: "Last 30 days" },
   { key: "90", days: 90, label: "Last 90 days" },
 ];
