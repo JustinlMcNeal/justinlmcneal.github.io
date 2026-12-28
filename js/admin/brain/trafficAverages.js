@@ -1,5 +1,5 @@
 /**
- * Brain Traffic tab: per-item averages for the selected range (Last week / 30 / 90 days).
+ * Brain Traffic tab: per-item averages for the selected range (Today / 7 / 30 / 90 days).
  * Input rows are the product rows currently shown in the table for that range,
  * so the averages follow the range buttons and the table filters.
  *

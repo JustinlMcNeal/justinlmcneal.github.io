@@ -1,7 +1,7 @@
 /**
  * Brain Traffic tab (brain/44-traffic-impressions phase 7).
  * Reads daily site and eBay traffic, then rolls one window at a time.
- * Range buttons (7 / 30 / 90 days) change every count and rate.
+ * Range buttons (Today / 7 / 30 / 90 days) change every count and rate.
  * CTR = views / impressions in the window. Conversion = sales / views.
  * Column filters, header sort, thumbnails, and eBay listing links stay in the browser.
  * No marketplace buttons. Every database string is escaped.
@@ -316,6 +316,7 @@ export async function mount(panel) {
     for (const r of RANGES) rolls[r.key] = rollupWindow(site.data, ebay.data, r.days);
   } else {
     const rows = Array.isArray(summary.data) ? summary.data : [];
+    rolls["1"] = { totals: { page_views: 0, sessions: 0, impressions: 0, views: 0, sales: 0 }, products: [] };
     rolls["7"] = summaryFallback(rows, "30");
     rolls["30"] = summaryFallback(rows, "30");
     rolls["90"] = summaryFallback(rows, "90");
@@ -345,7 +346,7 @@ export async function mount(panel) {
       updated_at: summaryTotal.import_updated_at,
     } : null)) + "</p>" +
     '<p class="mb-2 text-xs text-gray-500">The range buttons change every count and rate. CTR is eBay views divided by impressions in that window. Conversion is eBay sales divided by views.</p>' +
-    (dailyOk ? "" : '<p class="mb-2 text-xs text-amber-700">Daily traffic could not load, so Last week uses the 30-day summary.</p>') +
+    (dailyOk ? "" : '<p class="mb-2 text-xs text-amber-700">Daily traffic could not load, so Today is empty and Last 7 days uses the 30-day summary.</p>') +
     (products.length
       ? filtersHtml(state.f) +
         '<h3 data-traffic-count class="mb-1 mt-3 text-sm font-semibold">' + escHtml(countText(roll.products.length, roll.products.length, state.f.range)) + "</h3>" +
