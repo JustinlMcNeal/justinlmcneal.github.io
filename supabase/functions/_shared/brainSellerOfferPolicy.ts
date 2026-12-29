@@ -12,12 +12,17 @@ export const DAILY_CAP_DEFAULT = 5;
 export const DAILY_CAP_MAX = 10;
 /** Largest first: pick the biggest discount that still clears the hard floor. */
 export const DISCOUNT_STEPS: readonly number[] = [15, 10, 5];
-export const OFFER_DURATION_DAYS = 2;
+/** eBay Negotiation API v1.1.2 (2025-10-29): EBAY_US supports only the 4-day offerDuration. */
+export const OFFER_DURATION_DAYS = 4;
+/** Justin 2026-12-28: counter offers from buyers are allowed. */
+export const ALLOW_COUNTER_OFFER = true;
+export const OFFER_MESSAGE_MAX = 2000;
 export const FREQUENCY_DAYS = 4;
 export const JUDGE_AFTER_DAYS = 3;
 export const FROZEN_LISTING_IDS: readonly string[] = PROTECTED_COIN_LISTING_IDS;
 export const FROZEN_SKUS: readonly string[] = PROTECTED_COIN_SKUS;
-export const OFFER_MESSAGE = "Thanks for your interest! Here is a limited-time discount on this item. Ships fast from the US.";
+/** Fallback when no usable item name is available. */
+export const OFFER_MESSAGE = "Hi! Thanks for your interest in our item. Here is a special discount just for you. It ships fast from our US shop, packed with care. Happy to answer any questions!";
 export const RETRY_EXTRA = RETRY_EXTRA_ATTEMPTS;
 export const RETRY_BASE = RETRY_BASE_MS;
 
@@ -198,12 +203,53 @@ export function messageIsSafe(msg: string): boolean {
   return !/https?:|www\.|\.com\b|@|\b\d{3}[-. ]?\d{3}[-. ]?\d{4}\b|karry\s*kraze|disney|pokemon|sanrio|nintendo|marvel/i.test(msg);
 }
 
-export function buildSendBody(listingId: string, discountPct: number, message = OFFER_MESSAGE, durationDays = OFFER_DURATION_DAYS) {
+/** Brand / licensed names stripped from item names before they go into a buyer message. */
+const BRAND_WORDS = /\b(karry\s*kraze|disney|pok[e\u00e9]mon|sanrio|hello\s*kitty|nintendo|marvel|star\s*wars|harry\s*potter|snoopy|peanuts|kuromi|cinnamoroll|mickey|minnie|stitch|barbie)\b/gi;
+
+/** Short, safe item name for a buyer message: no links, contact info, brand names, SKU codes or symbols. */
+export function cleanItemName(raw: unknown): string {
+  let t = String(raw ?? "");
+  t = t.replace(/https?:\/\/\S*|www\.\S*|\S+\.com\b|\S*@\S*/gi, " ");
+  t = t.replace(/\b\d{3}[-. ]?\d{3}[-. ]?\d{4}\b/g, " ");
+  t = t.replace(BRAND_WORDS, " ");
+  t = t.replace(/\bKK[-_ ]?\d{3,4}[A-Z]?\b/gi, " ");
+  t = t.replace(/[|\[\]{}()<>*_~#="]/g, " ");
+  t = t.replace(/\s+/g, " ").replace(/^[\s,:;\-\/]+|[\s,:;\-\/]+$/g, "").trim();
+  if (t.length > 60) {
+    const cut = t.slice(0, 60);
+    const sp = cut.lastIndexOf(" ");
+    t = (sp > 20 ? cut.slice(0, sp) : cut).replace(/[\s,:;\-\/]+$/g, "");
+  }
+  return t;
+}
+
+const MESSAGE_TEMPLATES: ReadonlyArray<(item: string, pct: number) => string> = [
+  (item, pct) => "Hi! Thanks for watching our " + item + ". Here's a special " + pct + "% off just for you. It ships fast from our US shop, packed with care. Happy to answer any questions!",
+  (item, pct) => "Hello, and thanks for your interest in our " + item + "! We'd love for it to go to you, so here's " + pct + "% off, just for you. It ships quickly from the US. Feel free to reach out with any questions!",
+  (item, pct) => "Thanks for checking out our " + item + "! As a thank-you, here's " + pct + "% off just for you. We pack every order with care and ship fast from our US shop. Happy to help with any questions!",
+  (item, pct) => "Hi there! We saw you have your eye on our " + item + ". Here's a special " + pct + "% off, just for you. It ships fast from the US, packed with care. Let us know if you have any questions!",
+];
+
+function templateIndex(seed: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return h % MESSAGE_TEMPLATES.length;
+}
+
+/** Warm, per-item offer message. Template chosen deterministically from the listing id so one listing reads the same each time. */
+export function buildOfferMessage(itemName: unknown, discountPct: number, seed = ""): string {
+  const item = cleanItemName(itemName);
+  if (!item) return OFFER_MESSAGE;
+  const msg = MESSAGE_TEMPLATES[templateIndex(String(seed || item))](item, discountPct).slice(0, OFFER_MESSAGE_MAX);
+  return messageIsSafe(msg) ? msg : OFFER_MESSAGE;
+}
+
+export function buildSendBody(listingId: string, discountPct: number, message = OFFER_MESSAGE, durationDays = OFFER_DURATION_DAYS, allowCounterOffer = ALLOW_COUNTER_OFFER) {
   if (!DISCOUNT_STEPS.includes(discountPct)) throw new Error("invalid_discount");
-  if (durationDays < 2 || durationDays > 4) throw new Error("invalid_duration");
+  if (durationDays !== OFFER_DURATION_DAYS) throw new Error("invalid_duration");
   if (!messageIsSafe(message)) throw new Error("unsafe_message");
   return {
-    allowCounterOffer: false,
+    allowCounterOffer: allowCounterOffer === true,
     message,
     offerDuration: { unit: "DAY", value: durationDays },
     offeredItems: [{ listingId: String(listingId), discountPercentage: String(discountPct), quantity: 1 }],

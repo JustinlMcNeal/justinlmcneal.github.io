@@ -4,7 +4,7 @@ Plan: [`docs/plans/brain/42-seller-initiated-offers/`](../plans/brain/42-seller-
 
 ## What it does
 
-Every 2 hours (cron `brain-seller-offer-tick`, `35 */2 * * *`) Brain asks eBay which listings have interested buyers (watchers) and sends them a 5%, 10% or 15% offer, the largest that keeps the price at or above the plan 65 hard floor (`max($2, 10% landed)` after conservative cost and label). Offers last 2 days. eBay cannot recall a sent offer, so there is no undo.
+Every 15 minutes (cron `brain-seller-offer-tick`, `*/15 * * * *`; was every 2 hours until 2026-12-28) Brain asks eBay which listings have interested buyers (watchers) and sends them a 5%, 10% or 15% offer, the largest that keeps the price at or above the plan 65 hard floor (`max($2, 10% landed)` after conservative cost and label). Offers last 4 days (the only duration eBay allows on EBAY_US since Negotiation API v1.1.2), buyers may counter (allowCounterOffer true; falls back to off only if eBay rejects it), and each offer carries a warm message built from the product name. eBay cannot recall a sent offer, so there is no undo.
 
 ## Pieces
 

@@ -25,9 +25,8 @@ const FVF_PCT = 13.25;
 const FVF_FIXED = 0.4;
 // Inbound parcel shipping per gram, from the fitted planner model (27.36 CNY/kg × 1.26 / 7.21).
 const INBOUND_USD_PER_G = 0.0048;
-const MESSAGE =
-  "Thanks for watching! Here's a special discount just for you - it's only good for a short time. " +
-  "Ships fast from the US. - Karry Kraze";
+// Same warm per-item message, 4-day duration and counter-offer setting as the Brain tick (plan 42).
+const { buildOfferMessage } = await import("../../supabase/functions/_shared/brainSellerOfferPolicy.ts");
 
 function loadEnv() {
   const env = { ...process.env };
@@ -115,7 +114,7 @@ async function main() {
   const env = loadEnv();
   const c = await connectPgClient();
   const { rows: products } = await c.query(`
-    SELECT code, name, ebay_listing_id, ebay_price_cents, unit_cost, weight_g, ebay_ad_rate_pct, ebay_volume_promo_id
+    SELECT code, name, ebay_listing_id, ebay_price_cents, unit_cost, weight_g, ebay_ad_rate_pct, ebay_volume_promo_id, ebay_do_not_list
     FROM products WHERE ebay_listing_id IS NOT NULL AND ebay_status = 'active'`);
   await c.end();
   const byListing = Object.fromEntries(products.map((p) => [String(p.ebay_listing_id), p]));
@@ -137,6 +136,10 @@ async function main() {
       console.log(`${listingId}: not an active product in the DB, skipping`);
       continue;
     }
+    if (p.ebay_do_not_list !== false) {
+      console.log(`${p.code} ${listingId}: ebay_do_not_list (or unknown), skipping`);
+      continue;
+    }
     const price = p.ebay_price_cents / 100;
     const pct = PCT_OVERRIDES[p.code] ?? DEFAULT_PCT;
     const sale = price * (1 - pct / 100);
@@ -153,9 +156,9 @@ async function main() {
       continue;
     }
     const r = await neg(accessToken, "POST", "/send_offer_to_interested_buyers", {
-      allowCounterOffer: false,
-      message: MESSAGE,
-      offerDuration: { unit: "DAY", value: 2 },
+      allowCounterOffer: true,
+      message: buildOfferMessage(p.name, pct, listingId),
+      offerDuration: { unit: "DAY", value: 4 },
       offeredItems: [{ listingId, discountPercentage: String(pct), quantity: 1 }],
     });
     const sent = r.data?.offers?.length || 0;

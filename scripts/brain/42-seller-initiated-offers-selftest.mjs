@@ -40,7 +40,7 @@ await check("policy has no fetch", () => !/\bfetch\(/.test(read(POLICY_PATH)));
 // Constants
 await check("flags and cap key", () => P.ACT_FLAG === "ebay_seller_offer" && P.AUTO_FLAG === "seller_offer_auto" && P.CAP_KEY === "ebay_seller_offer");
 await check("cap default 5 max 10", () => P.DAILY_CAP_DEFAULT === 5 && P.DAILY_CAP_MAX === 10);
-await check("discounts 15/10/5, 2 days, 4-day frequency, judge 3 days", () => eq([...P.DISCOUNT_STEPS], [15, 10, 5]) && P.OFFER_DURATION_DAYS === 2 && P.FREQUENCY_DAYS === 4 && P.JUDGE_AFTER_DAYS === 3);
+await check("discounts 15/10/5, 4 days (EBAY_US v1.1.2), 4-day frequency, judge 3 days", () => eq([...P.DISCOUNT_STEPS], [15, 10, 5]) && P.OFFER_DURATION_DAYS === 4 && P.FREQUENCY_DAYS === 4 && P.JUDGE_AFTER_DAYS === 3);
 await check("frozen coins", () => eq([...P.FROZEN_LISTING_IDS], []) && eq([...P.FROZEN_SKUS], ["KK-0025", "KK-0034", "KK-0034B", "KK-0054"]));
 
 // Mode
@@ -102,8 +102,8 @@ await check("planned offer at/above floor with key", () => { const r = P.planOff
 // Message / body
 await check("template message safe", () => P.messageIsSafe(P.OFFER_MESSAGE));
 await check("unsafe messages rejected", () => !P.messageIsSafe("see www.x.com") && !P.messageIsSafe("email me a@b.co") && !P.messageIsSafe("call 555-123-4567") && !P.messageIsSafe("Karry Kraze deal") && !P.messageIsSafe("Disney pin"));
-await check("send body shape", () => eq(P.buildSendBody("123", 10), { allowCounterOffer: false, message: P.OFFER_MESSAGE, offerDuration: { unit: "DAY", value: 2 }, offeredItems: [{ listingId: "123", discountPercentage: "10", quantity: 1 }] }));
-await check("send body refuses bad discount / duration", () => { let n = 0; for (const f of [() => P.buildSendBody("1", 20), () => P.buildSendBody("1", 10, P.OFFER_MESSAGE, 5), () => P.buildSendBody("1", 10, "http://x")]) { try { f(); } catch { n++; } } return n === 3; });
+await check("send body shape", () => eq(P.buildSendBody("123", 10), { allowCounterOffer: true, message: P.OFFER_MESSAGE, offerDuration: { unit: "DAY", value: 4 }, offeredItems: [{ listingId: "123", discountPercentage: "10", quantity: 1 }] }));
+await check("send body refuses bad discount / duration", () => { let n = 0; for (const f of [() => P.buildSendBody("1", 20), () => P.buildSendBody("1", 10, P.OFFER_MESSAGE, 2), () => P.buildSendBody("1", 10, "http://x")]) { try { f(); } catch { n++; } } return n === 3; });
 
 // Retry
 await check("retryable 429/5xx only", () => P.isRetryableStatus(429) && P.isRetryableStatus(503) && !P.isRetryableStatus(400) && !P.isRetryableStatus(404));
@@ -157,8 +157,8 @@ await check("p3 pulse: seller_offer_tick mode, admin dry_run only, calls seller_
 await check("p3 pulse: tick dispatches before runAllSensors", () => { const t = PU.indexOf('if (mode === "seller_offer_tick")'); const s = PU.lastIndexOf("runAllSensors("); return t > 0 && s > t; });
 await check("p3 pulse: health only when not dry_run", () => /if \(failures\.length && !opts\.dryRun\)/.test(PU));
 await check("p3 no new Edge function dir", () => !existsSync(join(FN, "brain-seller-offer")) && !existsSync(join(FN, "brain-seller-offer-tick")));
-await check("p3 cron SQL: job, schedule, body, placeholder secret, timeout", () => { const c = read(CRON_SQL); return /'brain-seller-offer-tick'/.test(c) && /'35 \*\/2 \* \* \*'/.test(c) && /\{"mode":"seller_offer_tick"\}/.test(c) && /'x-cron-secret', '<CRON_SECRET>'/.test(c) && /timeout_milliseconds := 60000/.test(c) && /NOT RUN/.test(c); });
-await check("p3 schedule script mirrors cron SQL, has --dry-run", () => { const c = read(CRON_JS); return /JOB_NAME = "brain-seller-offer-tick"/.test(c) && /SCHEDULE = "35 \*\/2 \* \* \*"/.test(c) && /seller_offer_tick/.test(c) && /TIMEOUT_MS = 60000/.test(c) && /--dry-run/.test(c) && !/price/i.test(c); });
+await check("p3 cron SQL: job, schedule, body, placeholder secret, timeout", () => { const c = read(CRON_SQL); return /'brain-seller-offer-tick'/.test(c) && /'\*\/15 \* \* \* \*'/.test(c) && /\{"mode":"seller_offer_tick"\}/.test(c) && /'x-cron-secret', '<CRON_SECRET>'/.test(c) && /timeout_milliseconds := 60000/.test(c) && /NOT RUN/.test(c); });
+await check("p3 schedule script mirrors cron SQL, has --dry-run", () => { const c = read(CRON_JS); return /JOB_NAME = "brain-seller-offer-tick"/.test(c) && /SCHEDULE = "\*\/15 \* \* \* \*"/.test(c) && /seller_offer_tick/.test(c) && /TIMEOUT_MS = 60000/.test(c) && /--dry-run/.test(c) && !/price/i.test(c); });
 await check("p3 runbook exists with switches and turn-off", () => { const c = read(RUNBOOK); return /seller_offer_auto/.test(c) && /daily_caps\.ebay_seller_offer/.test(c) && /brain-seller-offer-tick/.test(c) && /Turn it off/.test(c); });
 
 // Phase 4: judge outcomes + tick health (pure policy; I/O source checks)
@@ -203,6 +203,19 @@ await check("p3 runbook exists with switches and turn-off", () => { const c = re
   await check("p4 pulse: tick uses collectTickFailures and reports judge", () => /collectTickFailures\(r\.http, r\.body, r\.error\)/.test(PU) && /judge: r\.body\?\.judge \?\? null/.test(PU) && /reason: tf\.reason \?\? "tick_failed"/.test(PU));
   await check("p4 runbook documents judge", () => /Judge outcomes \(phase 4\)/.test(read(RUNBOOK)));
 }
+
+// 2026-12-28 speed-up: per-item warm message, counter offers, 15-minute tick
+await check("per-item message names the item and the discount, safe", () => { const m = P.buildOfferMessage("Cherry Bag Charm", 15, "377764412445"); return m.includes("Cherry Bag Charm") && m.includes("15% off") && P.messageIsSafe(m) && m !== P.OFFER_MESSAGE; });
+await check("per-item message deterministic per listing, varies across listings", () => { const a = P.buildOfferMessage("Fuzzy Beanie", 10, "111"); const ids = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]; const set = new Set(ids.map((id) => P.buildOfferMessage("Fuzzy Beanie", 10, id).replace("Fuzzy Beanie", ""))); return a === P.buildOfferMessage("Fuzzy Beanie", 10, "111") && set.size >= 2; });
+await check("item name cleaned: brands, links, contact, SKU codes stripped", () => { const c = P.cleanItemName("Disney Stitch Plush KK-0017 https://x.com call 555-123-4567 | Soft"); const m = P.buildOfferMessage("Sanrio Hello Kitty Karry Kraze Pouch", 5, "9"); return !/disney|stitch|KK-|http|555/i.test(c) && /Plush/.test(c) && /Soft/.test(c) && P.messageIsSafe(m) && !/sanrio|kitty|karry/i.test(m); });
+await check("no usable name -> warm fallback message", () => P.buildOfferMessage("", 10, "1") === P.OFFER_MESSAGE && P.buildOfferMessage(null, 10, "1") === P.OFFER_MESSAGE && P.messageIsSafe(P.OFFER_MESSAGE));
+await check("long item name trimmed to <= 60 chars", () => P.cleanItemName("Vintage Celtic Chain Bracelet ".repeat(6)).length <= 60);
+await check("send body can turn counter offers off", () => P.buildSendBody("1", 10, P.OFFER_MESSAGE, 4, false).allowCounterOffer === false && P.ALLOW_COUNTER_OFFER === true);
+await check("send: body sent with counter offers on and 4-day duration", async () => { let body = null; const r = await N.sendOfferToInterestedBuyers("tok", "5", 10, { message: P.buildOfferMessage("Fuzzy Beanie", 10, "5"), fetchFn: async (u, i) => { body = JSON.parse(i.body); return res(200, { offers: [{ offerId: "o9", allowCounterOffer: true, offerDuration: { unit: "DAY", value: 4 } }] }); }, sleep: noSleep }); return r.ok && body.allowCounterOffer === true && body.offerDuration.value === 4 && /Fuzzy Beanie/.test(body.message) && r.allowCounterOffer === true && r.counterFallback === false && r.offerDurationDays === 4; });
+await check("send: counter-offer rejection -> one resend with counter offers off", async () => { const bodies = []; const seq = [res(400, { errors: [{ message: "Invalid value for allowCounterOffer", parameters: [{ name: "allowCounterOffer", value: "true" }] }] }), res(200, { offers: [{ offerId: "o2", allowCounterOffer: false }] })]; const r = await N.sendOfferToInterestedBuyers("tok", "5", 10, { fetchFn: async (u, i) => { bodies.push(JSON.parse(i.body)); return seq.shift(); }, sleep: noSleep }); return r.ok && bodies.length === 2 && bodies[0].allowCounterOffer === true && bodies[1].allowCounterOffer === false && r.counterFallback === true && r.allowCounterOffer === false; });
+await check("send: non-counter 400 -> no counter fallback", async () => { let n = 0; const r = await N.sendOfferToInterestedBuyers("tok", "5", 10, { fetchFn: async () => { n++; return res(400, { errors: [{ message: "not eligible" }] }); }, sleep: noSleep }); return !r.ok && n === 1 && r.counterFallback === false; });
+await check("orchestration builds per-item message from products.name", () => { const SO2 = read(join(SH, "brainSellerOffer.ts")); return /buildOfferMessage\(itemName, p\.discountPct, p\.listingId\)/.test(SO2) && /nameByListing/.test(SO2) && /code, name, ebay_sku/.test(SO2); });
+await check("cron setup comment says every 15 minutes", () => /Every 15 minutes/.test(read(CRON_SQL)) && !/35 \*\/2/.test(read(CRON_JS)));
 
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);
