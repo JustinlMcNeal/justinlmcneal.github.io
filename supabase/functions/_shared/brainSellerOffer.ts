@@ -29,6 +29,7 @@ import {
   judgeOffer,
   type JudgeOrderLine,
   OFFER_DURATION_DAYS,
+  buildOfferMessage,
   type OfferCandidate,
   planOffers,
   type PlannedOffer,
@@ -89,6 +90,7 @@ type ProductRow = {
   ebay_price_cents: number | null;
   ebay_ad_rate_pct: number | null;
   ebay_do_not_list: boolean | null;
+  name: string | null;
   site_only_backorder: boolean | null;
   ebay_markdown_pct: number | null;
   ebay_markdown_ends_at: string | null;
@@ -98,7 +100,7 @@ type ProductRow = {
 };
 
 const PRODUCT_COLS =
-  "id, code, ebay_sku, ebay_listing_id, ebay_status, ebay_price_cents, ebay_ad_rate_pct, ebay_do_not_list, site_only_backorder, ebay_markdown_pct, ebay_markdown_ends_at, unit_cost, weight_g, price";
+  "id, code, name, ebay_sku, ebay_listing_id, ebay_status, ebay_price_cents, ebay_ad_rate_pct, ebay_do_not_list, site_only_backorder, ebay_markdown_pct, ebay_markdown_ends_at, unit_cost, weight_g, price";
 
 function listPriceCents(p: ProductRow): number {
   const c = Number(p.ebay_price_cents);
@@ -138,6 +140,7 @@ export interface BuiltPlan {
   skipped: SkippedOffer[];
   sentToday: number;
   productIdByListing: Map<string, string>;
+  nameByListing: Map<string, string>;
 }
 
 /**
@@ -146,7 +149,7 @@ export interface BuiltPlan {
  */
 export async function buildSellerOfferPlan(service: Db, state: SellerOfferState, deps: SellerOfferDeps, onlyListingId: string | null = null): Promise<BuiltPlan> {
   const nowMs = deps.nowMs ?? Date.now();
-  const empty: BuiltPlan = { ok: false, error: null, eligibleCount: 0, candidates: [], planned: [], skipped: [], sentToday: 0, productIdByListing: new Map() };
+  const empty: BuiltPlan = { ok: false, error: null, eligibleCount: 0, candidates: [], planned: [], skipped: [], sentToday: 0, productIdByListing: new Map(), nameByListing: new Map() };
   try {
     const token = deps.accessToken ? await deps.accessToken() : await getAccessToken(service);
     const el = await findEligibleItems(token, deps.neg ?? {});
@@ -220,6 +223,7 @@ export async function buildSellerOfferPlan(service: Db, state: SellerOfferState,
 
     const eligibleSet = new Set(ids);
     const productIdByListing = new Map<string, string>();
+    const nameByListing = new Map<string, string>();
     const candidates: OfferCandidate[] = [];
     for (const lid of lookupIds) {
       const p = byListing.get(lid);
@@ -229,6 +233,7 @@ export async function buildSellerOfferPlan(service: Db, state: SellerOfferState,
         continue;
       }
       productIdByListing.set(lid, p.id);
+      if (p.name) nameByListing.set(lid, String(p.name));
       const sku = String(p.ebay_sku || p.code || "");
       const mdActive = p.ebay_markdown_ends_at ? Date.parse(p.ebay_markdown_ends_at) > nowMs : false;
       const md = mdActive ? Number(p.ebay_markdown_pct) : 0;
@@ -260,7 +265,7 @@ export async function buildSellerOfferPlan(service: Db, state: SellerOfferState,
     const { planned, skipped } = oc.applied && oc.chooser
       ? planOffers(oc.candidates, { nowMs, cap: state.cap, sentToday, keysToday, contextOrder: true, contextChoose: oc.chooser })
       : planOffers(candidates, { nowMs, cap: state.cap, sentToday, keysToday });
-    return { ok: true, error: null, eligibleCount: el.listingIds.length, candidates, planned, skipped, sentToday, productIdByListing };
+    return { ok: true, error: null, eligibleCount: el.listingIds.length, candidates, planned, skipped, sentToday, productIdByListing, nameByListing };
   } catch (e) {
     return { ...empty, error: "plan_failed: " + errMsg(e) };
   }
@@ -274,13 +279,14 @@ function skippedView(s: SkippedOffer) {
 }
 
 /** Send one planned offer and log it (sent or failed). Retries live in ebayNegotiation (429/5xx, 2 extra). */
-async function sendAndLog(service: Db, p: PlannedOffer, productId: string | null, mode: "auto" | "confirm" | "smoke", deps: SellerOfferDeps, logId: string | null) {
+async function sendAndLog(service: Db, p: PlannedOffer, productId: string | null, mode: "auto" | "confirm" | "smoke", deps: SellerOfferDeps, logId: string | null, itemName: string | null = null) {
   const nowMs = deps.nowMs ?? Date.now();
   const token = deps.accessToken ? await deps.accessToken() : await getAccessToken(service);
-  const r = await sendOfferToInterestedBuyers(token, p.listingId, p.discountPct, deps.neg ?? {});
+  const message = buildOfferMessage(itemName, p.discountPct, p.listingId);
+  const r = await sendOfferToInterestedBuyers(token, p.listingId, p.discountPct, { ...(deps.neg ?? {}), message });
   const sentAt = new Date(nowMs).toISOString();
   const row: Record<string, unknown> = r.ok
-    ? { status: "sent", offer_id: r.offerIds.join(",").slice(0, 500) || null, attempts: Math.min(3, r.attempts), sent_at: sentAt, expires_at: new Date(nowMs + OFFER_DURATION_DAYS * DAY_MS).toISOString(), error: null }
+    ? { status: "sent", offer_id: r.offerIds.join(",").slice(0, 500) || null, attempts: Math.min(3, r.attempts), sent_at: sentAt, expires_at: new Date(nowMs + (r.offerDurationDays ?? OFFER_DURATION_DAYS) * DAY_MS).toISOString(), error: null }
     : { status: "failed", attempts: Math.min(3, r.attempts), error: clip("http " + r.status + " " + (r.error ?? ""), 300) };
   let logError: string | null = null;
   if (logId) {
@@ -302,7 +308,7 @@ async function sendAndLog(service: Db, p: PlannedOffer, productId: string | null
     });
     if (ins.error) logError = errMsg(ins.error);
   }
-  return { listing_id: p.listingId, sku: p.sku, discount_pct: p.discountPct, offer_price_cents: p.offerPriceCents, sent: r.ok, http: r.status, offers: r.offerIds.length, error: r.ok ? null : clip(r.error, 200), log_error: logError };
+  return { listing_id: p.listingId, sku: p.sku, discount_pct: p.discountPct, offer_price_cents: p.offerPriceCents, sent: r.ok, http: r.status, offers: r.offerIds.length, error: r.ok ? null : clip(r.error, 200), log_error: logError, message, allow_counter_offer: r.allowCounterOffer, counter_fallback: r.counterFallback, offer_duration_days: r.offerDurationDays };
 }
 
 /** Confirm path: one drafted log row + one bell + one proposed decision per planned offer. */
@@ -385,7 +391,7 @@ export async function runSellerOfferAuto(service: Db, body: Record<string, unkno
   for (const p of plan.planned) {
     const pid = plan.productIdByListing.get(p.listingId) ?? null;
     if (state.mode === "auto") {
-      const r = await sendAndLog(service, p, pid, "auto", { ...deps, nowMs }, null);
+      const r = await sendAndLog(service, p, pid, "auto", { ...deps, nowMs }, null, plan.nameByListing.get(p.listingId) ?? null);
       results.push(r);
       if (r.sent) sent++; else failed++;
     } else {
@@ -458,7 +464,7 @@ export async function runSellerOfferConfirm(service: Db, body: Record<string, un
   if (row.decision_id) {
     try { await transitionDecision(service, row.decision_id, "approved", "Confirmed seller offer"); } catch { /* decision trail only */ }
   }
-  const r = await sendAndLog(service, p, row.product_id, "confirm", { ...deps, nowMs }, row.id);
+  const r = await sendAndLog(service, p, row.product_id, "confirm", { ...deps, nowMs }, row.id, plan.nameByListing.get(p.listingId) ?? null);
   if (row.decision_id) {
     try { await transitionDecision(service, row.decision_id, r.sent ? "acted" : "failed", r.sent ? "Seller offer sent" : clip("Send failed: " + r.error, 200)); } catch { /* decision trail only */ }
   }

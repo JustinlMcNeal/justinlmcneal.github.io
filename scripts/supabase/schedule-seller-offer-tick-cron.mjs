@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Schedule (or replace) the plan 42 seller-initiated offers tick cron:
- *   brain-seller-offer-tick  every 2 hours at :35 (SCHEDULE below)  brain-ebay-pulse {"mode":"seller_offer_tick"}
+ *   brain-seller-offer-tick  every 15 minutes (SCHEDULE below)  brain-ebay-pulse {"mode":"seller_offer_tick"}
  *   timeout_milliseconds 60000
  * Keep in sync with supabase/SETUP_SELLER_OFFER_TICK_CRON.sql.
  * Run ONLY in plan 42 phase 5 (after migration 20270227, both deploys and the live smoke):
@@ -20,7 +20,7 @@ import { spawnSync } from "node:child_process";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const PROJECT_URL = "https://yxdzvzscufkvewecvagq.supabase.co";
 const JOB_NAME = "brain-seller-offer-tick";
-const SCHEDULE = "35 */2 * * *";
+const SCHEDULE = "*/15 * * * *";
 const BODY = '{"mode":"seller_offer_tick"}';
 const TIMEOUT_MS = 60000;
 const DRY_RUN = process.argv.includes("--dry-run");

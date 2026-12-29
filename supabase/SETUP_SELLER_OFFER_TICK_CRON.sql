@@ -1,6 +1,8 @@
 -- Plan 42 (brain/42-seller-initiated-offers phase 3): seller-initiated offers to interested buyers (watchers) tick.
---   brain-seller-offer-tick   35 */2 * * *   brain-ebay-pulse mode seller_offer_tick
--- Every 2 hours at minute 35 (offset from crons 113-118; offers last 2 days, so a faster tick adds nothing).
+--   brain-seller-offer-tick   */15 * * * *   brain-ebay-pulse mode seller_offer_tick
+-- Every 15 minutes (Justin 2026-12-28: send as soon as a listing becomes eligible). Each run is one
+-- find_eligible_items call plus sends only for newly eligible listings; the 4-day per-listing frequency,
+-- open-offer and same-day key checks stop repeat offers. Offers last 4 days (eBay EBAY_US rule since v1.1.2).
 -- Each run calls brain-safe-act seller_offer_auto: kill switch acts_enabled, act_type_enabled.ebay_seller_offer
 -- (missing = off), seller_offer_auto (false => draft Confirm bells instead of sends), daily cap
 -- daily_caps.ebay_seller_offer (default 5, max 10), find_eligible_items, do-not-list fail closed, no site-only
@@ -31,7 +33,7 @@ END $$;
 
 SELECT cron.schedule(
   'brain-seller-offer-tick',
-  '35 */2 * * *',
+  '*/15 * * * *',
   $$
   SELECT net.http_post(
     url := 'https://yxdzvzscufkvewecvagq.supabase.co/functions/v1/brain-ebay-pulse',
