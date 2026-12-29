@@ -122,6 +122,7 @@ import {
 } from "../_shared/brainPolicy.ts";
 import { isSiteActMode, runSiteAct, type SiteActMode } from "../_shared/brainSiteActCore.ts";
 import { conservativeLabelUsd, conservativeLandedUsd } from "../_shared/brainPriceFloor.ts";
+import { loadEnvelopePolicyCache, isEnvelopeListing } from "../_shared/brainEnvelopeLabel.ts";
 import { loadPaidLabelBySku, paidLabelForSku } from "../_shared/brainPaidLabel.ts";
 import { isCtaMode, runCtaMode, type CtaMode } from "../_shared/brainCtaProposal.ts";
 import { isCashflowMode, runCashflowMode, type CashflowMode } from "../_shared/brainCashflowMode.ts";
@@ -2658,11 +2659,14 @@ async function loadPriceOptimizeInput(service: SupabaseClient, nowMs: number): P
   }
   const paidLabels = skus.length ? await loadPaidLabelBySku(service, skus) : { bySku: new Map(), error: null };
   if (paidLabels.error) throw new Error(paidLabels.error);
+  const seCache = await loadEnvelopePolicyCache(service);
   for (const p of products) {
     const landed = conservativeLandedUsd({ unit_cost: p.unit_cost, weight_g: p.weight_g }, variantsByProduct.get(p.id) ?? []);
     const paid = paidLabelForSku(paidLabels.bySku, p.code, p.ebay_sku);
     p.landedUsd = landed;
-    p.labelUsd = conservativeLabelUsd(p.weight_g, paid.avgUsd, paid.lastUsd);
+    p.standardEnvelope = isEnvelopeListing(seCache, p);
+    p.envelopePaidUsd = seCache.envelopePaidUsd;
+    p.labelUsd = conservativeLabelUsd(p.weight_g, paid.avgUsd, paid.lastUsd, { standardEnvelope: p.standardEnvelope, envelopePaidUsd: p.envelopePaidUsd });
   }
   const sellable = ebayIds.length ? await loadSellableByProductId(service, ebayIds) : new Map<string, number>();
   const siteStock = new Map<string, number>();

@@ -129,7 +129,7 @@ await check("index: handlePriceAutoApply injects callPriceWrite, read-only offer
   return /"GET"/.test(b);
 });
 await check("index: manual price path untouched (preview / confirm / undo / price_auto / callPriceWrite / listing_auto hashes)", () => {
-  const want = { handlePricePreview: "56ae8bd54b24f50c", handlePriceConfirm: "4a02e303b6b63965" /* plan 45 matching-proposal activation; plan 65 conservative floor */, handlePriceUndo: "6bdb91d8e03e5be5", handlePriceAuto: "0203dae0a0ac797c", callPriceWrite: "836f72e298670dfb", handleListingAuto: "e9bd7b38695a7992" };
+  const want = { handlePricePreview: "265dbfd9804bfaba" /* 2026-12-29 Standard Envelope label rule: passes standardEnvelope/envelopePaidUsd to the draft */, handlePriceConfirm: "18192c8456c9c3f2" /* 2026-12-29 Standard Envelope label rule */ /* plan 45 matching-proposal activation; plan 65 conservative floor */, handlePriceUndo: "6bdb91d8e03e5be5", handlePriceAuto: "0203dae0a0ac797c", callPriceWrite: "836f72e298670dfb", handleListingAuto: "e9bd7b38695a7992" };
   for (const [n, h] of Object.entries(want)) {
     const b = fnBody(n);
     if (!b) throw new Error(n + " missing");

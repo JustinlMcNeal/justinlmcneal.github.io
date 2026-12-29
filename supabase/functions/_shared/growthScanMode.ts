@@ -15,6 +15,7 @@ import { planAspectFills, type AspectListing, type AspectValueMap, type Category
 import { isProvenConverter, planAdBoost, rankAdBoosts, protectionReason } from "./growthWinnerCore.ts";
 import { planAdTaper, planMarginRecovery, planFreshRelist } from "./growthLifecycleCore.ts";
 import { conservativeLandedUsd, conservativeLabelUsd, type VariantCostRow } from "./brainPriceFloor.ts";
+import { loadEnvelopePolicyCache, isEnvelopeListing, type EnvelopePolicyCache } from "./brainEnvelopeLabel.ts";
 
 export const GROWTH_SCAN_MODE = "growth_scan";
 export const GROWTH_KINDS = ["clone", "aspect_fill", "ad_boost", "margin_recovery_price", "ad_taper", "fresh_relist"] as const;
@@ -149,7 +150,7 @@ interface Listing {
   last_price_change_days: number | null;
   ad_changed_within_churn: boolean;
   market: Row | null;
-  floor: { landedUsd: number | null; labelUsd: number | null; weightG: number | null } | null;
+  floor: { landedUsd: number | null; labelUsd: number | null; weightG: number | null; standardEnvelope?: boolean | null; envelopePaidUsd?: number | null } | null;
   rank_history: { observed_on: string; rank: number | null }[];
   organic_rank: number | null;
   rank_observed_on: string | null;
@@ -205,7 +206,8 @@ export function buildListings(src: GrowthSources, now: Date): Listing[] {
     const landed = conservativeLandedUsd({ unit_cost: p.unit_cost, weight_g: p.weight_g }, variants as VariantCostRow[]);
     const lc = label.get(k);
     const avgLabel = lc && num(lc.avg_label_cents) !== null ? (num(lc.avg_label_cents) as number) / 100 : null;
-    const labelUsd = conservativeLabelUsd(num(p.weight_g), avgLabel, null);
+    const ship = { standardEnvelope: p.standard_envelope === true, envelopePaidUsd: num(p.envelope_paid_usd) };
+    const labelUsd = conservativeLabelUsd(num(p.weight_g), avgLabel, null, ship);
     const hist = (ranksByListing.get(listing_id) ?? ranksBySku.get(k) ?? []).slice().sort((a, b) => b.observed_on.localeCompare(a.observed_on));
     const openLevers = new Set<string>();
     let lastChange: number | null = null, lastPrice: number | null = null, adChurn = false;
@@ -251,7 +253,7 @@ export function buildListings(src: GrowthSources, now: Date): Listing[] {
       last_price_change_days: lastPrice,
       ad_changed_within_churn: adChurn,
       market: mk ?? null,
-      floor: landed === null ? null : { landedUsd: landed, labelUsd, weightG: num(p.weight_g) },
+      floor: landed === null ? null : { landedUsd: landed, labelUsd, weightG: num(p.weight_g), standardEnvelope: ship.standardEnvelope, envelopePaidUsd: ship.envelopePaidUsd },
       rank_history: hist,
       organic_rank: hist.length ? hist[0].rank : null,
       rank_observed_on: hist.length ? hist[0].observed_on : null,
@@ -536,6 +538,9 @@ export function supabaseGrowthIo(sb: Sb): GrowthScanIo {
       const products = await read(sb, "products",
         "id, code, name, ebay_status, ebay_listing_id, ebay_category_id, ebay_do_not_list, site_only_backorder, ebay_price_cents, ebay_ad_rate_pct, ebay_ad_id, unit_cost, weight_g",
         (q) => q.eq("ebay_status", "active").order("code", { ascending: true }));
+      // Standard Envelope rule: tag products whose cached eBay fulfillment policy is eBay Standard Envelope.
+      const seCache = await loadEnvelopePolicyCache(sb);
+      for (const p of products) { p.standard_envelope = isEnvelopeListing(seCache, p as { ebay_listing_id?: unknown; code?: unknown; ebay_sku?: unknown }); p.envelope_paid_usd = seCache.envelopePaidUsd; }
       const ids = products.map((p) => str(p.id)).filter(Boolean);
       const [config, variants, label_cost, cover, velocity, search_ctr, benchmarks, diagnoses, family_members, family_patterns,
         family_refusals, experiments, market, market_config, ranks, taxonomy, price_offer_config, antipatterns, growth_proposals] = await Promise.all([

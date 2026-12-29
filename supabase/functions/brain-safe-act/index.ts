@@ -2664,6 +2664,8 @@ async function handleListingCreatePreview(
     adRate: adPct !== null && Number.isFinite(adPct) ? adPct / 100 : null,
     landed: floorLoad.landedUsd,
     label: floorLoad.labelUsd,
+    standardEnvelope: floorLoad.standardEnvelope ?? null,
+    envelopePaidUsd: floorLoad.envelopePaidUsd ?? null,
     policy: policy.result,
     backorderBlocked,
   });
@@ -3372,6 +3374,8 @@ async function handleListingCreateConfirm(
     adRate: adPct !== null && Number.isFinite(adPct) ? adPct / 100 : null,
     landed: floorLoad.landedUsd,
     label: floorLoad.labelUsd,
+    standardEnvelope: floorLoad.standardEnvelope ?? null,
+    envelopePaidUsd: floorLoad.envelopePaidUsd ?? null,
     policy: policy.result,
     backorderBlocked,
   });
@@ -4040,6 +4044,8 @@ async function handleListingCreatePublish(
     adRate: adPct !== null && Number.isFinite(adPct) ? adPct / 100 : null,
     landed: floorLoad.landedUsd,
     label: floorLoad.labelUsd,
+    standardEnvelope: floorLoad.standardEnvelope ?? null,
+    envelopePaidUsd: floorLoad.envelopePaidUsd ?? null,
     policy: policy.result,
     backorderBlocked,
   });
@@ -4940,6 +4946,8 @@ async function handleListingCreateAuto(
     priceCents: sitePriceCents,
     landed: floorPassLoad.landedUsd,
     label: floorPassLoad.labelUsd,
+    standardEnvelope: floorPassLoad.standardEnvelope ?? null,
+    envelopePaidUsd: floorPassLoad.envelopePaidUsd ?? null,
     policy: { allowed: true, blocks: [], warns: [], refusal: null },
     backorderBlocked: false,
   });
@@ -7009,6 +7017,8 @@ async function handlePricePreview(
     isTest,
     landed: floorLoad.landedUsd,
     label: floorLoad.labelUsd,
+    standardEnvelope: floorLoad.standardEnvelope ?? null,
+    envelopePaidUsd: floorLoad.envelopePaidUsd ?? null,
   });
   if (!plan.ok) return refusePrice(plan, base, { rows_written: 0, is_test: isTest });
 
@@ -7129,6 +7139,8 @@ async function handlePriceConfirm(
     decision,
     landed: floorLoad.landedUsd,
     label: floorLoad.labelUsd,
+    standardEnvelope: floorLoad.standardEnvelope ?? null,
+    envelopePaidUsd: floorLoad.envelopePaidUsd ?? null,
   });
   if (!plan.ok) return refusePrice(plan, base);
   const cap = gate.ok ? gate.cap : null;

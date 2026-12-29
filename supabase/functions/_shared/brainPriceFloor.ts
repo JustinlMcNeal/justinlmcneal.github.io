@@ -11,6 +11,23 @@ export const SOFT_PROFIT_BAR_USD = 2;
 /** Plan 65: automatic writes leave at least this profit after conservative costs. */
 export const HARD_PROFIT_BAR_USD = 2;
 export const CNY_TO_USD = 0.1437;
+/**
+ * Standard Envelope rule (Justin approved 2026-12-29): a single-unit sale of a listing whose eBay
+ * fulfillment policy service is eBay Standard Envelope, weighing <= 3 oz, uses this envelope label
+ * estimate instead of the Ground Advantage estimate and instead of package paid labels.
+ * 1.10 = conservative rate above the paid envelope labels seen so far ($0.78, $1.07).
+ */
+export const ENVELOPE_LABEL_USD = 1.10;
+export const ENVELOPE_MAX_WEIGHT_G = 3 * 28.3495;
+/** Optional shipping context for the label estimate. Omitted = package (Ground Advantage) as before. */
+export interface LabelShipContext {
+  /** Listing's eBay fulfillment policy service is eBay Standard Envelope. */
+  standardEnvelope?: boolean | null;
+  /** Units in the sale/offer. Omitted = 1. More than 1 keeps the package estimate. */
+  quantity?: number | null;
+  /** Highest paid Standard Envelope label (USD), if known. */
+  envelopePaidUsd?: number | null;
+}
 
 export type FloorReason =
   | "ok"
@@ -34,6 +51,10 @@ export interface FloorInput {
   paidLabelUsd?: number | null;
   lastPaidLabelUsd?: number | null;
   weightG?: number | null;
+  /** Standard Envelope rule (see LabelShipContext). */
+  standardEnvelope?: boolean | null;
+  quantity?: number | null;
+  envelopePaidUsd?: number | null;
   /** Landed CPI per unit in USD (unit cost + supplier ship). Required. */
   landed?: number | null;
   /** Optional bundle context: profit per sale of the bundle that carries this SKU. */
@@ -116,7 +137,23 @@ export function conservativeLandedUsd(
  * Conservative outbound label: max of the weight-tier estimate and any paid average / last paid label.
  * A $0 or missing paid label is ignored. Missing estimate and missing paid label refuses (null).
  */
-export function conservativeLabelUsd(weightG: unknown, paidAvgUsd?: unknown, lastPaidUsd?: unknown): number | null {
+/** True when the Standard Envelope label applies: SE policy, quantity 1 (or omitted), weight known and <= 3 oz. */
+export function envelopeLabelApplies(weightG: unknown, ship?: LabelShipContext | null): boolean {
+  if (!ship || ship.standardEnvelope !== true) return false;
+  const q = ship.quantity === undefined || ship.quantity === null ? 1 : toNum(ship.quantity);
+  if (q === null || q !== 1) return false;
+  const w = toNum(weightG);
+  return w !== null && w > 0 && w <= ENVELOPE_MAX_WEIGHT_G;
+}
+
+/** Envelope label estimate: max(ENVELOPE_LABEL_USD, highest paid envelope label). Package paid labels are ignored. */
+export function envelopeLabelUsd(envelopePaidUsd?: unknown): number {
+  const paid = toNum(envelopePaidUsd);
+  return paid !== null && paid > 0 ? Math.max(ENVELOPE_LABEL_USD, paid) : ENVELOPE_LABEL_USD;
+}
+
+export function conservativeLabelUsd(weightG: unknown, paidAvgUsd?: unknown, lastPaidUsd?: unknown, ship?: LabelShipContext | null): number | null {
+  if (envelopeLabelApplies(weightG, ship)) return envelopeLabelUsd(ship?.envelopePaidUsd);
   const est = estimateLabelCost(toNum(weightG));
   const paid = [toNum(paidAvgUsd), toNum(lastPaidUsd)].filter((n): n is number => n !== null && n > 0);
   if (est === null && paid.length === 0) return null;
@@ -158,6 +195,7 @@ function resolvePrice(input: FloorInput): number | null {
 }
 
 function resolveLabel(input: FloorInput): number | null {
+  if (envelopeLabelApplies(input.weightG, input)) return envelopeLabelUsd(input.envelopePaidUsd);
   if (isNum(input.label) && input.label >= 0) return conservativeLabelUsd(input.weightG, input.label, input.paidLabelUsd) ?? input.label;
   return conservativeLabelUsd(input.weightG, input.paidLabelUsd, input.lastPaidLabelUsd);
 }

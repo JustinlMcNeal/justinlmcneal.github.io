@@ -16,6 +16,7 @@ import { loadGovernorState } from "./brainGovernor.ts";
 import { loadSellableByProductId } from "./brainExperiment.ts";
 import { insertDecision, transitionDecision } from "./brainLog.ts";
 import { conservativeLabelUsd, conservativeLandedUsd } from "./brainPriceFloor.ts";
+import { loadEnvelopePolicyCache, isEnvelopeListing } from "./brainEnvelopeLabel.ts";
 import { loadPaidLabelBySku, paidLabelForSku } from "./brainPaidLabel.ts";
 import { findEligibleItems, sendOfferToInterestedBuyers, type NegOptions } from "./ebayNegotiation.ts";
 import {
@@ -219,6 +220,7 @@ export async function buildSellerOfferPlan(service: Db, state: SellerOfferState,
       }
     }
     const paidLabels = skus.length ? await loadPaidLabelBySku(service, skus) : { bySku: new Map(), error: null };
+    const seCache = await loadEnvelopePolicyCache(service);
     if (paidLabels.error) return { ...empty, error: paidLabels.error };
 
     const eligibleSet = new Set(ids);
@@ -252,7 +254,9 @@ export async function buildSellerOfferPlan(service: Db, state: SellerOfferState,
         openOfferUntil: openUntil.get(lid) ?? null,
         floor: {
           landedUsd: conservativeLandedUsd(p, variantByProduct.get(String(p.id)) ?? []),
-          labelUsd: conservativeLabelUsd(p.weight_g, paidLabelForSku(paidLabels.bySku, p.code, p.ebay_sku).avgUsd, paidLabelForSku(paidLabels.bySku, p.code, p.ebay_sku).lastUsd),
+          labelUsd: conservativeLabelUsd(p.weight_g, paidLabelForSku(paidLabels.bySku, p.code, p.ebay_sku).avgUsd, paidLabelForSku(paidLabels.bySku, p.code, p.ebay_sku).lastUsd, { standardEnvelope: isEnvelopeListing(seCache, p), envelopePaidUsd: seCache.envelopePaidUsd }),
+          standardEnvelope: isEnvelopeListing(seCache, p),
+          envelopePaidUsd: seCache.envelopePaidUsd,
           weightG: Number.isFinite(Number(p.weight_g)) ? Number(p.weight_g) : null,
           adPct: Number.isFinite(Number(p.ebay_ad_rate_pct)) ? Number(p.ebay_ad_rate_pct) : 0,
         },

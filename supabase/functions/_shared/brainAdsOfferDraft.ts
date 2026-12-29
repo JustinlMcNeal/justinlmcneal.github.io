@@ -78,6 +78,9 @@ export interface DraftInput {
   label?: number | null;
   weightG?: number | null;
   bundleProfit?: number | null;
+  /** Standard Envelope rule (brainPriceFloor LabelShipContext), eBay only. */
+  standardEnvelope?: boolean | null;
+  envelopePaidUsd?: number | null;
 }
 
 export interface DraftCall {
@@ -171,6 +174,7 @@ function floorAt(input: DraftInput, priceCents: number, adPct: number): FloorRes
     landed: input.landed ?? null,
     label: input.label ?? null,
     weightG: input.weightG ?? null,
+    standardEnvelope: input.standardEnvelope ?? null, envelopePaidUsd: input.envelopePaidUsd ?? null,
     bundleProfit: input.bundleProfit ?? null,
   });
 }
@@ -181,6 +185,7 @@ function breakEven(input: DraftInput, adPct: number): number | null {
     landed: input.landed ?? null,
     label: input.label ?? null,
     weightG: input.weightG ?? null,
+    standardEnvelope: input.standardEnvelope ?? null, envelopePaidUsd: input.envelopePaidUsd ?? null,
   });
 }
 
@@ -195,6 +200,7 @@ function belowHardFloor(input: DraftInput, priceCents: number, adPct: number): b
     landed: input.landed ?? null,
     label: input.label ?? null,
     weightG: input.weightG ?? null,
+    standardEnvelope: input.standardEnvelope ?? null, envelopePaidUsd: input.envelopePaidUsd ?? null,
   });
   return min == null || priceCents < Math.round(min * 100);
 }

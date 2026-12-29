@@ -84,6 +84,9 @@ export interface BuildListingDraftInput {
   price?: number | null;
   adRate?: number | null;
   label?: number | null;
+  /** Standard Envelope rule (brainPriceFloor LabelShipContext). */
+  standardEnvelope?: boolean | null;
+  envelopePaidUsd?: number | null;
   /** Plan 65: conservative landed CPI (max of product + active variant CPI) from the caller. Null refuses; undefined keeps the product/variant CPI. */
   landed?: number | null;
   bundleProfit?: number | null;
@@ -212,6 +215,8 @@ export function buildListingDraft(input: BuildListingDraftInput): BuildListingDr
       adRate: isNum(input?.adRate) ? input.adRate : null,
       label: isNum(input?.label) ? input.label : null,
       weightG: toNum(product?.weight_g),
+      standardEnvelope: input?.standardEnvelope ?? null,
+      envelopePaidUsd: input?.envelopePaidUsd ?? null,
       landed,
       bundleProfit: isNum(input?.bundleProfit) ? input.bundleProfit : null,
     });
@@ -221,6 +226,8 @@ export function buildListingDraft(input: BuildListingDraftInput): BuildListingDr
         adRate: isNum(input?.adRate) ? input.adRate : 0,
         label: isNum(input?.label) ? input.label : null,
         weightG: toNum(product?.weight_g),
+      standardEnvelope: input?.standardEnvelope ?? null,
+      envelopePaidUsd: input?.envelopePaidUsd ?? null,
         landed,
       });
       const priceUsd = isNum(input?.priceCents) ? input.priceCents / 100 : (isNum(input?.price) ? input.price : floor.price);

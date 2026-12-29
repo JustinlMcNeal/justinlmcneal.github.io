@@ -13,6 +13,7 @@ import {
 import {
   conservativeLandedUsd, conservativeLabelUsd, minPriceForHardFloor, type VariantCostRow,
 } from "./brainPriceFloor.ts";
+import { loadEnvelopePolicyCache, isEnvelopeListing, type EnvelopePolicyCache } from "./brainEnvelopeLabel.ts";
 import { changeKind, stepForKind, startGate, addDays, etDate, type TrafficDay } from "./brainExperimentStopCore.ts";
 import {
   resolveCtrConfig, searchCtrFacts, pickBenchmark, effectiveFloor, classifyCtr,
@@ -271,9 +272,10 @@ export function buildListingFacts(src: DiagnosisSources, now: Date = new Date())
     const price = priceCents !== null ? priceCents / 100 : num(p.price);
     const landed = conservativeLandedUsd({ unit_cost: p.unit_cost, weight_g: p.weight_g }, variants as VariantCostRow[]);
     const avgLabel = lc ? cents(lc.avg_label_cents) : null;
-    const labelUsd = conservativeLabelUsd(num(p.weight_g), avgLabel, null);
+    const ship = { standardEnvelope: p.standard_envelope === true, envelopePaidUsd: num(p.envelope_paid_usd) };
+    const labelUsd = conservativeLabelUsd(num(p.weight_g), avgLabel, null, ship);
     const adPct = num(p.ebay_ad_rate_pct) ?? 0;
-    const floor = landed === null || labelUsd === null ? null : minPriceForHardFloor({ landed, label: labelUsd, adPct });
+    const floor = landed === null || labelUsd === null ? null : minPriceForHardFloor({ landed, label: labelUsd, adPct, weightG: num(p.weight_g), standardEnvelope: ship.standardEnvelope, envelopePaidUsd: ship.envelopePaidUsd });
 
     let kkStock: number | null = null;
     const active = variants.filter((x) => x.is_active !== false);
@@ -523,6 +525,9 @@ export function supabaseDiagnosisIo(sb: Sb, now: Date = new Date()): DiagnosisIo
           (q) => q.eq("ebay_status", "active").order("code", { ascending: true })),
         read(sb, "brain_ctr_benchmark_config", "*", (q) => q.eq("id", 1)),
       ]);
+      // Standard Envelope rule: tag products whose cached eBay fulfillment policy is eBay Standard Envelope.
+      const seCache = await loadEnvelopePolicyCache(sb);
+      for (const p of products) { p.standard_envelope = isEnvelopeListing(seCache, p as { ebay_listing_id?: unknown; code?: unknown; ebay_sku?: unknown }); p.envelope_paid_usd = seCache.envelopePaidUsd; }
       const ids = products.map((p) => str(p.id)).filter(Boolean);
       const [
         variants, listing_health, visibility, visibility_findings, traffic_summary, traffic_days,

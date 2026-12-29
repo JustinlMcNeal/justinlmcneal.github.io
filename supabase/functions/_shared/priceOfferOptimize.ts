@@ -81,6 +81,7 @@ import {
 import { checkDoNotList, loadListingGuardRow } from "./brainListingGuard.ts";
 import { adsGrowthConfigFrom, applyAdsConsumers, type TaperProposalRow, type WinnerGateInput } from "./growthConsumerCore.ts";
 import { conservativeLabelUsd, conservativeLandedUsd } from "./brainPriceFloor.ts";
+import { loadEnvelopePolicyCache, isEnvelopeListing } from "./brainEnvelopeLabel.ts";
 import { loadPaidLabelBySku, paidLabelForSku } from "./brainPaidLabel.ts";
 import { checkActGate, checkAwayGate, countActWritesToday, easternDayStartIso, hasGlobalCap, loadGovernorState } from "./brainGovernor.ts";
 import { applyScaledDailyCap, countActiveEbayListings, liveOptimizerCap, moneyLeverDailyCap, moneyNightlyCap } from "./optimizerDailyCap.ts";
@@ -614,8 +615,8 @@ const PRODUCT_COLUMNS =
 export async function loadConservativeFloor(
   // deno-lint-ignore no-explicit-any
   service: any,
-  product: { id?: unknown; code?: unknown; ebay_sku?: unknown; unit_cost?: unknown; weight_g?: unknown },
-): Promise<{ landedUsd: number | null; labelUsd: number | null }> {
+  product: { id?: unknown; code?: unknown; ebay_sku?: unknown; ebay_listing_id?: unknown; unit_cost?: unknown; weight_g?: unknown },
+): Promise<{ landedUsd: number | null; labelUsd: number | null; standardEnvelope?: boolean; envelopePaidUsd?: number | null }> {
   const productId = str(product.id);
   let variantRows: Array<Record<string, unknown>> = [];
   if (productId) {
@@ -625,11 +626,14 @@ export async function loadConservativeFloor(
   }
   const landedUsd = conservativeLandedUsd(product, variantRows);
   const skuKeys = [...new Set([str(product.code), str(product.ebay_sku)].filter(Boolean))];
-  if (!skuKeys.length) return { landedUsd, labelUsd: conservativeLabelUsd(num(product.weight_g), null, null) };
+  const se = await loadEnvelopePolicyCache(service);
+  const ship = { standardEnvelope: isEnvelopeListing(se, product), envelopePaidUsd: se.envelopePaidUsd };
+  const tag = { standardEnvelope: ship.standardEnvelope, envelopePaidUsd: ship.envelopePaidUsd };
+  if (!skuKeys.length) return { landedUsd, labelUsd: conservativeLabelUsd(num(product.weight_g), null, null, ship), ...tag };
   const paid = await loadPaidLabelBySku(service, skuKeys);
-  if (paid.error) return { landedUsd, labelUsd: null };
+  if (paid.error) return { landedUsd, labelUsd: null, ...tag };
   const hit = paidLabelForSku(paid.bySku, product.code, product.ebay_sku);
-  return { landedUsd, labelUsd: conservativeLabelUsd(num(product.weight_g), hit.avgUsd, hit.lastUsd) };
+  return { landedUsd, labelUsd: conservativeLabelUsd(num(product.weight_g), hit.avgUsd, hit.lastUsd, ship), ...tag };
 }
 const TRIAL_COLUMNS =
   "id, product_id, sku, channel, lever, kind, role, status, is_test, before_value, after_value, after_fingerprint, written_at, dedupe_key, experiment_id, act_log_id, champion_id, attempt_count, ebay_offer_id, profit_per_unit_before, created_at";
@@ -1142,7 +1146,7 @@ export async function runPriceAutoWrite(deps: PriceAutoDeps, b: Record<string, u
   const floorLoad = await loadConservativeFloor(service, product);
   const landedUsd = floorLoad.landedUsd;
   const labelUsd = floorLoad.labelUsd;
-  const floorBase: Omit<FloorArgs, "channel" | "adPct"> = { landedUsd, labelUsd, weightG: num(product.weight_g) };
+  const floorBase: Omit<FloorArgs, "channel" | "adPct"> = { landedUsd, labelUsd, weightG: num(product.weight_g), standardEnvelope: floorLoad.standardEnvelope ?? null, envelopePaidUsd: floorLoad.envelopePaidUsd ?? null };
   const profit90 = channelReq === "ebay"
     ? await ebayProfitWindow(service, code || ebaySku, nowMs - PROFIT_DAYS * DAY_MS, nowMs)
     : await siteProfitWindow(service, code, nowMs - PROFIT_DAYS * DAY_MS, nowMs);

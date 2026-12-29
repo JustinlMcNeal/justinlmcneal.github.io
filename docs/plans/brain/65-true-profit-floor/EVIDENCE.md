@@ -46,3 +46,16 @@ Owner go is this implementation pass. Backup: `backups/plan65-phase9-20261216-18
 | Push | `cdc07e5` on `origin/main`. No force. Plan 63 and plan 64 files were not pushed. |
 | Status | README, top index, brain index, and roadmap are `Done (2026-12-16)`. Auto-chain off. |
 | Selftests on the pushed tree | 65 selftest 51/0. Plan 54 core/p4/p5, 16 p5–p8, 42, 53, 17 p2/p7, 45, 58 p3/p5, 58 qty nightly, 28 p6/p8 exit 0. |
+
+
+## 2026-12-29 Standard Envelope label rule (Justin approved)
+
+When a listing's eBay fulfillment policy service is eBay Standard Envelope (US_eBayStandardEnvelope), the sale/offer is 1 unit, and the item weighs <= 3 oz (85.05 g), the outbound label estimate is the envelope rate: max($1.10, highest paid envelope label). Paid envelope labels = fulfillment_shipments with carrier "eBay Standard Delivery"; package paid labels (e.g. multi-coin USPS $5.87-$6.03) never raise it. Quantity > 1, non-envelope policies, unknown weight, and the site channel keep the Ground Advantage estimate.
+
+- Policy source: public.brain_ebay_shipping_policy (migration 20270265), seeded from a read-only eBay API read: only KK-1055 and KK-1056 use policy 282992347012 "eBay Standard Envelope (Free)". _shared/brainEnvelopeLabel.ts refreshes it from eBay (read-only GETs) when the newest row is older than 20 h; on failure the cached rows stay, and a missing row means package.
+- Code: brainPriceFloor.ts (envelopeLabelApplies, envelopeLabelUsd, optional 4th arg on conservativeLabelUsd, FloorInput fields), threaded through priceOfferOptimizeCore FloorArgs (site channel ignores it), loadConservativeFloor, brain-safe-act price preview/confirm and listing create drafts, seller offers, price/ads/Best Offer nightly, growth scan, listing diagnosis.
+- Unchanged on purpose: multi-buy quantity discounts, bundle listing create, site fire-sale sensors/acts, Pulse under-$2 sensor (uses actual order profit, which the $0.78 backfill now makes known), trial math.
+- KK-1056 at $11.99 / 5% ad / landed $2.66: label $4.85 -> $1.10; profit $1.89 -> $5.64 (about $5.96 with the actual $0.78 label); seller-offer hard floor $12.13 -> $7.54.
+- Backfill: KK-1056 order EBAY-22-15598-56381 (12/28) label_cost_cents 0 -> 78 in fulfillment_shipments, noted as a manual backfill from the eBay email.
+- Test: scripts/brain/standard-envelope-label-selftest.mjs.
+

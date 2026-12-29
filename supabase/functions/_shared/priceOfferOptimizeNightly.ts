@@ -194,6 +194,8 @@ export interface NightlyProduct {
   weight_g?: number | string | null;
   landedUsd?: number | null;
   labelUsd?: number | null;
+  standardEnvelope?: boolean | null;
+  envelopePaidUsd?: number | null;
 }
 export interface NightlyChampion {
   product_id: string;
@@ -326,6 +328,8 @@ export function buildPriceNightlyCandidates(
         channel: ch,
         landedUsd: p.landedUsd ?? null,
         labelUsd: p.labelUsd ?? null,
+        standardEnvelope: p.standardEnvelope ?? null,
+        envelopePaidUsd: p.envelopePaidUsd ?? null,
         weightG: num(p.weight_g),
         adPct: ch === "ebay" ? (num(p.ebay_ad_rate_pct) ?? 0) : 0,
       });

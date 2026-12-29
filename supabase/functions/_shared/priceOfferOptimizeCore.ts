@@ -87,7 +87,8 @@ export function minMarginUsd(landedUsd: number): number {
 }
 
 function resolveConservativeLabel(a: FloorArgs): number | null {
-  return conservativeLabelUsd(a.weightG ?? null, a.labelUsd ?? null, a.paidLabelUsd ?? null);
+  // The envelope rule is eBay-only; site orders never ship by eBay Standard Envelope.
+  return conservativeLabelUsd(a.weightG ?? null, a.labelUsd ?? null, a.paidLabelUsd ?? null, a.channel === "site" ? null : a);
 }
 
 export interface FloorArgs {
@@ -96,6 +97,10 @@ export interface FloorArgs {
   labelUsd?: number | null;
   paidLabelUsd?: number | null;
   weightG?: number | null;
+  /** Standard Envelope rule (brainPriceFloor LabelShipContext). */
+  standardEnvelope?: boolean | null;
+  quantity?: number | null;
+  envelopePaidUsd?: number | null;
   /** eBay ad rate percent at the price being tested (0 = no ad). */
   adPct?: number | null;
 }
@@ -112,7 +117,7 @@ export function hardFloorCents(a: FloorArgs): number | null {
   }
   const adPct = isNum(a.adPct) ? a.adPct : 0;
   if (adPct < 0) return null;
-  const p = minPriceForProfit({ landed: a.landedUsd, label, adPct, targetProfit: margin });
+  const p = minPriceForProfit({ landed: a.landedUsd, label, adPct, targetProfit: margin, weightG: a.weightG ?? null, standardEnvelope: a.channel === "site" ? null : (a.standardEnvelope ?? null), quantity: a.quantity ?? null, envelopePaidUsd: a.envelopePaidUsd ?? null });
   return p == null ? null : Math.round(p * 100);
 }
 
@@ -125,7 +130,7 @@ export function checkFloor(priceCents: number, a: FloorArgs): FloorCheck {
   if (floor == null) return { ok: false, reason: "missing_label", floorCents: null, profitUsd: null };
   let profit: number | null = null;
   if (a.channel === "ebay") {
-    const f = evaluatePriceFloor({ priceCents, adPct: a.adPct ?? 0, label: resolveConservativeLabel(a), weightG: a.weightG ?? null, landed: a.landedUsd });
+    const f = evaluatePriceFloor({ priceCents, adPct: a.adPct ?? 0, label: resolveConservativeLabel(a), weightG: a.weightG ?? null, landed: a.landedUsd, standardEnvelope: a.standardEnvelope ?? null, quantity: a.quantity ?? null, envelopePaidUsd: a.envelopePaidUsd ?? null });
     profit = f.profit;
   } else {
     const label = resolveConservativeLabel(a) ?? 0;

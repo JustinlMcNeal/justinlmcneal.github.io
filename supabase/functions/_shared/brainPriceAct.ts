@@ -252,6 +252,9 @@ export function runDraft(i: {
   bundleProfit?: number | null;
   landed?: number | null;
   label?: number | null;
+  /** Standard Envelope rule (brainPriceFloor LabelShipContext). */
+  standardEnvelope?: boolean | null;
+  envelopePaidUsd?: number | null;
 }): DraftResult {
   const p = i.product;
   return draftLeverChange({
@@ -267,6 +270,8 @@ export function runDraft(i: {
     bestOffer: i.target.bestOffer ?? null,
     landed: i.landed === undefined ? landedFromProduct(p) : (isNum(i.landed) ? i.landed : null),
     label: i.label === undefined ? null : (isNum(i.label) ? i.label : null),
+    standardEnvelope: i.standardEnvelope ?? null,
+    envelopePaidUsd: i.envelopePaidUsd ?? null,
     weightG: toNum(p.weight_g),
     bundleProfit: isNum(i.bundleProfit) ? i.bundleProfit : null,
   });
@@ -311,6 +316,9 @@ export type PricePreviewInput = {
   /** Plan 65 conservative landed CPI / label. Null refuses the draft. Undefined keeps landedFromProduct. */
   landed?: number | null;
   label?: number | null;
+  /** Standard Envelope rule (brainPriceFloor LabelShipContext). */
+  standardEnvelope?: boolean | null;
+  envelopePaidUsd?: number | null;
 };
 
 function snapshotJson(s: DraftResult["before"]): Record<string, unknown> | null {
@@ -364,7 +372,7 @@ export function planPricePreview(input: PricePreviewInput): PricePreviewPlan | P
   const product = input.product as NonNullable<PriceProductRow>;
   const currentBestOffer = readBestOffer(body.current_best_offer);
   const bundleProfit = toNum(body.bundle_profit);
-  const draft = runDraft({ lever, product, target, currentBestOffer, bundleProfit, landed: input.landed, label: input.label });
+  const draft = runDraft({ lever, product, target, currentBestOffer, bundleProfit, landed: input.landed, label: input.label, standardEnvelope: input.standardEnvelope ?? null, envelopePaidUsd: input.envelopePaidUsd ?? null });
   if (!draft.ok || !draft.call) return draftRefusal(draft);
   const canonical = canonicalLever(lever) as string;
   const windowDays = windowFor(canonical);
@@ -544,6 +552,9 @@ export type PriceConfirmInput = {
   decision: { status?: unknown; error?: unknown } | null | undefined;
   landed?: number | null;
   label?: number | null;
+  /** Standard Envelope rule (brainPriceFloor LabelShipContext). */
+  standardEnvelope?: boolean | null;
+  envelopePaidUsd?: number | null;
 };
 
 export type PriceConfirmPlan = {
@@ -600,7 +611,7 @@ export function evaluatePriceConfirm(input: PriceConfirmInput): PriceConfirmPlan
       "draft " + String(d.before.priceCents) + "c/" + d.before.adPct + "% vs stored " + String(storedPriceCents(product)) + "c/" + storedAdPct(product) + "%");
   }
 
-  const draft = runDraft({ lever: d.lever, product, target: d.target, currentBestOffer: d.currentBestOffer, bundleProfit: d.bundleProfit, landed: input.landed, label: input.label });
+  const draft = runDraft({ lever: d.lever, product, target: d.target, currentBestOffer: d.currentBestOffer, bundleProfit: d.bundleProfit, landed: input.landed, label: input.label, standardEnvelope: input.standardEnvelope ?? null, envelopePaidUsd: input.envelopePaidUsd ?? null });
   if (!draft.ok || !draft.call || !draft.before || !draft.after) return draftRefusal(draft);
   const allowed = checkPriceEbayCall(draft.call.fn, draft.call.action);
   if (!allowed.ok) return priceRefusal("ebay_action_not_allowed", null, allowed.reason);

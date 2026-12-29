@@ -83,6 +83,9 @@ export function offerPriceCents(listPriceCents: number, discountPct: number, mar
 export interface FloorInputs {
   landedUsd: number | null | undefined;
   labelUsd?: number | null;
+  /** Standard Envelope rule (brainPriceFloor LabelShipContext). Seller offers are single-unit. */
+  standardEnvelope?: boolean | null;
+  envelopePaidUsd?: number | null;
   weightG?: number | null;
   adPct?: number | null;
 }
@@ -94,7 +97,7 @@ export type DiscountResult =
 /** Largest of 15/10/5% whose effective buyer price (after any running markdown) is at or above the hard floor. */
 export function chooseDiscount(listPriceCents: number, f: FloorInputs, markdownPct = 0): DiscountResult {
   if (!isNum(listPriceCents) || listPriceCents <= 0) return { ok: false, reason: "invalid_price", floorCents: null };
-  const floor = hardFloorCents({ channel: "ebay", landedUsd: f.landedUsd, labelUsd: f.labelUsd ?? null, weightG: f.weightG ?? null, adPct: f.adPct ?? 0 });
+  const floor = hardFloorCents({ channel: "ebay", landedUsd: f.landedUsd, labelUsd: f.labelUsd ?? null, weightG: f.weightG ?? null, adPct: f.adPct ?? 0, standardEnvelope: f.standardEnvelope ?? null, envelopePaidUsd: f.envelopePaidUsd ?? null });
   if (floor == null) return { ok: false, reason: "missing_cost", floorCents: null };
   for (const pct of DISCOUNT_STEPS) {
     const p = offerPriceCents(listPriceCents, pct, markdownPct);
