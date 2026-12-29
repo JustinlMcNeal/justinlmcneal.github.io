@@ -151,13 +151,14 @@ export function importLine(r) {
     ", updated " + fmtDate(r.updated_at) + ".";
 }
 
-export function totalsHtml(t, rangeKey) {
+export function totalsHtml(t, rangeKey, ebayFallbackDate = null) {
   const label = rangeMeta(rangeKey).label.toLowerCase();
+  const ebayLabel = String(rangeKey) === "1" && ebayFallbackDate ? escHtml(String(ebayFallbackDate)) : label;
   return '<div data-traffic-totals class="grid grid-cols-2 gap-2 sm:grid-cols-4">' +
     stat("Site page views, " + label, num(t?.page_views)) +
     stat("Site sessions, " + label, num(t?.sessions)) +
-    stat("eBay impressions, " + label, num(t?.impressions)) +
-    stat("eBay views, " + label, num(t?.views)) +
+    stat("eBay impressions, " + ebayLabel, num(t?.impressions)) +
+    stat("eBay views, " + ebayLabel, num(t?.views)) +
     "</div>";
 }
 

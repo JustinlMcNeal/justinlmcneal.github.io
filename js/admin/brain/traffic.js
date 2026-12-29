@@ -7,15 +7,16 @@
  * No marketplace buttons. Every database string is escaped.
  */
 
-import { getSb, escHtml, isMissingRelation } from "./client.js";
+import { getSb, escHtml, isMissingRelation, easternDateKey } from "./client.js";
 import { renderEmpty } from "./empty.js";
 import {
   RANGES, DEFAULT_RANGE, TABLE_COLS, CHANNELS, LISTINGS, SAMPLES, SALES, FIELD, LABEL,
   VIEW, SITE_DAILY, EBAY_DAILY, IMPORT_STATUS, PAGE, MAX_ROWS,
   totalsHtml, rangeHtml, selectHtml, checkHtml, importLine,
-  defaultFilters, num, pct, daysAgoEt, ratePct, rangeMeta, filterSortProducts, rollupWindow,
-} from "./trafficModel.js";
+  defaultFilters, num, pct, daysAgoEt, ratePct, rangeMeta, filterSortProducts,
+} from "./trafficModel.js?v=20261228refresh";
 import { averagesHtml } from "./trafficAverages.js";
+import { TODAY_TABLE, buildTrafficRolls, todayStatusText, requestTodayRefresh, statusHtml } from "./trafficToday.js?v=20261228refresh";
 
 function codeKeys(code) {
   const c = String(code || "").trim();
@@ -149,7 +150,13 @@ function paintTable(panel, state) {
   const averages = panel.querySelector("[data-traffic-averages]");
   if (count) count.textContent = countText(shown.length, rows.length, state.f.range);
   if (body) body.innerHTML = bodyHtml(shown, state.thumbs);
-  if (totals) totals.outerHTML = totalsHtml(roll.totals, state.f.range);
+  const fallback = state.f.range === "1" ? state.fallbackDate : null;
+  if (totals) totals.outerHTML = totalsHtml(roll.totals, state.f.range, fallback);
+  const todayStatus = panel.querySelector("[data-traffic-today-status]");
+  if (todayStatus) {
+    todayStatus.hidden = state.f.range !== "1";
+    todayStatus.textContent = todayStatusText(state.snapshots, state.fallbackDate, easternDateKey(), state.refreshing, state.refreshFailed);
+  }
   if (averages) averages.outerHTML = averagesHtml(shown, state.f.range, rangeMeta(state.f.range).label);
   paintRangeButtons(panel, state.f.range);
   for (const icon of panel.querySelectorAll("[data-sort-icon]")) {
@@ -203,7 +210,9 @@ function wire(panel, state) {
     const rangeBtn = ev.target.closest("button[data-range]");
     if (rangeBtn) {
       state.f.range = rangeBtn.getAttribute("data-range") || DEFAULT_RANGE;
+      if (state.recalculate) state.recalculate();
       paintTable(panel, state);
+      if (state.f.range === "1" && state.refreshToday) void state.refreshToday();
       return;
     }
     const reset = ev.target.closest("[data-traffic-reset]");
@@ -293,7 +302,8 @@ export async function mount(panel) {
   const sb = getSb();
   const since = daysAgoEt(90);
 
-  const [site, ebay, imports, summary] = await Promise.all([
+  const [todayCache, site, ebay, imports, summary] = await Promise.all([
+    sb.from(TODAY_TABLE).select("metric_date, rows, fetched_at, ebay_updated_at, status").gte("metric_date", since).order("metric_date", { ascending: false }),
     readPages(() => sb.from(SITE_DAILY).select("metric_date, product_code, page_views, sessions").gte("metric_date", since).order("metric_date", { ascending: true })),
     readPages(() => sb.from(EBAY_DAILY).select("metric_date, product_code, listing_id, impressions, views, transactions").gte("metric_date", since).order("metric_date", { ascending: true })),
     sb.from(IMPORT_STATUS).select("metric_date, status, updated_at").order("metric_date", { ascending: false }).limit(1),
@@ -311,9 +321,14 @@ export async function mount(panel) {
     return;
   }
 
-  const rolls = {};
+  let rolls = {};
+  let siteRows = site.data || [];
+  let ebayRows = ebay.data || [];
+  let snapshots = !todayCache.error && Array.isArray(todayCache.data) ? todayCache.data : [];
+  let initialBuild = null;
   if (dailyOk) {
-    for (const r of RANGES) rolls[r.key] = rollupWindow(site.data, ebay.data, r.days);
+    initialBuild = buildTrafficRolls(siteRows, ebayRows, snapshots);
+    rolls = initialBuild.rolls;
   } else {
     const rows = Array.isArray(summary.data) ? summary.data : [];
     rolls["1"] = { totals: { page_views: 0, sessions: 0, impressions: 0, views: 0, sales: 0 }, products: [] };
@@ -333,13 +348,62 @@ export async function mount(panel) {
   const thumbs = products.length
     ? await loadThumbs(sb, products.map((r) => r.product_code)).catch(() => new Map())
     : new Map();
-  const state = { f: defaultFilters(), rolls, thumbs };
+  const state = {
+    f: defaultFilters(), rolls, thumbs, snapshots,
+    fallbackDate: initialBuild?.fallbackDate || null,
+    refreshing: false, refreshFailed: false,
+  };
+  if (dailyOk) {
+    state.recalculate = () => {
+      const built = buildTrafficRolls(siteRows, ebayRows, snapshots);
+      state.rolls = built.rolls;
+      state.fallbackDate = built.fallbackDate;
+      state.snapshots = snapshots;
+    };
+    state.refreshToday = async () => {
+      if (state.refreshing) return;
+      state.refreshing = true;
+      paintTable(panel, state);
+      try {
+        const result = await requestTodayRefresh(sb);
+        const recentSince = daysAgoEt(7);
+        const [freshSite, freshEbay, freshCache] = await Promise.all([
+          readPages(() => sb.from(SITE_DAILY).select("metric_date, product_code, page_views, sessions").gte("metric_date", recentSince).order("metric_date", { ascending: true })),
+          readPages(() => sb.from(EBAY_DAILY).select("metric_date, product_code, listing_id, impressions, views, transactions").gte("metric_date", recentSince).order("metric_date", { ascending: true })),
+          sb.from(TODAY_TABLE).select("metric_date, rows, fetched_at, ebay_updated_at, status").gte("metric_date", since).order("metric_date", { ascending: false }),
+        ]);
+        if (!freshSite.error) siteRows = [...siteRows.filter((r) => String(r.metric_date) < recentSince), ...freshSite.data];
+        if (!freshEbay.error) ebayRows = [...ebayRows.filter((r) => String(r.metric_date) < recentSince), ...freshEbay.data];
+        if (!freshCache.error && Array.isArray(freshCache.data)) {
+          snapshots = freshCache.data;
+        } else if (result.snapshot) {
+          snapshots = [result.snapshot, ...snapshots.filter((s) => s.metric_date !== result.snapshot.metric_date)];
+        }
+        state.refreshFailed = !result.ok || Boolean(freshSite.error || freshEbay.error || freshCache.error);
+        state.recalculate();
+        const known = new Set(products.map((p) => p.product_code));
+        const added = state.rolls["90"].products.map((p) => p.product_code).filter((c) => !known.has(c));
+        if (added.length) {
+          for (const code of added) products.push({ product_code: code });
+          const more = await loadThumbs(sb, added).catch(() => new Map());
+          for (const [k, v] of more) state.thumbs.set(k, v);
+        }
+      } catch (e) {
+        state.refreshFailed = true;
+        console.warn("[brain] traffic refresh failed", e instanceof Error ? e.message : String(e));
+      } finally {
+        state.refreshing = false;
+        paintTable(panel, state);
+      }
+    };
+  }
   const roll = currentRoll(state);
   panel.innerHTML =
     '<p class="mb-2 text-xs text-gray-500">First-party site views and eBay listing traffic. Read-only here.</p>' +
     rangeHtml(state.f.range) +
     totalsHtml(roll.totals, state.f.range) +
     averagesHtml(filterSortProducts(roll.products, state.f), state.f.range, rangeMeta(state.f.range).label) +
+    statusHtml("") +
     '<p class="my-2 text-xs text-gray-500">' + importLine(importRow || (summaryTotal ? {
       status: summaryTotal.import_status,
       metric_date: summaryTotal.import_metric_date,
@@ -354,5 +418,5 @@ export async function mount(panel) {
         '<tbody data-traffic-body>' + bodyHtml(filterSortProducts(roll.products, state.f), thumbs) + "</tbody></table></div>"
       : '<p class="text-sm text-gray-500">No per-product traffic yet.</p>');
 
-  if (products.length) wire(panel, state);
+  wire(panel, state);
 }
