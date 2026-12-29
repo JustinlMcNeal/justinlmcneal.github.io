@@ -536,7 +536,11 @@ async function getReviewedSessionIds() {
 }
 
 function applyDateRange(qb, dateFrom, dateTo) {
-  if (dateFrom) qb = qb.gte("order_date", `${dateFrom}T00:00:00Z`);
+  if (dateFrom) {
+    // Quick date ranges pass an exact instant; custom date inputs pass YYYY-MM-DD.
+    const start = dateFrom.includes("T") ? dateFrom : `${dateFrom}T00:00:00Z`;
+    qb = qb.gte("order_date", start);
+  }
   if (dateTo) qb = qb.lte("order_date", `${dateTo}T23:59:59Z`);
   return qb;
 }

@@ -291,8 +291,9 @@
 
       </div>
 
-      <!-- Platform toggles -->
-      <div class="w-full mt-3 pt-3 border-t border-gray-100">
+      <!-- Platform and date range toggles -->
+      <div class="w-full mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-start gap-x-6 gap-y-3">
+        <div class="min-w-0 max-w-full">
         <div class="text-[9px] font-black uppercase tracking-[.18em] mb-2 text-gray-500">Platform</div>
         <div id="platformToggles" class="flex flex-wrap gap-2" role="group" aria-label="Filter orders by platform">
           <button type="button" data-platform="all"
@@ -311,6 +312,17 @@
             class="platform-toggle border-2 border-[#ff9900] font-extrabold text-[10px] sm:text-[11px] uppercase tracking-wider px-3 py-1.5 cursor-pointer whitespace-nowrap transition-all select-none rounded-[1px] bg-transparent text-[#c27400] hover:bg-amber-50 opacity-80 hover:opacity-100">
             Amazon
           </button>
+        </div>
+        </div>
+        <div class="min-w-0 max-w-full">
+          <div class="text-[9px] font-black uppercase tracking-[.18em] mb-2 text-gray-500">Date range</div>
+          <div id="dateRangeToggles" class="flex flex-wrap gap-2" role="group" aria-label="Filter orders by date range">
+            <button type="button" data-date-range="today" aria-pressed="false" class="date-range-toggle border-2 border-black font-extrabold text-[10px] sm:text-[11px] uppercase tracking-wider px-2 sm:px-3 py-1.5 cursor-pointer whitespace-nowrap transition-all select-none rounded-[1px] bg-transparent text-black hover:bg-black/5 opacity-70 hover:opacity-100">Today</button>
+            <button type="button" data-date-range="7" aria-pressed="false" class="date-range-toggle border-2 border-black font-extrabold text-[10px] sm:text-[11px] uppercase tracking-wider px-2 sm:px-3 py-1.5 cursor-pointer whitespace-nowrap transition-all select-none rounded-[1px] bg-transparent text-black hover:bg-black/5 opacity-70 hover:opacity-100">Last 7 days</button>
+            <button type="button" data-date-range="30" aria-pressed="false" class="date-range-toggle border-2 border-black font-extrabold text-[10px] sm:text-[11px] uppercase tracking-wider px-2 sm:px-3 py-1.5 cursor-pointer whitespace-nowrap transition-all select-none rounded-[1px] bg-transparent text-black hover:bg-black/5 opacity-70 hover:opacity-100">Last 30 days</button>
+            <button type="button" data-date-range="90" aria-pressed="false" class="date-range-toggle border-2 border-black font-extrabold text-[10px] sm:text-[11px] uppercase tracking-wider px-2 sm:px-3 py-1.5 cursor-pointer whitespace-nowrap transition-all select-none rounded-[1px] bg-transparent text-black hover:bg-black/5 opacity-70 hover:opacity-100">Last 90 days</button>
+            <button type="button" data-date-range="all" aria-pressed="true" class="date-range-toggle border-2 border-black font-extrabold text-[10px] sm:text-[11px] uppercase tracking-wider px-2 sm:px-3 py-1.5 cursor-pointer whitespace-nowrap transition-all select-none rounded-[1px] bg-black text-white shadow-md">All</button>
+          </div>
         </div>
       </div>
 
@@ -598,7 +610,7 @@
   <!-- Footer mount -->
   <div id="kkFooterMount"></div>
 
-  <script type="module" src="/js/admin/lineItemsOrders/index.js?v=20261216labels2"></script>
+  <script type="module" src="/js/admin/lineItemsOrders/index.js?v=20261228daterange"></script>
 <script type="module" src="/js/shared/pwa.js"></script>
 </body>
 </html>

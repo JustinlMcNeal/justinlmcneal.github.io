@@ -10,7 +10,7 @@ import {
   fetchOrderSummaryAllForExport,
   fetchOrderKpis,
   fetchOrderSummaryRow,
-} from "./api.js?v=20261216labels2";
+} from "./api.js?v=20261228daterange";
 import { renderOrdersRows } from "./renderTable.js?v=20261216labels2";
 import { downloadShipReadyCSV } from "./shipReadyCsv.js?v=20261216labels2";
 import { wireAmazonImport } from "./amazonImport.js";
@@ -172,6 +172,7 @@ function updateFilterBadge() {
     els.reviewFilter?.value,
     els.dateFrom?.value,
     els.dateTo?.value,
+    hasDateRangePreset() ? dateRangePreset : "",
     state.platformFilter && state.platformFilter !== "all" ? state.platformFilter : "",
   ].filter(Boolean).length;
   badge.textContent = String(count);
@@ -329,7 +330,63 @@ function wirePlatformToggles() {
   els.mfsPlatformToggles?.addEventListener("click", onToggleClick);
 }
 
+let dateRangePreset = "all";
+
+// Calendar days in America/New_York, including today.
+function dateRangeStart(preset, now = new Date()) {
+  const days = { today: 1, "7": 7, "30": 30, "90": 90 }[preset];
+  if (!days) return "";
+  const partsAt = (ms) => Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    }).formatToParts(new Date(ms)).map((p) => [p.type, Number(p.value)]),
+  );
+  const today = partsAt(now.getTime());
+  const midnight = Date.UTC(today.year, today.month - 1, today.day - (days - 1));
+  const offsetAt = (ms) => {
+    const p = partsAt(ms);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+  };
+  const first = midnight - offsetAt(midnight);
+  return new Date(midnight - offsetAt(first)).toISOString();
+}
+
+function hasDateRangePreset() {
+  return dateRangePreset !== "all" && dateRangePreset !== "custom";
+}
+
+function setDateRangeUi(preset) {
+  dateRangePreset = preset;
+  const base = "date-range-toggle border-2 border-black font-extrabold text-[10px] sm:text-[11px] uppercase tracking-wider px-2 sm:px-3 py-1.5 cursor-pointer whitespace-nowrap transition-all select-none rounded-[1px]";
+  document.querySelectorAll("#dateRangeToggles [data-date-range]").forEach((btn) => {
+    const active = btn.dataset.dateRange === preset;
+    btn.className = base + (active
+      ? " bg-black text-white shadow-md"
+      : " bg-transparent text-black hover:bg-black/5 opacity-70 hover:opacity-100");
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+function syncCustomDateRange() {
+  setDateRangeUi(els.dateFrom?.value || els.dateTo?.value ? "custom" : "all");
+}
+
+function wireDateRangeToggles() {
+  setDateRangeUi(dateRangePreset);
+  document.getElementById("dateRangeToggles")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-date-range]");
+    if (!btn) return;
+    setDateRangeUi(btn.dataset.dateRange);
+    els.dateFrom.value = "";
+    els.dateTo.value = "";
+    reload({ hard: true });
+    updateFilterBadge();
+  });
+}
+
 function wireFilterControls() {
+  wireDateRangeToggles();
   // Search (debounced)
   els.searchInput.addEventListener("input", () => {
     clearTimeout(state.searchTimer);
@@ -356,8 +413,9 @@ function wireFilterControls() {
 
   // Filters — also update mobile badge count on change
   els.statusFilter.addEventListener("change", () => { reload({ hard: true }); updateFilterBadge(); });
-  els.dateFrom.addEventListener("change", () => { reload({ hard: true }); updateFilterBadge(); });
-  els.dateTo.addEventListener("change", () => { reload({ hard: true }); updateFilterBadge(); });
+  [els.dateFrom, els.dateTo].forEach((input) => {
+    input.addEventListener("change", () => { syncCustomDateRange(); reload({ hard: true }); updateFilterBadge(); });
+  });
   if (els.reviewFilter) els.reviewFilter.addEventListener("change", () => { reload({ hard: true }); updateFilterBadge(); });
 }
 
@@ -417,8 +475,11 @@ function wireMobileFilterSheet() {
     const mfsDateTo = document.getElementById('mfsDateTo');
     if (mfsStatus && els.statusFilter) els.statusFilter.value = mfsStatus.value;
     if (mfsReview && els.reviewFilter) els.reviewFilter.value = mfsReview.value;
+    const prevFrom = els.dateFrom?.value || "";
+    const prevTo = els.dateTo?.value || "";
     if (mfsDateFrom && els.dateFrom) els.dateFrom.value = mfsDateFrom.value;
     if (mfsDateTo && els.dateTo) els.dateTo.value = mfsDateTo.value;
+    if (prevFrom !== (els.dateFrom?.value || "") || prevTo !== (els.dateTo?.value || "")) syncCustomDateRange();
     closeFilterSheet();
     reload({ hard: true });
     updateFilterBadge();
@@ -429,6 +490,7 @@ function wireMobileFilterSheet() {
     if (els.reviewFilter) els.reviewFilter.value = '';
     if (els.dateFrom) els.dateFrom.value = '';
     if (els.dateTo) els.dateTo.value = '';
+    setDateRangeUi("all");
     state.platformFilter = "all";
     syncPlatformToggleUi("all");
     ['mfsStatus', 'mfsReview', 'mfsDateFrom', 'mfsDateTo'].forEach(id => {
@@ -466,11 +528,12 @@ function wireEvents() {
 }
 
 function readFilters() {
+  const preset = hasDateRangePreset();
   return {
     q: (els.searchInput.value || "").trim(),
     status: (els.statusFilter.value || "").trim(),
-    dateFrom: (els.dateFrom.value || "").trim(),
-    dateTo: (els.dateTo.value || "").trim(),
+    dateFrom: preset ? dateRangeStart(dateRangePreset) : (els.dateFrom.value || "").trim(),
+    dateTo: preset ? "" : (els.dateTo.value || "").trim(),
     reviewStatus: (els.reviewFilter?.value || "").trim(),
     platform: state.platformFilter || "all",
   };
