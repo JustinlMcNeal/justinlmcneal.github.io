@@ -85,6 +85,7 @@ Where we plan cross-project work for KK. Feature/ops detail can still live under
 | [`ebay/01-bundles/`](ebay/01-bundles/) | Done (2026-12-05) | Dedicated 2-packs + tighten buy-2 discounts to lift multi-item / profit-per-sale · [`PHASES.md`](ebay/01-bundles/PHASES.md) · [`PROMPTS.md`](ebay/01-bundles/PROMPTS.md) |
 | [`web/`](web/) | — | karrykraze.com storefront plans |
 | [`web/01-seo-search-console/`](web/01-seo-search-console/) | Draft | Storefront SEO + Google Search Console: pre-rendered product/collection pages, structured data, generated sitemap + Merchant feed; $0 · [`PHASES.md`](web/01-seo-search-console/PHASES.md) |
+| [`web/02-ebay-reviews/`](web/02-ebay-reviews/) | PARKED (not scheduled) | Import anonymous eBay buyer feedback into product reviews and admin Orders · [`PHASES.md`](web/02-ebay-reviews/PHASES.md) |
 
 **Status** = whole plan finished or not. Values: `Not started` · `Active` · `Paused` · `Done (YYYY-MM-DD)`. Agents keep this column in sync (close phase + reopen when new phases land) — see [`.cursor/rules/plans.mdc`](../../.cursor/rules/plans.mdc) → Index status.
 
