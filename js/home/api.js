@@ -252,9 +252,62 @@ export async function fetchHomeCategoryStrip() {
     return {
       ...c,
       home_image_url: url,
-      product_count: productCount
+      product_count: productCount,
+      load_fallback_images: async () => (await fetchCategoryFallbackImages()).get(c.id) || []
     };
   });
+}
+
+let categoryFallbackPromise = null;
+
+// Shared, lazy lookup used only when a category image is missing or fails to load.
+function fetchCategoryFallbackImages() {
+  if (!categoryFallbackPromise) {
+    categoryFallbackPromise = (async () => {
+      const byCategory = new Map();
+      try {
+        const { data, error } = await supabase
+          .from("products")
+          .select("id,category_id,catalog_image_url,primary_image_url,ebay_do_not_list,product_variants(id,product_id,stock,is_active)")
+          .eq("is_active", true)
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true });
+        if (error) throw error;
+
+        const products = data || [];
+        const variants = products.flatMap((p) => (p.product_variants || []).filter((v) => v.is_active));
+        let enriched = variants;
+        try {
+          enriched = await enrichVariantsWithAvailableStock(supabase, variants);
+        } catch (e) {
+          console.warn("[fetchHomeCategoryStrip] Stock lookup failed:", e);
+        }
+        const inStock = new Set(
+          enriched.filter((v) => Number(v.stock || 0) > 0).map((v) => v.product_id)
+        );
+
+        products.sort((a, b) =>
+          Number(inStock.has(b.id)) - Number(inStock.has(a.id)) ||
+          Number(Boolean(a.ebay_do_not_list)) - Number(Boolean(b.ebay_do_not_list))
+        );
+
+        for (const p of products) {
+          if (!p.category_id) continue;
+          const list = byCategory.get(p.category_id) || [];
+          for (const value of [p.catalog_image_url, p.primary_image_url]) {
+            const url = resolveImageUrl(value, "products");
+            if (url && !list.includes(url)) list.push(url);
+          }
+          byCategory.set(p.category_id, list);
+        }
+      } catch (e) {
+        console.warn("[fetchHomeCategoryStrip] Fallback images unavailable:", e);
+        categoryFallbackPromise = null;
+      }
+      return byCategory;
+    })();
+  }
+  return categoryFallbackPromise;
 }
 
 function resolveImageUrl(pathOrUrl, bucket) {

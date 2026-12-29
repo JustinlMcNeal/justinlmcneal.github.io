@@ -108,8 +108,8 @@ function renderCategoryCard(c, index) {
        style="animation-delay: ${index * 0.1}s;">
       
       ${img 
-        ? `<img src="${esc(img)}" alt="${esc(name)}" loading="lazy" decoding="async" class="w-full h-full object-cover block transition-transform duration-700 group-hover:scale-110" />`
-        : `<div class="w-full h-full bg-gradient-to-br from-gray-300 to-gray-400 flex items-center justify-center text-gray-500 text-6xl">📷</div>`
+        ? `<img data-cat-image src="${esc(img)}" alt="${esc(name)}" loading="lazy" decoding="async" class="w-full h-full object-cover block transition-transform duration-700 group-hover:scale-110" />`
+        : `<div data-cat-image-placeholder class="w-full h-full bg-gradient-to-br from-gray-500 to-gray-700" aria-hidden="true"></div>`
       }
 
       <!-- Text Overlay -->
@@ -143,6 +143,79 @@ function renderViewAllCard(index) {
       </div>
     </a>
   `;
+}
+
+// ========== CATEGORY IMAGE FALLBACKS ==========
+function setupCategoryImageFallbacks(track, cats) {
+  const cards = [...track.querySelectorAll(".cat-card")];
+
+  cats.forEach((c, index) => {
+    const card = cards[index];
+    if (!card) return;
+
+    let image = card.querySelector("img[data-cat-image]");
+    const tried = new Set();
+    let candidates = null;
+
+    function showPlaceholder() {
+      const placeholder = document.createElement("div");
+      placeholder.className = "w-full h-full bg-gradient-to-br from-gray-500 to-gray-700";
+      placeholder.setAttribute("aria-hidden", "true");
+      if (image) image.replaceWith(placeholder);
+      else if (!card.querySelector("[data-cat-image-placeholder]")) card.prepend(placeholder);
+      image = null;
+    }
+
+    function bindImage(el) {
+      el.addEventListener("error", useNextImage);
+      el.addEventListener("load", () => {
+        el.style.visibility = "";
+      });
+    }
+
+    async function useNextImage() {
+      if (image) {
+        tried.add(image.getAttribute("src"));
+        image.style.visibility = "hidden";
+      }
+      try {
+        if (!candidates) {
+          candidates = typeof c.load_fallback_images === "function"
+            ? await c.load_fallback_images()
+            : [];
+          if (!Array.isArray(candidates)) candidates = [];
+        }
+        const next = candidates.find((url) => url && !tried.has(url));
+        if (!next) {
+          showPlaceholder();
+          return;
+        }
+        tried.add(next);
+        if (!image) {
+          image = document.createElement("img");
+          image.alt = titleCase(c.name);
+          image.decoding = "async";
+          image.className = "w-full h-full object-cover block transition-transform duration-700 group-hover:scale-110";
+          image.style.visibility = "hidden";
+          bindImage(image);
+          const placeholder = card.querySelector("[data-cat-image-placeholder]");
+          if (placeholder) placeholder.replaceWith(image);
+          else card.prepend(image);
+        }
+        image.src = next;
+      } catch (e) {
+        console.warn("[categoryStrip] Image fallback failed:", e);
+        showPlaceholder();
+      }
+    }
+
+    if (image) {
+      bindImage(image);
+      if (image.complete && image.naturalWidth === 0) useNextImage();
+    } else {
+      useNextImage();
+    }
+  });
 }
 
 // ========== SETUP SCROLL ARROWS ==========
@@ -240,6 +313,7 @@ export async function initHomeCategoryStrip() {
     cards.push(renderViewAllCard(cats.length));
     
     track.innerHTML = cards.join("");
+    setupCategoryImageFallbacks(track, cats);
     
     // Setup interactivity
     setupScrollArrows(track);
