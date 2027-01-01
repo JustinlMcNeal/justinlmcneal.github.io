@@ -1,6 +1,7 @@
 // Convert amazon_listing_drafts payload into conservative Listings Items PUT body.
 
 import { signSpApiRequest, spApiHintForHttpStatus } from "./amazonSigV4Utils.ts";
+import { checkAmazonMarketplaceBlock } from "./amazonMarketplaceBlock.ts";
 import type { AmazonCredentials } from "./amazonPtdAuthUtils.ts";
 import type { ValidationIssue } from "./amazonDraftValidationUtils.ts";
 
@@ -1760,6 +1761,8 @@ async function putListingsItemRequest(params: {
   userAgent: string;
   failureError: string;
 }): Promise<PutListingsResult> {
+  const marketplaceBlock = await checkAmazonMarketplaceBlock(params.sellerSku, params.body);
+  if (marketplaceBlock) return marketplaceBlock;
   const query = new URLSearchParams({ marketplaceIds: params.marketplaceId });
   if (params.mode) query.set("mode", params.mode);
 

@@ -1,6 +1,7 @@
 // patchListingsItem helpers for price/qty updates on existing Amazon listings.
 
 import { signSpApiRequest, spApiHintForHttpStatus } from "./amazonSigV4Utils.ts";
+import { checkAmazonMarketplaceBlock } from "./amazonMarketplaceBlock.ts";
 import type { AmazonCredentials } from "./amazonPtdAuthUtils.ts";
 import { mapAmazonListingIssues } from "./amazonListingPayloadUtils.ts";
 import type { ListingsItemRequestBody } from "./amazonListingPayloadUtils.ts";
@@ -596,6 +597,8 @@ async function patchListingsItemRequest(params: {
   userAgent: string;
   failureError: string;
 }): Promise<PatchListingsResult> {
+  const marketplaceBlock = await checkAmazonMarketplaceBlock(params.sellerSku, params.patches);
+  if (marketplaceBlock) return marketplaceBlock;
   const query = new URLSearchParams({ marketplaceIds: params.marketplaceId });
   if (params.mode) query.set("mode", params.mode);
 

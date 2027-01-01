@@ -141,6 +141,24 @@ export async function checkBrainPolicy(input: CheckBrainPolicyInput): Promise<Br
     }
   }
 
+  // All-marketplace block. The KK website itself remains allowed.
+  if (channel !== "site" && productId) {
+    try {
+      const { data, error } = await sb.from("products").select("id, marketplace_do_not_list")
+        .eq("id", productId).maybeSingle();
+      if (error) {
+        blocks.push(builtinBlock("builtin:marketplace_do_not_list", "marketplace_do_not_list", channel,
+          "Could not verify marketplace_do_not_list; refused (fail closed)."));
+      } else if (data?.marketplace_do_not_list === true) {
+        blocks.push(builtinBlock("builtin:marketplace_do_not_list", "marketplace_do_not_list", channel,
+          "Product is blocked from all marketplaces."));
+      }
+    } catch {
+      blocks.push(builtinBlock("builtin:marketplace_do_not_list", "marketplace_do_not_list", channel,
+        "Could not verify marketplace_do_not_list; refused (fail closed)."));
+    }
+  }
+
   // 2) Rules table (data). Read error refuses.
   let rules: PolicyRuleRow[] = [];
   try {
